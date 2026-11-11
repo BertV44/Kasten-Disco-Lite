@@ -2,12 +2,16 @@
 
 Reports leave the customer's site. `--anonymize` replaces what identifies the
 customer with pseudonyms, in the JSON report and therefore in the HTML rendered
-from it. It changes **no number, status, score, date or structure**: only
-identifier strings (and the keys of label maps) are rewritten.
+from it, and in the terminal report, which KDL renders from that anonymized JSON.
+It changes **no number, status, score, date or structure**: only identifier
+strings (and the keys of label maps) are rewritten.
 
 ```bash
 # Random salt: one-off report
 ./KDL.sh kasten-io --json --anonymize --output report-anon.json
+
+# The terminal report, anonymized too (rendered from the anonymized JSON)
+./KDL.sh kasten-io --anonymize --output report-anon.txt
 
 # Fixed salt: same pseudonyms at every run, so two reports can be compared
 KDL_ANON_SALT='a-long-secret' ./KDL.sh kasten-io --json --anonymize --output run1-anon.json
@@ -30,7 +34,7 @@ judged.
 
 | Option | Meaning |
 |--------|---------|
-| `--anonymize` | Anonymize the final JSON. Requires `--json` or `--output FILE.json`. Without JSON mode KDL exits with status 2 and a message, before reading anything from the cluster: the terminal report is not anonymized |
+| `--anonymize` | Anonymize the final JSON. With `--json` (or `--output FILE.json`) the anonymized JSON is written; otherwise the terminal report is rendered from the anonymized JSON. The raw report is written to neither stdout nor the output file |
 | `--anonymize-salt VALUE`, `KDL_ANON_SALT` | Secret salt. The environment variable is preferred (an option value is visible in `ps`). No salt: a random one per run |
 | `--anonymize-map FILE` | Write the table `original -> pseudonym` to FILE (mode 600, also when FILE already exists with another mode: the file is replaced, never merely truncated; a symbolic link is refused). It is the one file that undoes the anonymization: it stays on the customer side. It is never part of the report |
 
@@ -236,5 +240,7 @@ what you send. In particular:
 - The pseudonym is not a cryptographic commitment: with a weak or guessable salt
   anyone who can guess names can test them. Use a long random salt, keep it
   secret, and do not send the `--anonymize-map` file.
-- The terminal (human) report is not anonymized: `--anonymize` refuses to run
-  without JSON output.
+- The terminal report is rendered from the anonymized JSON, so it has exactly
+  the limits of the JSON above: whatever the JSON keeps (versions, dates, sizes,
+  statuses, standard Kasten names, free text without a collected identifier) the
+  text prints as is. There is no second anonymization pass over the text.

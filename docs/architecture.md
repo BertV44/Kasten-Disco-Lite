@@ -13,7 +13,8 @@ Flow:
   5. Parallel CRD resource collection (23 kubectl calls in background)
   6. Sequential data processing (jq transformations)
   7. v2.0 derived analyses: namespace inventory, RBAC, RPO, policy analysis, ransomware score
-  8. Output generation (JSON or Human, optionally to file)
+  8. Output generation: the final JSON is always built first (optionally anonymized);
+     --json emits it, otherwise the terminal text is a jq render of that JSON
   9. Cleanup (temp files removed via trap)
 
 Key design decisions:
@@ -25,6 +26,8 @@ Key design decisions:
   - Single shared data store for pods/deploys (no redundant calls)
   - v2.0 derived analyses are PURE synthesis of upstream data — no new fetches, no new RBAC (except the 4 RBAC kubectl calls)
   - LC_ALL=C on awk for locale-safety (decimal separator)
+  - The terminal report holds no value of its own: it is rendered from the final JSON by a jq program
+    (inside KDL.sh, run with jq -f), so the JSON, the HTML and the text cannot disagree on a number
 
 Dependencies:
   - kubectl or oc (authenticated)
