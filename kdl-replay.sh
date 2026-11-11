@@ -8,7 +8,10 @@
 #                                               cluster, storing every CLI call
 #   sh kdl-replay.sh run     CORPUS REPO OUT [ns] [extra KDL args...]
 #                                               replay into OUT/{report.json,
-#                                               report.txt,report.html}
+#                                               report.txt,report.html}; extra args
+#                                               go to KDL.sh in both runs, except
+#                                               that --anonymize skips the terminal
+#                                               run (txt.rc = skipped)
 #   sh kdl-replay.sh compare CORPUS BASE CAND OUT [ns]
 #                                               replay both checkouts side by
 #                                               side, then diff the three outputs
@@ -54,8 +57,19 @@ _run() { # corpus repo out ns [args]
   mkdir -p "$o"; b="$o/.bin"; _shims "$b" play
   KDL_CORPUS="$c" PATH="$b:$PATH" sh "$r/KDL.sh" "$n" --json --output "$o/report.json" "$@" >"$o/json.log" 2>&1
   echo $? > "$o/json.rc"
-  KDL_CORPUS="$c" PATH="$b:$PATH" sh "$r/KDL.sh" "$n" --no-color "$@" >"$o/report.txt" 2>"$o/txt.log"
-  echo $? > "$o/txt.rc"
+  # --anonymize (and its salt/map options) require --json: the terminal run has no
+  # meaning for them, so it is skipped and the skip is recorded, not hidden.
+  _skip_txt=0
+  for _a in "$@"; do case "$_a" in --anonymize*) _skip_txt=1 ;; esac; done
+  if [ "$_skip_txt" = 1 ]; then
+    : > "$o/report.txt"
+    echo "skipped: --anonymize requires --json, no terminal run" > "$o/txt.log"
+    echo skipped > "$o/txt.rc"
+    echo "note: terminal run skipped ($o/txt.rc = skipped): --anonymize applies to the JSON report only" >&2
+  else
+    KDL_CORPUS="$c" PATH="$b:$PATH" sh "$r/KDL.sh" "$n" --no-color "$@" >"$o/report.txt" 2>"$o/txt.log"
+    echo $? > "$o/txt.rc"
+  fi
   sh "$r/kdl-json-to-html.sh" "$o/report.json" "$o/report.html" >"$o/html.log" 2>&1
   echo $? > "$o/html.rc"
 }
@@ -75,7 +89,9 @@ case "$cmd" in
     KDL_CORPUS="$c" PATH="$b:$PATH" sh "$r/KDL.sh" "$n" --no-color >/dev/null 2>&1
     echo "recorded $(ls "$c" | grep -c '\.rc$') calls into $c"; rm -rf "$b" ;;
   run)
-    _run "${1:?corpus}" "${2:?repo}" "${3:?out}" "${4:-kasten-io}" ;;
+    c=${1:?corpus}; r=${2:?repo}; o=${3:?out}; n=${4:-kasten-io}
+    case "$n" in -*) n=kasten-io; shift 3 ;; *) if [ $# -ge 4 ]; then shift 4; else shift $#; fi ;; esac
+    _run "$c" "$r" "$o" "$n" "$@" ;;
   compare)
     c=${1:?corpus}; base=${2:?base}; cand=${3:?cand}; o=${4:?out}; n=${5:-kasten-io}
     _run "$c" "$base" "$o/base" "$n" & _run "$c" "$cand" "$o/cand" "$n" & wait
