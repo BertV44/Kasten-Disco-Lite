@@ -1011,19 +1011,42 @@ add_section_json "resourceLimits" "$RL_JSON"
 ### Best Practices
 ### -------------------------
 print_section "Best Practices"
-# This list must hold every key of `bestPractices`, and it is the ONLY thing
-# that decides which checks a diff can report on. Five were missing until
-# v2.7.0 -- clusterScopedResources, exportRetentionExplicit,
-# policiesWithoutExport, snapshotRetentionHigh and snapshotRetentionZero -- so a
-# regression in any of them was silently invisible to the tool whose whole job
-# is catching drift. Verified by flipping three checks in a real report: only
-# the one that was in the list got reported.
-# Keep it in step with `bpSevMap` in kdl-json-to-html.sh; checks added later
-# (vmSnapshotConsistency in v2.2.0, k10InfraVolumeAccessMode in v2.3.0,
-# storageRepositoryMaintenance after that, residualSnapshots in v2.5.0) are
-# absent from older baselines, which the "-n both values" guard below already
-# skips -- so adding a key here is always safe.
-BP_LIST="disasterRecovery immutability policyPresets monitoring resourceLimits namespaceProtection vmProtection vmSnapshotConsistency authentication encryption auditLogging k10InfraVolumeAccessMode storageRepositoryMaintenance residualSnapshots clusterScopedResources exportRetentionExplicit policiesWithoutExport snapshotRetentionHigh snapshotRetentionZero"
+# The checks a diff can report on. Five were missing until v2.7.0 --
+# clusterScopedResources, exportRetentionExplicit, policiesWithoutExport,
+# snapshotRetentionHigh and snapshotRetentionZero -- so a regression in any of
+# them was silently invisible to the tool whose whole job is catching drift.
+# Since 2.8.0 the list comes from the report's own `bestPracticesCatalog`
+# (declared once in KDL.sh). A report older than that has none, so the embedded
+# copy below stands in; it is a copy of BP_CATALOG_TABLE in KDL.sh, compared by
+# .github/scripts/check-bp-catalog.sh by set equality, so edit them together.
+# A check absent from an older baseline is skipped by the "-n both values"
+# guard below, so listing one here is always safe.
+BP_CATALOG_TABLE=$(cat <<'KDL_BP_CATALOG'
+disasterRecovery|crit|Disaster Recovery|best-practices.md|
+immutability|warn|Immutability|best-practices.md|
+policyPresets|info|Policy Presets|best-practices.md|
+monitoring|info|Monitoring|best-practices.md|
+resourceLimits|info|Resource Limits|best-practices.md|
+namespaceProtection|warn|Namespace Protection|best-practices.md|
+vmProtection|warn|VM Protection|best-practices.md|
+vmSnapshotConsistency|warn|VM snapshot consistency|best-practices.md|
+authentication|crit|Authentication|best-practices.md|
+encryption|info|KMS Encryption|best-practices.md|
+auditLogging|info|Audit Logging|best-practices.md|
+k10InfraVolumeAccessMode|warn|K10 infra volumes|best-practices.md|
+storageRepositoryMaintenance|value-dependent:warn|Repository maintenance|best-practices.md|crit when the rollup is FAILING; warn for FAILING_INACTIVE, BLOCKED_DR_OWNERSHIP, DISABLED_BY_CONFIG and any other non-OK value; not a finding when NOT_CONFIGURED
+residualSnapshots|warn|Residual snapshots|best-practices.md|
+clusterScopedResources|info|Cluster-scoped|best-practices.md|
+exportRetentionExplicit|warn|Export retention|best-practices.md|
+policiesWithoutExport|warn|Export coverage|best-practices.md|
+snapshotRetentionHigh|info|Snapshot retention high|best-practices.md|
+snapshotRetentionZero|warn|Fast local recovery|best-practices.md|
+KDL_BP_CATALOG
+)
+BP_LIST=$(jq -r 'if ((.bestPracticesCatalog | type) == "array") and ((.bestPracticesCatalog | length) > 0) then .bestPracticesCatalog[].key else empty end' "$CURRENT" 2>/dev/null || true)
+if [ -z "$BP_LIST" ]; then
+  BP_LIST=$(printf '%s\n' "$BP_CATALOG_TABLE" | cut -d'|' -f1)
+fi
 BP_CHANGES_JSON="["
 BP_FIRST=true
 BP_CHANGED=false

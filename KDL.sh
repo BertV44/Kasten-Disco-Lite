@@ -274,6 +274,42 @@ KDL_VERSION="2.7.3"
 # Surfaced in the report so a newer cluster is flagged as "not yet validated"
 # instead of silently analysed with stale assumptions.
 KDL_KASTEN_TESTED_MAX="9.0"
+
+# Best-practices catalog: the ONE place a check is declared. One line per
+# check, in report order:   key | severity | label | doc | rule
+#   key       the key published under `bestPractices` in the JSON
+#   severity  crit | warn | info, or  value-dependent:<base>  when the severity
+#             follows the VALUE (rule says how; <base> is the fallback)
+#   label     the row name in docs/best-practices.md, verbatim
+#   doc       the doc page that carries that row
+#   rule      only for value-dependent: how the value moves the severity
+# Published as `bestPracticesCatalog` in the JSON. kdl-json-to-html.sh and
+# kdl-diff.sh read it from the report and keep an embedded copy of this table
+# for reports older than 2.8.0; .github/scripts/check-bp-catalog.sh compares
+# all copies by set equality. The text must contain no `|` other than the
+# column separators.
+BP_CATALOG_TABLE=$(cat <<'KDL_BP_CATALOG'
+disasterRecovery|crit|Disaster Recovery|best-practices.md|
+immutability|warn|Immutability|best-practices.md|
+policyPresets|info|Policy Presets|best-practices.md|
+monitoring|info|Monitoring|best-practices.md|
+resourceLimits|info|Resource Limits|best-practices.md|
+namespaceProtection|warn|Namespace Protection|best-practices.md|
+vmProtection|warn|VM Protection|best-practices.md|
+vmSnapshotConsistency|warn|VM snapshot consistency|best-practices.md|
+authentication|crit|Authentication|best-practices.md|
+encryption|info|KMS Encryption|best-practices.md|
+auditLogging|info|Audit Logging|best-practices.md|
+k10InfraVolumeAccessMode|warn|K10 infra volumes|best-practices.md|
+storageRepositoryMaintenance|value-dependent:warn|Repository maintenance|best-practices.md|crit when the rollup is FAILING; warn for FAILING_INACTIVE, BLOCKED_DR_OWNERSHIP, DISABLED_BY_CONFIG and any other non-OK value; not a finding when NOT_CONFIGURED
+residualSnapshots|warn|Residual snapshots|best-practices.md|
+clusterScopedResources|info|Cluster-scoped|best-practices.md|
+exportRetentionExplicit|warn|Export retention|best-practices.md|
+policiesWithoutExport|warn|Export coverage|best-practices.md|
+snapshotRetentionHigh|info|Snapshot retention high|best-practices.md|
+snapshotRetentionZero|warn|Fast local recovery|best-practices.md|
+KDL_BP_CATALOG
+)
 OUTPUT_FILE=""
 SKIP_HELM=false
 
@@ -10358,6 +10394,7 @@ _ep "$TRANSFORMSETS_JSON" | jq -c '.items | map({name: .metadata.name, transform
 if [ "$MODE" = "json" ]; then
   jq -n \
     --arg kdlVersion "$KDL_VERSION" \
+    --argjson bpCatalog "$(printf '%s\n' "$BP_CATALOG_TABLE" | jq -Rcn '[inputs | select(length > 0) | split("|") | {key: .[0], severity: (.[1] | split(":")[0])} + (if (.[1] | startswith("value-dependent:")) then {baseSeverity: (.[1] | split(":")[1])} else {} end) + {label: .[2], doc: .[3]} + (if ((.[4] // "") != "") then {rule: .[4]} else {} end)]')" \
     --arg platform "$PLATFORM" \
     --arg version "$KASTEN_VERSION" \
     --arg kastenMajorMinor "${KASTEN_MAJOR_MINOR:-}" \
@@ -11358,6 +11395,10 @@ if [ "$MODE" = "json" ]; then
         },
         note: "Synthesis of 8 security pillars. Score and grade are intended for executive/CISO communication. Pillar weighting validated empirically; review against your org threat model."
       },
+
+      # Declared once in BP_CATALOG_TABLE; `bestPractices` below must hold
+      # exactly these keys (checked by .github/scripts/check-bp-catalog.sh).
+      bestPracticesCatalog: $bpCatalog,
 
       bestPractices: {
         disasterRecovery: $bpDr,
