@@ -22,8 +22,11 @@ jobs:
       - name: Install jq and shellcheck
         run: |
           sudo apt-get update
-          sudo apt-get install -y jq shellcheck
+          sudo apt-get install -y jq shellcheck python3-venv
+          python3 -m venv /tmp/venv && /tmp/venv/bin/pip install -q jsonschema
       - name: CI gate
+        env:
+          KDL_PYTHON: /tmp/venv/bin/python
         run: sh .github/scripts/ci.sh
 
   # BusyBox sh and the jq shipped by Alpine (1.7). shellcheck is enforced by the
@@ -34,11 +37,14 @@ jobs:
     container: alpine:3.20
     steps:
       - name: Install dependencies
-        run: apk add --no-cache jq git
+        run: |
+          apk add --no-cache jq git python3
+          python3 -m venv /tmp/venv && /tmp/venv/bin/pip install -q jsonschema
       - uses: actions/checkout@v4
       - name: CI gate
         env:
           KDL_CI_NO_SHELLCHECK: '1'
+          KDL_PYTHON: /tmp/venv/bin/python
         run: sh .github/scripts/ci.sh
 
   # jq 1.6 (the version Ubuntu 22.04 and Debian 11 ship), the floor KDL supports.
@@ -50,10 +56,12 @@ jobs:
       - name: Install dependencies
         run: |
           apt-get update
-          apt-get install -y jq git ca-certificates
+          apt-get install -y jq git ca-certificates python3-venv
           jq --version
+          python3 -m venv /tmp/venv && /tmp/venv/bin/pip install -q jsonschema
       - uses: actions/checkout@v4
       - name: CI gate
         env:
           KDL_CI_NO_SHELLCHECK: '1'
+          KDL_PYTHON: /tmp/venv/bin/python
         run: sh .github/scripts/ci.sh
