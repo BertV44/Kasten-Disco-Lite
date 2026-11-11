@@ -203,6 +203,8 @@ Separate POSIX sh script that takes two KDL JSON outputs and reports changes acr
 
 Classifies each change as improvement / regression / neutral. Exit code = number of regressions (capped at 99), 100 = usage error. Three output modes: `--human` (default), `--json` (structured), `--summary` (suppress no-change lines).
 
+`kdl-diff.sh --trend r1.json ... rN.json` shows the series of every indicator across N reports, with the first degradation and how long it persisted. Both modes compare `schemaVersion` when present. Details: [kdl-diff.md](kdl-diff.md).
+
 Backwards-compatible: missing keys in the baseline are reported as "newly available" rather than crashing — works even when comparing pre-v2.0 KDL output to v2.0. Designed for TAM quarterly reviews and CI gates.
 
 ```bash
