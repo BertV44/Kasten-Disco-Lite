@@ -263,6 +263,14 @@ trap '' PIPE 2>/dev/null || true
 ### -------------------------
 KDL_VERSION="2.7.3"
 
+# Version of the JSON report contract (kdl-report.schema.json), independent of
+# KDL_VERSION. MAJOR: a key removed or renamed, or a type changed. MINOR: a key
+# added, or an enum value added. PATCH: description-only schema correction.
+# Defined here once: the JSON, .github/scripts/check-schema.sh and the schema
+# file must all carry this same value. A report without schemaVersion predates
+# KDL 2.8.0. See docs/json-schema.md.
+KDL_SCHEMA_VERSION="1.0.0"
+
 # Highest Kasten release this build was validated against (#kasten-v9).
 # Surfaced in the report so a newer cluster is flagged as "not yet validated"
 # instead of silently analysed with stale assumptions.
@@ -10347,6 +10355,7 @@ _ep "$TRANSFORMSETS_JSON" | jq -c '.items | map({name: .metadata.name, transform
 if [ "$MODE" = "json" ]; then
   jq -n \
     --arg kdlVersion "$KDL_VERSION" \
+    --arg schemaVersion "$KDL_SCHEMA_VERSION" \
     --arg platform "$PLATFORM" \
     --arg version "$KASTEN_VERSION" \
     --arg kastenMajorMinor "${KASTEN_MAJOR_MINOR:-}" \
@@ -10814,6 +10823,7 @@ if [ "$MODE" = "json" ]; then
     ($profilesArr[0] // {"items":[]}) as $profiles |
     {
       kdlVersion: $kdlVersion,
+      schemaVersion: $schemaVersion,
       platform: $platform,
       kastenVersion: $version,
       # Compatibility signal (#kasten-v9): highest Kasten release this KDL
