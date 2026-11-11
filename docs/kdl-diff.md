@@ -32,8 +32,10 @@ trend output uses no colour.
 Reports are ordered by an internal timestamp when **every** report carries a
 parsable one (UTC, `YYYY-MM-DDTHH:MM:SS[.fff]Z`), looked up at `generatedAt`,
 `generated`, `timestamp`, `collectedAt`, `reportTime`, `scanDate`,
-`metadata.generatedAt` and `metadata.timestamp`, in that order. **KDL 2.7.x and
-2.8.0 reports do not carry any such field**, so today the order is the argument
+`metadata.generatedAt` and `metadata.timestamp`, in that order. KDL 2.8.0 and
+later write `generatedAt` (UTC, taken once at the start of the run), so a series
+given in any order is sorted chronologically. **KDL 2.7.x and older reports do
+not carry any such field**: a series that includes one falls back to the argument
 order, oldest first, and the output says so on its second line. In that case
 "first degraded" and "persists" count reports, not days. Name the files so the
 shell glob sorts them chronologically.
