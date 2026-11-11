@@ -12727,7 +12727,7 @@ printf '%s' "$(_safe_arg "$PROTECTED_NAMESPACES" '[]')" > "$TEMP_DIR/protectedNa
             namespace: (.metadata.namespace // null),
             frequency: .spec.frequency,
             subFrequency: .spec.subFrequency,
-            actions: [.spec.actions[].action],
+            actions: [.spec.actions[]?.action],
             # scope: "virtualMachine" for policies using either VM selector key
             # (virtualMachineRef, or virtualMachineNamespace new in Kasten 9.0).
             scope: policy_scope,
@@ -12930,6 +12930,8 @@ def sec_license:
     "@C_BOLD@[LICENSE] License Information@C_RESET@",
     ( if $l.status == "NOT_FOUND" then
         "  @C_YELLOW@[WARN]  No license secret detected@C_RESET@"
+      elif $l.status == "ERROR" then
+        "  @C_YELLOW@[WARN]  License information could not be computed (jq error); this is NOT 'no license'@C_RESET@"
       else
         ($l.parseableCount // 0) as $parseable
         | (($l.unparseable | length) // 0) as $unparseable
@@ -13447,9 +13449,9 @@ def sec_nsprotection:
     "  Total namespaces in cluster: \($inv.total)",
     "  Application namespaces (non-system): \($inv.application)",
     "  Explicitly targeted by policies: \($protn)",
-    ( if $ps.pausedSchemaStatus != "schema_confirmed" then
-        "  @C_YELLOW@[INFO]  Paused/enabled state could not be read (\($ps.pausedSchemaStatus)) -- coverage below assumes every policy is active, as it always has@C_RESET@"
-      elif $ps.pausedCount > 0 then
+    ( if $pol.pausedSchemaStatus != "schema_confirmed" then
+        "  @C_YELLOW@[INFO]  Paused/enabled state could not be read (\($pol.pausedSchemaStatus)) -- coverage below assumes every policy is active, as it always has@C_RESET@"
+      elif ($ps.pausedCount // 0) > 0 then
         "  @C_CYAN@Paused (excluded from coverage): \($ps.pausedCount)@C_RESET@"
       else empty end ),
     ( if $pol.appCount == 0 and $partial == true then
@@ -13500,52 +13502,58 @@ def sec_policyanalysis:
   .k10InfraVolumes.namespace as $ns
   | .policyAnalysis as $pa
   | $pa.summary as $s
-  | ($s.redundantPairsGenuine + $s.redundantPairsWithCatchall) as $totred
+  | ($s.redundantPairsGenuine // 0) as $redG
+  | ($s.redundantPairsWithCatchall // 0) as $redC
+  | ($s.pausedCount // 0) as $paused
+  | ($s.emptyCount // 0) as $nempty
+  | ($s.withNonExistingNsCount // 0) as $nonex
+  | ($s.unresolvableCount // 0) as $unres
+  | ($redG + $redC) as $totred
   | "",
     "@C_BOLD@[POLICY-ANALYSIS] Policy Analysis@C_RESET@ @C_CYAN@(NEW v2.0)@C_RESET@",
     "  @C_CYAN@Scope: \(.policies.appCount) app policies (system DR/reports excluded)@C_RESET@",
-    ( if $s.pausedSchemaStatus != "schema_confirmed" then
-        "  @C_YELLOW@[INFO]@C_RESET@  Paused/enabled state:  could not be read (\($s.pausedSchemaStatus))"
-      elif $s.pausedCount > 0 then
-        "  @C_CYAN@[INFO]@C_RESET@  Paused policies:       \($s.pausedCount) (excluded from coverage and redundant-pair checks)",
+    ( if .policies.pausedSchemaStatus != "schema_confirmed" then
+        "  @C_YELLOW@[INFO]@C_RESET@  Paused/enabled state:  could not be read (\(.policies.pausedSchemaStatus))"
+      elif $paused > 0 then
+        "  @C_CYAN@[INFO]@C_RESET@  Paused policies:       \($paused) (excluded from coverage and redundant-pair checks)",
         limit(10; $pa.resolved[]? | select(.pausedState == "paused") |
           "    - " + pdisp($ns) + " | selector=" + .selectorKind + " | targeted namespaces=" + (.targetedCount | tostring)),
-        ( if $s.pausedCount > 10 then "    ... and \($s.pausedCount - 10) more" else empty end )
+        ( if $paused > 10 then "    ... and \($paused - 10) more" else empty end )
       else
         "  @C_GREEN@[OK]@C_RESET@ Paused policies:       0"
       end ),
-    ( if $s.emptyCount == 0 then
+    ( if $nempty == 0 then
         "  @C_GREEN@[OK]@C_RESET@ Empty policies:        0 (all selectors match at least one existing namespace)"
       else
-        "  @C_RED@[WARN]@C_RESET@ Empty policies:        \($s.emptyCount) (selector matches no existing namespace)",
+        "  @C_RED@[WARN]@C_RESET@ Empty policies:        \($nempty) (selector matches no existing namespace)",
         limit(10; $pa.emptyPolicies[]? |
           "    - " + pdisp($ns) +
           " | selector=" + .selectorKind +
           (if (.nonExistingReferences | length) > 0 then " | references non-existing: " + (.nonExistingReferences | join(", ")) else "" end))
       end ),
-    ( if $s.withNonExistingNsCount > $s.emptyCount then
-        "  @C_YELLOW@[INFO]@C_RESET@  Policies with dead refs:\($s.withNonExistingNsCount - $s.emptyCount) (matchNames includes some non-existing namespaces but still has live ones)"
+    ( if $nonex > $nempty then
+        "  @C_YELLOW@[INFO]@C_RESET@  Policies with dead refs:\($nonex - $nempty) (matchNames includes some non-existing namespaces but still has live ones)"
       else empty end ),
-    ( if $s.unresolvableCount > 0 then
-        "  @C_CYAN@[INFO]@C_RESET@  Unresolvable selectors:\($s.unresolvableCount) (complex matchExpressions - NotIn/Exists/etc. - not statically resolved)",
+    ( if $unres > 0 then
+        "  @C_CYAN@[INFO]@C_RESET@  Unresolvable selectors:\($unres) (complex matchExpressions - NotIn/Exists/etc. - not statically resolved)",
         limit(5; $pa.unresolvablePolicies[]? | "    - " + pdisp($ns) + " (" + .selectorKind + ")")
       else empty end ),
     ( if $totred == 0 then
         "  @C_GREEN@[OK]@C_RESET@ Redundant policy pairs: 0 (no policies share both a namespace and an action)"
       else
-        ( if $s.redundantPairsGenuine > 0 then
-            "  @C_YELLOW@[WARN]@C_RESET@ Redundant policy pairs: \($s.redundantPairsGenuine) genuine (two non-catchall policies overlap)",
+        ( if $redG > 0 then
+            "  @C_YELLOW@[WARN]@C_RESET@ Redundant policy pairs: \($redG) genuine (two non-catchall policies overlap)",
             limit(10; $pa.redundantPairs[]? | select(.involvesCatchall | not) |
               "    - [" + ([range(0; (.policies | length)) as $i | .policies[$i] + (if ((.policyNamespaces[$i] // $ns) != $ns) then " (ns: " + .policyNamespaces[$i] + ")" else "" end)] | join(" <-> ")) + "]" +
               " | shared NS: " + (.sharedNamespaces | join(", ")) +
               " | shared actions: " + (.sharedActions | join(", ")) +
               (if .sameFrequency then " | same frequency" else " | different frequencies" end)),
-            ( if $s.redundantPairsGenuine > 10 then "    ... and \($s.redundantPairsGenuine - 10) more (see JSON output)" else empty end )
+            ( if $redG > 10 then "    ... and \($redG - 10) more (see JSON output)" else empty end )
           else
             "  @C_GREEN@[OK]@C_RESET@ Redundant policy pairs: 0 genuine"
           end ),
-        ( if $s.redundantPairsWithCatchall > 0 then
-            "  @C_CYAN@[INFO]@C_RESET@  Redundant with catch-all: \($s.redundantPairsWithCatchall) pair(s) (by-design when a catch-all policy exists)"
+        ( if $redC > 0 then
+            "  @C_CYAN@[INFO]@C_RESET@  Redundant with catch-all: \($redC) pair(s) (by-design when a catch-all policy exists)"
           else empty end )
       end );
 
@@ -14122,7 +14130,6 @@ def sec_storageclasses:
   | $vsc.provisionerClassification as $pc
   | "",
     "@C_BOLD@[STORAGE] StorageClasses & VolumeSnapshotClasses@C_RESET@ @C_CYAN@(NEW v1.9)@C_RESET@",
-    "",
     ( if $sc.rbacAccessible != true then
         "  @C_YELLOW@StorageClasses: N/A (RBAC denied or unreachable)@C_RESET@"
       else
@@ -14393,14 +14400,28 @@ def sec_footer:
   ( .discoveryDurationSeconds ) as $e
   | "",
     "@C_GREEN@[OK] Discovery completed in \(if $e >= 60 then "\(($e / 60) | floor)m \($e % 60)s" else "\($e)s" end)@C_RESET@";
-( sec_header, sec_license, sec_health, sec_restore, sec_failed, sec_stuck,
-  sec_multicluster, sec_reports, sec_dr, sec_immutability, sec_profiles, sec_presets,
-  sec_policies, sec_import, sec_lastrun, sec_duration, sec_rpo, sec_nsprotection,
-  sec_policyanalysis, sec_nsstatus, sec_k10resources, sec_catalog, sec_infravol,
-  sec_storagerepo, sec_orphaned, sec_residual, sec_rpdist, sec_kanister,
-  sec_transformsets, sec_monitoring, sec_virtualization, sec_k10config, sec_rbac,
-  sec_coveragesummary, sec_datausage, sec_storageclasses, sec_ransomware,
-  sec_bestpractices, sec_footer )
+def isolate(f; $name):
+  try f catch "  @C_YELLOW@[WARN] Section \($name) could not be rendered (jq error: \(. | tostring | .[0:120])); this is NOT an empty section@C_RESET@";
+
+( isolate(sec_header; "header"), isolate(sec_license; "license"), isolate(sec_health; "health"),
+  isolate(sec_restore; "restore"), isolate(sec_failed; "failed actions"), isolate(sec_stuck; "stuck actions"),
+  isolate(sec_multicluster; "multi-cluster"), isolate(sec_reports; "reports policy"),
+  isolate(sec_dr; "disaster recovery"), isolate(sec_immutability; "immutability"),
+  isolate(sec_profiles; "profiles"), isolate(sec_presets; "presets"),
+  isolate(sec_policies; "policies"), isolate(sec_import; "import policies"),
+  isolate(sec_lastrun; "policy last run"), isolate(sec_duration; "run duration"),
+  isolate(sec_rpo; "effective RPO"), isolate(sec_nsprotection; "namespace protection"),
+  isolate(sec_policyanalysis; "policy analysis"), isolate(sec_nsstatus; "namespace status"),
+  isolate(sec_k10resources; "K10 resources"), isolate(sec_catalog; "catalog"),
+  isolate(sec_infravol; "K10 infrastructure volumes"),
+  isolate(sec_storagerepo; "repository maintenance"), isolate(sec_orphaned; "orphaned restore points"),
+  isolate(sec_residual; "residual snapshots"), isolate(sec_rpdist; "restore points by namespace"),
+  isolate(sec_kanister; "kanister"), isolate(sec_transformsets; "transform sets"),
+  isolate(sec_monitoring; "monitoring"), isolate(sec_virtualization; "virtualization"),
+  isolate(sec_k10config; "K10 configuration"), isolate(sec_rbac; "RBAC"),
+  isolate(sec_coveragesummary; "policy coverage summary"), isolate(sec_datausage; "data usage"),
+  isolate(sec_storageclasses; "storage classes"), isolate(sec_ransomware; "ransomware readiness"),
+  isolate(sec_bestpractices; "best practices"), isolate(sec_footer; "footer") )
 KDL_RENDER_EOF
 } > "$RENDER_PROGRAM"
 
