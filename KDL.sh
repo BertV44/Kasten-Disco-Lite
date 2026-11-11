@@ -292,6 +292,17 @@ Options:
   --no-helm     Skip Helm release secret read (k10-config ConfigMap fallback
                 still used) — use in security-sensitive environments
   --output FILE Write output to FILE (auto-detects .json)
+  --anonymize   Replace names, hosts, IPs, UUIDs and other identifiers with stable
+                pseudonyms in the report. JSON only: needs --json or --output FILE.json
+                (see docs/anonymization.md)
+  --anonymize-salt VALUE
+                Secret salt: the same salt gives the same pseudonyms at every run, so
+                two anonymized reports can be compared with kdl-diff.sh. Prefer the
+                KDL_ANON_SALT environment variable (VALUE is visible in ps). Without a
+                salt, a random one is used for each run
+  --anonymize-map FILE
+                Also write the pseudonym -> real name table to FILE (mode 600). Keep it
+                at the customer; it undoes the anonymization
   --version     Show version and exit
   --help        Show this help message
 
@@ -300,6 +311,7 @@ Examples:
   $0 kasten-io --json --output discovery.json
   $0 kasten-io --debug --no-color
   $0 kasten-io --no-helm --json --output secure-discovery.json
+  KDL_ANON_SALT=my-secret $0 kasten-io --json --anonymize --output report-anon.json
 EOF
   exit 0
 }
@@ -310,15 +322,22 @@ case "${1:-}" in
   --version|-V) echo "Kasten Discovery Lite v${KDL_VERSION}"; exit 0 ;;
 esac
 
-NAMESPACE="${1:?Usage: $0 <namespace> [--debug|--json|--no-color|--no-helm|--output FILE|--help|--version]}"
+NAMESPACE="${1:?Usage: $0 <namespace> [--debug|--json|--no-color|--no-helm|--output FILE|--anonymize|--anonymize-salt VALUE|--anonymize-map FILE|--help|--version]}"
 MODE="human"
 DEBUG=false
 USE_COLOR=true
+ANONYMIZE=false
+ANON_SALT="${KDL_ANON_SALT-}"
+ANON_MAP=""
+ANON_SALT_OPT=false
 
 shift
 while [ $# -gt 0 ]; do
   case "$1" in
     --json) MODE="json" ;;
+    --anonymize) ANONYMIZE=true ;;
+    --anonymize-salt) ANON_SALT="${2:?--anonymize-salt requires a value}"; ANON_SALT_OPT=true; shift ;;
+    --anonymize-map) ANON_MAP="${2:?--anonymize-map requires a filename}"; shift ;;
     --debug) DEBUG=true ;;
     --no-color) USE_COLOR=false ;;
     --no-helm) SKIP_HELM=true ;;
@@ -337,6 +356,28 @@ done
 case "${OUTPUT_FILE:-}" in
   *.json) MODE="json" ;;
 esac
+
+# --anonymize works on the final JSON only. The terminal report is not
+# anonymized (it will be rendered from the JSON later): refuse before reading
+# anything from the cluster, so that no identifier can be emitted by mistake.
+if [ "$ANONYMIZE" = true ] && [ "$MODE" != "json" ]; then
+  echo "ERROR: --anonymize requires --json (or --output FILE.json): the terminal report is not anonymized. Nothing was collected and nothing was written." >&2
+  exit 2
+fi
+if [ "$ANONYMIZE" != true ] && { [ -n "$ANON_MAP" ] || [ "$ANON_SALT_OPT" = true ]; }; then
+  echo "ERROR: --anonymize-salt and --anonymize-map only apply together with --anonymize." >&2
+  exit 2
+fi
+if [ "$ANONYMIZE" = true ] && [ -n "$ANON_MAP" ]; then
+  if [ "$ANON_MAP" = "${OUTPUT_FILE:-}" ]; then
+    echo "ERROR: --anonymize-map must not be the same file as --output." >&2
+    exit 2
+  fi
+  if ! ( umask 077; : >> "$ANON_MAP" ) 2>/dev/null; then
+    echo "ERROR: cannot write the --anonymize-map file: $ANON_MAP" >&2
+    exit 2
+  fi
+fi
 
 # Disable colors when writing to file
 if [ -n "$OUTPUT_FILE" ]; then
@@ -10215,9 +10256,583 @@ _track_gap "$RANSOM_TLS" "$RANSOM_TLS_MAX" "TLS verification"
 debug "Ransomware readiness: ${RANSOM_TOTAL}/${RANSOM_MAX_TOTAL} (${RANSOM_GRADE}) | biggest gap: $RANSOM_BIGGEST_GAP (-${RANSOM_BIGGEST_GAP_POINTS} pts)"
 
 ##############################################################################
+# ANONYMIZATION (--anonymize) -- rules and limits: docs/anonymization.md
+#
+# A transformation of the FINAL JSON, in three jq passes, never a change to a
+# collection section:
+#   1. collect: list the identifiers found in the report (names read at known
+#      keys, plus anything shaped like a URL, host, IP, UUID or e-mail);
+#   2. assign: give each one a pseudonym (the original -> pseudonym table lives
+#      only in $TEMP_DIR, or in the --anonymize-map file when asked for);
+#   3. apply: rewrite every string value and every label key with them.
+# The raw report is written to $TEMP_DIR; nothing but the anonymized report is
+# ever sent to the output file or to stdout.
+##############################################################################
+_anon_write_programs() { # $1 = directory
+  cat > "$1/lib.jq" <<'KDL_ANON_LIB_EOF'
+# KDL --anonymize: shared library, pure jq (jq 1.6 compatible).
+# Concatenated in front of the collect, assign and apply programs.
+def set($a): reduce $a[] as $x ({}; .[$x] = true);
+
+# Names that are never anonymized: standard Kubernetes / OpenShift / Kasten names.
+set(["default","openshift","kasten-io","kasten-io-mc",
+     "k10-disaster-recovery-policy","k10-system-reports-policy",
+     "k10-license","k10-trial-license","starter-license","trialstarter-license",
+     "k10-k10-prometheus-config","k10-config","k10-features","k10-dr-secret",
+     "k10-admin","k10-basic","k10-ns-admin","k10-config-view","k10-config-edit",
+     "k10-mc-admin","k10-virtualmachines-admin","k10-prometheus-server",
+     "k10-id-provider","k10-kasten-operator-rhmp-controller-manager",
+     "aggregatedapis","aggregatedapis-svc","auth","auth-svc","bloblifecyclemanager-svc",
+     "catalog","catalog-svc","console-plugin","console-plugin-proxy",
+     "controllermanager","controllermanager-svc","crypto","crypto-svc",
+     "dashboardbff","dashboardbff-svc","events-svc","executor","executor-svc",
+     "frontend","frontend-svc","garbagecollector-svc","gateway","jobs","jobs-svc",
+     "kanister","kanister-sidecar","kanister-svc","logging","logging-svc","manager",
+     "metering","metering-svc","nginx","prometheus-server",
+     "prometheus-server-configmap-reload","repositories-svc","server","state","state-svc",
+     "vbrintegrationapi-svc","mc-svc","grafana","k10-grafana","unknown"]) as $K10 |
+
+# Vocabulary of the report itself: a customer name equal to one of these words is
+# left alone, otherwise enumerations and structural words would be rewritten.
+set(["all","none","null","true","false","N/A","n/a","unknown","namespace","namespaces",
+     "cluster","backup","export","import","restore","snapshot","snapshots","local",
+     "enabled","disabled","paused","active","system","default","LoadBalancer",
+     "NodePort","ClusterIP","HOST","UUID","IP","Route","Ingress","policy","profile",
+     "policies","profiles","status","state","name","items"]) as $RES |
+
+# Domains that carry no customer information: never masked, never collected.
+set(["kasten.io","kubernetes.io","k8s.io","openshift.io","openshift.com","coreos.com",
+     "veeam.com","redhat.com","golang.org","example.invalid","localhost","svc",
+     "cluster.local"]) as $STDDOM |
+
+# Top-level domains that mark a dotted token in prose as a host name.
+set(["com","net","org","io","edu","gov","local","lan","home","internal","intranet",
+     "corp","localdomain","cloud","dev","info","biz","eu","uk","de","fr","nl","ch",
+     "us","fi","se","no","dk","be","at","it","es","pl","cz"]) as $TLD |
+
+# Keys whose string value is a customer identifier (single valued).
+{ "namespace":"ns","appNamespace":"ns","targetNamespace":"ns","policyNamespace":"ns",
+  "k10Namespace":"ns","sourceNamespace":"ns","app":"ns","appName":"ns",
+  "policy":"policy","policyName":"policy","displayName":"policy",
+  "profile":"profile","exportProfile":"profile","importProfile":"profile",
+  "blockModeProfile":"profile","overrideLocationProfile":"profile",
+  "secret":"secret","customer":"customer","licenseId":"license",
+  "pvcName":"pvc","pvc":"pvc","volumeName":"pv","pv":"pv",
+  "vbrRepoName":"vbrrepo","clusterName":"cluster","primaryName":"cluster",
+  "clusterId":"cluster","vm":"vm","vmName":"vm","vmRef":"vmref",
+  "storageClass":"sc","storageClassName":"sc",
+  "bucket":"bucket","bucketName":"bucket","container":"bucket","containerName":"bucket",
+  "target":"target","region":"region",
+  "host":"hosty","hostname":"hosty","fqdn":"hosty","server":"hosty","issuer":"hosty",
+  "providerURL":"hosty","endpoint":"hosty","url":"hosty",
+  "node":"node","nodeName":"node","user":"user","group":"group","owner":"owner",
+  "release":"release","repository":"repo","repoName":"repo",
+  "configSource":"cm","configMap":"cm","presetRef":"preset",
+  "blueprint":"blueprint","blueprintName":"blueprint","runActionName":"action",
+  "actionName":"action" } as $IDKEYS |
+
+# Keys whose value is an array of identifiers, or whose parent names the kind of
+# the string items below it ("items" arrays).
+{ "targetedNamespaces":"ns","matchedNamespaces":"ns","sharedNamespaces":"ns",
+  "nonExistingReferences":"ns","actionableNamespaces":"ns",
+  "backedUpDespiteSelectorNamespaces":"ns","namespaces":"ns","policyNamespaces":"ns",
+  "matchNames":"ns","unprotectedNamespaces":"ns","excludedApps":"ns",
+  "policies":"policy","policyDisplayNames":"policy","retainerPolicies":"policy",
+  "policiesWithoutExport":"policy","snapshotRetentionZero":"policy",
+  "exportWithoutExplicitRetention":"policy","profiles":"profile",
+  "unprotectedVmList":"vmref","patterns":"ns" } as $LISTKEYS |
+
+# Keys whose string value is read by the report logic or is a version: left as is.
+set(["kdlVersion","kastenVersion","kubernetesVersion","version","detectedMajorMinor",
+     "validatedUpTo","provisioner","driver","drivers","provisioners","timestamp",
+     "lastBackup","lastExport","lastRestore","creationTimestamp","dateStart","dateEnd"]) as $KEEPKEYS |
+
+# Maps whose KEYS are label keys chosen by the customer.
+set(["labels","matchLabels","vmLabels","annotations","nodeSelector"]) as $LABMAPS |
+
+# When one value is met in several roles, the first role of this list wins.
+["ns","policy","profile","repo","vm","vmref","pvc","pv","secret","cm","user","group",
+ "sa","role","rbinding","blueprint","kbinding","transformset","preset","sc","vsc",
+ "cluster","customer","license","target","bucket","region","vbrrepo","node","owner",
+ "release","action","rp","obj","hosty","host","domain","email","ip","uuid",
+ "label","lval"] as $PRIO |
+
+def isstr: type == "string";
+def lex:
+  [ match("([A-Za-z0-9]+)|([^A-Za-z0-9]+)"; "g")
+    | [(.captures[0].string != null), .string] ];
+
+def is_pod($v):
+  ([$v | capture("^(?<b>.+)-[a-z0-9]{6,10}-[a-z0-9]{5}$")] | .[0].b) as $b1
+  | ([$v | capture("^(?<b>.+)-[a-z0-9]{5}$")] | .[0].b) as $b2
+  | (($b1 != null) and ($K10[$b1] == true)) or (($b2 != null) and ($K10[$b2] == true));
+def is_std($v):
+  ($K10[$v] == true)
+  or ($v | test("^(kube|openshift)-"))
+  or ($v | test("^k10-kasten-operator-"))
+  or ($v | test("^kasten-io-k10-"))
+  or ($v | test("^kasten-[a-z]+-svc$"))
+  or is_pod($v);
+def is_junk($v):
+  ($v | length) < 2 or ($v | length) > 253 or ($v | test("^[0-9.:_-]*$"))
+  or ($RES[$v] == true) or ($v | test("[[:cntrl:]]"));
+def infra_key($k):
+  ($k | test("(^|[.])(kubernetes|k8s|openshift|kasten|coreos|cncf|istio|knative|tekton|operatorframework)[.](io|com)(/|$)"))
+  or ($k | test("^olm[.]"));
+def generic_key($k):
+  $k | test("^(name|app|component|release|version|tier|managed-by|part-of|instance)$");
+def std_dom($h):
+  ($h | ascii_downcase) as $x
+  | ([ $STDDOM | keys[] | . as $d | select($x == $d or ($x | endswith("." + $d))) ] | length) > 0;
+def std_region($r):
+  ($r | test("^[a-z]{2,}(-[a-z]+)+-[0-9]+[a-z]?$"))
+  or ($r | test("^[a-z]+-[a-z]+[0-9]+(-[a-z])?$"))
+  or ($r | test("^(westeurope|northeurope|eastus2?|westus[23]?|centralus|southcentralus|northcentralus|uksouth|ukwest|francecentral|germanywestcentral|switzerlandnorth|swedencentral|norwayeast|japaneast|japanwest|australiaeast|canadacentral|brazilsouth|southeastasia|eastasia|koreacentral|centralindia|southafricanorth|uaenorth|us-east|us-west|eu-central|auto|default)$"));
+def isip($h):
+  ($h | test("^([0-9]{1,3}[.]){3}[0-9]{1,3}$"))
+  and ([$h | split(".")[] | tonumber] | all(. <= 255))
+  and ($h != "0.0.0.0") and ($h | test("^127[.]") | not);
+
+# Replace every regex match of a string; f gets the match object.
+def rewrite($re; f):
+  . as $s
+  | [match($re; "g")] as $ms
+  | if ($ms | length) == 0 then $s
+    else (reduce $ms[] as $m ({out: "", pos: 0};
+            .out += ($s[.pos:$m.offset] + ($m | f)) | .pos = ($m.offset + $m.length))
+          | .out + $s[.pos:])
+    end;
+
+# URLs, shared by the collect and apply passes.
+def URL_RE: "[A-Za-z][A-Za-z0-9+.-]*://[^\\s\"'<>(){},;|\\[\\]]+";
+def url_parts:
+  . as $u
+  | ($u | index("://")) as $i
+  | ($u[0:$i]) as $scheme
+  | ($u[($i + 3):]) as $rest
+  | ($rest | sub("[/?#].*$"; "") | sub("^.*@"; "")) as $hp
+  | ($hp | sub(":[0-9]+$"; "")) as $host
+  | ([$hp | capture(":(?<p>[0-9]+)$")] | .[0].p) as $port
+  | {scheme: $scheme, host: $host, port: $port};
+def url_keep($p):
+  ($p.host | length) == 0 or $p.host == "HOST" or $p.host == "host" or ($p.host | test("^[<]"))
+  or std_dom($p.host);
+
+# Host part of a value read at a host-bearing key (URL, host, host:port, IP).
+def host_of:
+  if index("://") != null then url_parts.host
+  else sub("[/?#].*$"; "") | sub(":[0-9]+$"; "") end;
+KDL_ANON_LIB_EOF
+  cat > "$1/collect.jq" <<'KDL_ANON_COLLECT_EOF'
+# KDL --anonymize, pass 1: list the identifiers found in the final report.
+# Input: the report. Output: [{c: class, o: original, s: scan}] (sorted).
+# s=false entries (label keys / label values) are replaced as whole keys or
+# values, never searched for inside prose.
+. as $R
+| { "policies":"policy","policyAnalysis":"policy","policyRunStats":"policy",
+    "importPolicies":"policy","policiesWithoutExport":"policy",
+    "retentionAnalysis":"policy","profiles":"profile","profileValidation":"profile",
+    "ransomwareReadiness":"profile","storageRepositories":"repo",
+    "policyPresets":"preset","transformSets":"transformset","k10InfraVolumes":"pvc",
+    "storageClasses":"sc","volumeSnapshotClasses":"vsc","virtualization":"vm",
+    "coverage":"ns","namespaceProtectionStatus":"ns","restorePointsByNamespace":"ns",
+    "failedActionsTop5":"action","stuckActions":"action","residualSnapshots":"rp",
+    "orphanedRestorePoints":"rp","health":"action" } as $SEC
+
+| def prio($c): ($PRIO | index($c)) // 999;
+  def mk($c; $o; $s): {c: $c, o: $o, s: $s};
+  def emit($c; $v):
+    if ($v | isstr) and (is_junk($v) | not) and (is_std($v) | not)
+    then mk($c; $v; true) else empty end;
+  # A namespace value may be a glob such as "prod-*": the literal parts are the
+  # identifier, the wildcard is kept by the replacement pass.
+  def emit_ns($v):
+    if ($v | isstr | not) then empty
+    elif ($v | index("*")) != null then
+      ($v | split("*")[] | . as $lit
+       | ($lit | sub("[-_.]+$"; "") | sub("^[-_.]+"; "")) as $st
+       | select((is_std($lit) | not) and (is_std($st) | not))
+       | emit("ns"; $st))
+    else emit("ns"; $v) end;
+  def emit_host($v):
+    if ($v | isstr | not) or ($RES[$v] == true) then empty else
+      ($v | host_of) as $h
+      | if ($h | length) < 2 or ($h | test("^[<]")) or ($RES[$h] == true)
+           or ($h | test("^[A-Za-z0-9._-]+$") | not) then empty
+        elif isip($h) then mk("ip"; $h; true)
+        elif std_dom($h) then empty
+        else mk("host"; $h; true) end
+    end;
+  def emit_vmref($v):
+    if ($v | isstr | not) then empty else
+      ($v | split("/")) as $a
+      | if ($a | length) >= 2 then emit("ns"; $a[0]), emit("vm"; ($a[1:] | join("/")))
+        else emit("vm"; $v) end
+    end;
+  def by_class($c; $v):
+    if $c == "ns" then emit_ns($v)
+    elif $c == "hosty" then emit_host($v)
+    elif $c == "vmref" then emit_vmref($v)
+    elif $c == "region" then (if ($v | isstr) and (std_region($v) | not) then emit("region"; $v) else empty end)
+    else emit($c; $v) end;
+  def nameclass($p):
+    ($R | getpath($p[0:-1])) as $o
+    | ($o | if type == "object" then (.kind // null) else null end) as $kind
+    | if $kind == "User" then "user"
+      elif $kind == "Group" then "group"
+      elif $kind == "ServiceAccount" then "sa"
+      elif $p[0] == "k10Rbac" then
+        (if ($p[1] == "clusterRoleBindings" or $p[1] == "roleBindings") then "rbinding" else "role" end)
+      elif $p[0] == "kanister" then (if $p[1] == "blueprints" then "blueprint" else "kbinding" end)
+      elif ($p[0] | isstr) and ($SEC[$p[0]] != null) then $SEC[$p[0]]
+      else "obj" end;
+  def label_entry($k; $v):
+    (if (infra_key($k) or generic_key($k)) then empty else mk("label"; $k; false) end),
+    (if ($v | isstr | not) then empty
+     elif ($k == "kubernetes.io/metadata.name" or $k == "k10.kasten.io/appName"
+           or $k == "k10.kasten.io/appNamespace" or $k == "k10.kasten.io/policyNamespace")
+       then emit("ns"; $v)
+     elif $k == "k10.kasten.io/policyName" then emit("policy"; $v)
+     elif $k == "k10.kasten.io/exportProfile" then emit("profile"; $v)
+     elif $k == "k10.kasten.io/runActionName" then emit("action"; $v)
+     elif infra_key($k) then empty
+     elif is_junk($v) or is_std($v) then empty
+     else mk("lval"; $v; false) end);
+
+  # ---- identifiers named by their key or by their place in the report ---------
+  def key_seeds:
+    ($R | paths) as $p
+    | ($R | getpath($p)) as $v
+    | ($p[-1]) as $k
+    | ($p | if length >= 2 then .[-2] else null end) as $pk
+    | ([$p[] | select(isstr)]) as $ks
+    | ($ks | last) as $nk
+    | ($ks | if length >= 2 then .[-2] else null end) as $nk2
+    | if ($v | isstr | not) then empty
+      elif ($k | isstr) then
+        if ($pk | isstr) and ($LABMAPS[$pk] == true) then label_entry($k; $v)
+        elif $KEEPKEYS[$k] == true then empty
+        elif $IDKEYS[$k] != null then by_class($IDKEYS[$k]; $v)
+        elif $k == "name" then by_class(nameclass($p); $v)
+        elif $k == "id" and $p[0] == "license" then emit("license"; $v)
+        else empty end
+      else
+        if $nk == "values" then
+          ($R | getpath($p[0:-2] + ["key"])) as $sk
+          | if ($sk | isstr) and $sk == "k10.kasten.io/appNamespace" then emit_ns($v)
+            elif ($sk | isstr) and (infra_key($sk) or generic_key($sk)) then empty
+            elif is_junk($v) or is_std($v) then empty
+            else mk("lval"; $v; false) end
+        elif $KEEPKEYS[$nk] == true then empty
+        elif $LISTKEYS[$nk] != null then by_class($LISTKEYS[$nk]; $v)
+        elif $nk == "items" and $LISTKEYS[$nk2] != null then by_class($LISTKEYS[$nk2]; $v)
+        else empty end
+      end;
+
+  # ---- identifiers recognised by their shape, in any string --------------------
+  def pat_seeds:
+    . as $s
+    | if ($s | length) < 5 then empty else
+        ( match(URL_RE; "g") | .string | url_parts as $p
+          | select(url_keep($p) | not) | $p.host
+          | if isip(.) then mk("ip"; .; true) else mk("host"; .; true) end ),
+        ( match("[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+([.][A-Za-z0-9-]+)+"; "g") | .string
+          | mk("email"; .; true) ),
+        ( match("(?<![0-9A-Za-z.])([0-9]{1,3}[.]){3}[0-9]{1,3}(?![0-9A-Za-z]|[.][0-9A-Za-z])"; "g")
+          | .string | select(isip(.)) | mk("ip"; .; true) ),
+        ( match("(?<![0-9A-Za-z])[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}(?![0-9A-Za-z])"; "g")
+          | .string | mk("uuid"; .; true) )
+      end;
+  def tok_seeds($DOM; $KEEPVAL):
+    if (test("[A-Za-z0-9][.][A-Za-z0-9]") | not) then empty else
+      ( match("[A-Za-z0-9_*.-]+"; "g") | .string
+        | sub("^[*.]+"; "") | sub("[.-]+$"; "")
+        | select(index(".") != null)
+        | . as $t | ($t | split(".")) as $L
+        | select(($L | length) >= 2 and ($L | all(test("^[A-Za-z0-9_-]+$"))))
+        | select(std_dom($t) | not)
+        | select($KEEPVAL[$t] != true)
+        | select(isip($t) | not)
+        | select(([range(0; ($L | length) - 1) | ($L[.:] | join("."))]
+                  | map(select($DOM[.] == true)) | length) > 0
+                 or ($TLD[($L | last | ascii_downcase)] == true))
+        | mk("host"; $t; true) )
+    end;
+
+  # Strings to scan, with the keys: a leaf under a read-by-the-logic key is skipped.
+  [ $R | paths(isstr) ] as $SP
+  | [ $SP[] | . as $p
+      | ([$p[] | select(isstr)] | last) as $nk
+      | select(($KEEPKEYS[$nk] != true))
+      | ($R | getpath($p)) ] as $STRS
+  | (set([ $SP[] | . as $p
+           | ([$p[] | select(isstr)] | last) as $nk
+           | select($KEEPKEYS[$nk] == true) | ($R | getpath($p)) ])) as $KEEPVAL
+  | [ $R | paths | select(.[-1] | isstr) | .[-1] ] | unique as $KEYS
+  | [ key_seeds ] as $S1
+  | [ ($STRS[] , $KEYS[]) | pat_seeds ] as $S2
+  | ( $S1 + $S2 | map(select(.c == "host") | .o) | unique ) as $HOSTS
+  | ( [ $HOSTS[] | split(".") as $L
+        | range(1; ($L | length) - 1) as $i | ($L[$i:] | join("."))
+        | select(std_dom(.) | not) ] | unique ) as $DOMS
+  | (set($DOMS)) as $DOM
+  | [ $DOMS[] | mk("domain"; .; true) ] as $S3
+  | [ ($STRS[] , $KEYS[]) | tok_seeds($DOM; $KEEPVAL) ] as $S4
+  | ($S1 + $S2 + $S3 + $S4) as $ALL
+  | ( [ $ALL[] | select(.s) ] | group_by(.o) | map(min_by(prio(.c))) ) as $A
+  | (set([ $A[] | .o ])) as $AS
+  | ( [ $ALL[] | select(.s | not) ] | group_by([.c, .o]) | map(.[0])
+      | map(select(.c == "label" or ($AS[.o] != true))) ) as $B
+  | ($A + $B) | map(select(.o | test("[[:cntrl:]]") | not)) | sort_by([.c, .o])
+KDL_ANON_COLLECT_EOF
+  cat > "$1/assign.jq" <<'KDL_ANON_ASSIGN_EOF'
+# KDL --anonymize, pass 2: give every identifier its pseudonym.
+# Input: none (jq -n). Args: --slurpfile ids FILE (output of pass 1),
+# --rawfile hashes FILE (one line per identifier, same order: "x<hex>" from a
+# SHA-256 tool or "d<decimal>" from cksum; empty when no salt was supplied),
+# --arg salted true|false, --arg salt S.
+# Output: {ids, labk, labv, counts}: original -> pseudonym, never put in the report.
+($ids[0]) as $I
+| ($salted == "true") as $SAL
+| ($hashes | split("\n")) as $HL
+| def oh($s): reduce ($s | explode[]) as $c (5381; (. * 33 + $c) % 2147483629);
+  def hexval:
+    explode | reduce .[] as $c (0;
+      . * 16 + (if $c >= 97 then $c - 87 elif $c >= 65 then $c - 55 else $c - 48 end));
+  def zeros($n): if $n > 0 then ([range($n) | "0"] | join("")) else "" end;
+  def pad($n; $w): ($n | tostring) as $s | zeros($w - ($s | length)) + $s;
+  def hex12($n):
+    def dig: if . < 10 then ([48 + .] | implode) else ([87 + .] | implode) end;
+    def hx($v; $k): if $k == 0 then "" else hx(($v / 16 | floor); $k - 1) + (($v % 16) | dig) end;
+    hx($n; 12);
+  def space($c):
+    if $c == "ip" then 16777214 elif $c == "uuid" then 17592186044416 else 999999 end;
+  # first n of an entry from its hash line
+  def n0($h; $c):
+    ($h[0:1]) as $t
+    | (if $t == "x" then ($h[1:12] | hexval) else (($h[1:] | tonumber? // 0) * 1031 + 7) end) as $v
+    | ($v % space($c)) + 1;
+  def fmt($c; $n; $w):
+    if $c == "ip" then
+      "10.\(($n / 65536 | floor) % 256).\(($n / 256 | floor) % 256).\($n % 256)"
+    elif $c == "uuid" then "00000000-0000-4000-8000-" + hex12($n)
+    elif $c == "host" then "host-" + pad($n; $w) + ".example.invalid"
+    elif $c == "domain" then "domain-" + pad($n; $w) + ".example.invalid"
+    elif $c == "email" then "mail-" + pad($n; $w) + "@example.invalid"
+    else $c + "-" + pad($n; $w) end;
+  ( [ range(0; ($I | length)) as $i | $I[$i] + {h: ($HL[$i] // "")} ] ) as $E
+  | (if $SAL then
+       reduce ($E | sort_by([.h, .o])[]) as $e ({used: {}, out: []};
+         ($e.c) as $c
+         | ({n: n0($e.h; $c), used: .used}
+            | until(.used["\($c):\(.n)"] | not; .n = ((.n % space($c)) + 1))) as $r
+         | .used = ($r.used + {"\($c):\($r.n)": true})
+         | .out += [{c: $c, o: $e.o, s: $e.s, p: fmt($c; $r.n; 6)}])
+       | .out
+     else
+       reduce ($E | sort_by([oh($salt + "\n" + .o), .o])[]) as $e ({cnt: {}, out: []};
+         ($e.c) as $c
+         | ((.cnt[$c] // 0) + 1) as $n
+         | .cnt[$c] = $n
+         | .out += [{c: $c, o: $e.o, s: $e.s, p: fmt($c; $n; 4)}])
+       | .out
+     end) as $OUT
+  | { ids: (reduce ($OUT[] | select(.s)) as $e ({}; .[$e.o] = $e.p)),
+      labk: (reduce ($OUT[] | select(.c == "label")) as $e ({}; .[$e.o] = $e.p)),
+      labv: (reduce ($OUT[] | select(.c == "lval")) as $e ({}; .[$e.o] = $e.p)),
+      counts: ($OUT | group_by(.c) | map({key: .[0].c, value: length}) | from_entries) }
+KDL_ANON_ASSIGN_EOF
+  cat > "$1/apply.jq" <<'KDL_ANON_APPLY_EOF'
+# KDL --anonymize, pass 3: rewrite the report with the pseudonyms.
+# Input: the report. Args: --slurpfile map FILE (output of pass 2),
+# --arg saltmode supplied|random, --arg hashalg NAME.
+($map[0]) as $M
+| ($M.ids) as $IDS
+| ($M.labk) as $LABK
+| ($M.labv) as $LABV
+# First run of each identifier -> the run counts it can span (longest first), so
+# that most positions of a string cost one lookup.
+| (reduce ($IDS | keys[]) as $o ({};
+     ($o | lex) as $L
+     | ($L | length) as $n
+     | if $L[0][0] and $L[$n - 1][0] then .[$L[0][1]] += [$n] else . end)
+   | map_values(unique | reverse)) as $BYFIRST
+
+# Replace identifiers inside a string: leftmost-longest match over whole runs of
+# letters and digits. A short single-word identifier (4 characters or fewer, e.g.
+# "app" or "test") matches only when it stands alone: a name that continues
+# through "-", "_" or "." (kdrill-app-x, app.example) is a different token.
+| def idscan:
+    . as $s
+    | if ($s | test("[A-Za-z0-9]") | not) then $s else
+        (lex) as $L
+        | ($L | length) as $n
+        | def jb($i): ($i >= 2) and ($L[$i - 1][1] | test("^[-_.]$"));
+          def ja($j): ($j + 1 < $n) and ($L[$j][1] | test("^[-_.]$"));
+          # Last run of the name-like token that starts at run $j (runs joined by a
+          # single "-", "_" or "."); a standard name is copied whole so that an
+          # identifier inside it (openshift-monitoring) is never rewritten.
+          def tend($j):
+            if ($j + 2 < $n) and ($L[$j + 1][1] | test("^[-_.]$")) then tend($j + 2) else $j end;
+          def go($i; $acc):
+            if $i >= $n then $acc
+            elif ($L[$i][0] | not) then go($i + 1; $acc + $L[$i][1])
+            elif ((jb($i) | not)
+                  and (tend($i) as $te | ($te > $i)
+                       and (($L[$i:($te + 1)] | map(.[1]) | join("")) | is_std(.)))) then
+              (tend($i)) as $te
+              | go($te + 1; $acc + ($L[$i:($te + 1)] | map(.[1]) | join("")))
+            else
+              ( first( ($BYFIRST[$L[$i][1]] // [])[] | select($i + . <= $n)
+                       | . as $k
+                       | ($L[$i:($i + $k)] | map(.[1]) | join("")) as $t
+                       | select($IDS[$t] != null)
+                       | select(($k > 1) or (($t | length) > 4)
+                                or ((jb($i) | not) and (ja($i + 1) | not)))
+                       | {k: $k, t: $t} ) // null ) as $m
+              | if $m == null then go($i + 1; $acc + $L[$i][1])
+                else go($i + $m.k; $acc + $IDS[$m.t]) end
+            end;
+          go(0; "")
+      end;
+  def url_sub:
+    rewrite(URL_RE;
+      .string as $u
+      | ($u | url_parts) as $p
+      | if url_keep($p) then $u
+        elif $IDS[$p.host] == null then $u
+        else $p.scheme + "://" + $IDS[$p.host]
+             + (if $p.port != null then ":" + $p.port else "" end) end);
+  def xs: if isstr then (url_sub | idscan) else . end;
+  def xk: if test("[-./: ]") then idscan else . end;
+  def lkey($k):
+    if infra_key($k) or generic_key($k) then ($k | idscan) else ($LABK[$k] // $k) end;
+  def labv($k; $v):
+    if ($v | isstr | not) then $v
+    elif is_junk($v) or is_std($v) then $v
+    elif $IDS[$v] != null then ($v | xs)
+    elif infra_key($k) then ($v | xs)
+    else ($LABV[$v] // $v) end;
+  def xf($pk):
+    if isstr then (if $KEEPKEYS[$pk] == true then . else xs end)
+    elif type == "array" then map(xf($pk))
+    elif type == "object" then
+      . as $o
+      | if ($pk | isstr) and ($LABMAPS[$pk] == true) then
+          reduce ($o | keys_unsorted[]) as $k ({}; .[lkey($k)] = labv($k; $o[$k]))
+        elif ($o | has("key")) and ($o | has("values"))
+             and (($o.key | isstr)) and (($o.values | type) == "array") then
+          ($o.key) as $sk
+          | reduce ($o | keys_unsorted[]) as $k ({};
+              .[$k | xk] =
+                (if $k == "key" then lkey($sk)
+                 elif $k == "values" then
+                   (if $sk == "k10.kasten.io/appNamespace" then ($o[$k] | map(xs))
+                    else ($o[$k] | map(labv($sk; .))) end)
+                 else ($o[$k] | xf($k)) end))
+        else
+          reduce ($o | keys_unsorted[]) as $k ({}; .[$k | xk] = ($o[$k] | xf($k)))
+        end
+    else . end;
+
+  xf(null)
+  | .anonymized = {
+      enabled: true,
+      schema: 1,
+      saltMode: $saltmode,
+      stable: ($saltmode == "supplied"),
+      hash: $hashalg,
+      pseudonymFormat: (if $saltmode == "supplied" then "class-NNNNNN" else "class-NNNN" end),
+      identifiers: ($M.counts | [.[]] | add // 0),
+      byClass: $M.counts,
+      rules: "docs/anonymization.md",
+      notAnonymized: ["standard Kubernetes, OpenShift and Kasten names",
+                      "CSI provisioners and drivers", "versions, dates, numbers, statuses"]
+    }
+KDL_ANON_APPLY_EOF
+}
+
+# Strongest hash available. sha256sum, shasum and openssl are not guaranteed on a
+# minimal host; cksum (POSIX) is the last resort and is NOT dictionary-resistant.
+_anon_hash_tool() {
+  if command -v sha256sum >/dev/null 2>&1; then echo sha256sum
+  elif command -v shasum >/dev/null 2>&1; then echo shasum
+  elif command -v openssl >/dev/null 2>&1; then echo openssl
+  else echo cksum; fi
+}
+
+# stdin -> "x<hex>" (SHA-256) or "d<decimal>" (cksum)
+_anon_hash() {
+  case "$1" in
+    sha256sum) sha256sum | cut -c1-64 | sed 's/^/x/' ;;
+    shasum) shasum -a 256 | cut -c1-64 | sed 's/^/x/' ;;
+    openssl) openssl dgst -sha256 | sed 's/^.*= *//' | sed 's/^/x/' ;;
+    *) cksum | cut -d' ' -f1 | sed 's/^/d/' ;;
+  esac
+}
+
+_anon_random() {
+  _ar_s=""
+  if [ -r /dev/urandom ]; then
+    _ar_s=$(od -An -N16 -tx1 /dev/urandom 2>/dev/null | tr -d ' \n')
+  fi
+  if [ -z "$_ar_s" ]; then
+    _ar_s=$(awk 'BEGIN { srand(); for (i = 0; i < 4; i++) printf "%08x", int(rand() * 4294967296) }')$(date +%s)$$
+  fi
+  printf '%s' "$_ar_s"
+}
+
+# $1 = raw report, $2 = destination of the anonymized report
+anonymize_report() {
+  _an_dir="$TEMP_DIR/anon"
+  mkdir -p "$_an_dir" || return 1
+  _anon_write_programs "$_an_dir"
+  cat "$_an_dir/lib.jq" "$_an_dir/collect.jq" > "$_an_dir/pass1.jq"
+  cat "$_an_dir/lib.jq" "$_an_dir/apply.jq" > "$_an_dir/pass3.jq"
+  jq -f "$_an_dir/pass1.jq" "$1" > "$_an_dir/ids.json" || return 1
+  if [ -n "$ANON_SALT" ]; then
+    _an_tool=$(_anon_hash_tool)
+    if [ "$_an_tool" = cksum ]; then
+      warn "No SHA-256 tool (sha256sum, shasum, openssl): the salt is mixed with cksum, which does not resist a dictionary attack on the pseudonyms."
+    fi
+    jq -r '.[] | .o' "$_an_dir/ids.json" | while IFS= read -r _an_v; do
+      printf '%s\n' "$(printf '%s\n%s' "$ANON_SALT" "$_an_v" | _anon_hash "$_an_tool")"
+    done > "$_an_dir/hashes.txt"
+    _an_salted=true; _an_mode=supplied; _an_salt=""
+  else
+    _an_tool=none
+    : > "$_an_dir/hashes.txt"
+    _an_salted=false; _an_mode=random; _an_salt=$(_anon_random)
+  fi
+  jq -n --slurpfile ids "$_an_dir/ids.json" --rawfile hashes "$_an_dir/hashes.txt" \
+    --arg salted "$_an_salted" --arg salt "$_an_salt" -f "$_an_dir/assign.jq" \
+    > "$_an_dir/map.json" || return 1
+  jq --slurpfile map "$_an_dir/map.json" --arg saltmode "$_an_mode" --arg hashalg "$_an_tool" \
+    -f "$_an_dir/pass3.jq" "$1" > "$2" || return 1
+  jq -e . "$2" >/dev/null 2>&1 || return 1
+  if [ -n "$ANON_MAP" ]; then
+    # original -> pseudonym: the one file that can undo the anonymization.
+    ( umask 077
+      jq '. + {warning: "Maps pseudonyms back to the real names. Keep it on the customer side; never send it with the report."}' \
+        "$_an_dir/map.json" > "$ANON_MAP" ) || return 1
+  fi
+  _an_count=$(jq -r '.anonymized.identifiers' "$2" 2>/dev/null || echo "?")
+  echo "Anonymized report: $_an_count identifiers pseudonymized (salt: $_an_mode)." >&2
+  if [ "$_an_mode" = random ]; then
+    echo "No salt supplied: pseudonyms change at every run. Use --anonymize-salt or KDL_ANON_SALT to compare two anonymized reports with kdl-diff.sh." >&2
+  fi
+  return 0
+}
+
+##############################################################################
 # OUTPUT REDIRECTION
 ##############################################################################
-if [ -n "$OUTPUT_FILE" ]; then
+if [ "$ANONYMIZE" = true ]; then
+  # The raw report never reaches the output file or stdout: it is written
+  # here, anonymized, and only then emitted (see anonymize_report).
+  exec 3>&1
+  exec > "$TEMP_DIR/kdl-raw.json"
+elif [ -n "$OUTPUT_FILE" ]; then
   exec 3>&1  # save original stdout
   exec > "$OUTPUT_FILE"
 fi
@@ -11752,7 +12367,19 @@ if [ "$MODE" = "json" ]; then
       }
     }'
   # Finalize output file for JSON mode
-  if [ -n "$OUTPUT_FILE" ]; then
+  if [ "$ANONYMIZE" = true ]; then
+    exec 1>&3 3>&-
+    if ! anonymize_report "$TEMP_DIR/kdl-raw.json" "$TEMP_DIR/kdl-anon.json"; then
+      error "Anonymization failed: no report was written (the raw report is never emitted)."
+      exit 1
+    fi
+    if [ -n "$OUTPUT_FILE" ]; then
+      cat "$TEMP_DIR/kdl-anon.json" > "$OUTPUT_FILE"
+      echo "Output written to $OUTPUT_FILE" >&2
+    else
+      cat "$TEMP_DIR/kdl-anon.json"
+    fi
+  elif [ -n "$OUTPUT_FILE" ]; then
     exec 1>&3 3>&-
     echo "Output written to $OUTPUT_FILE" >&2
   fi

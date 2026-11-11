@@ -723,7 +723,7 @@ body.only-issues tbody tr:not(.has-issue) { display:none; }
 <div class=\"topbar\">
   <div>
     <h1>Kasten Discovery Lite Report</h1>
-    <div class=\"subtitle\">Generated: " + (now | strftime("%Y-%m-%d %H:%M:%S UTC")) + " | Platform: " + .platform + " | Version: " + .kastenVersion + (if .kdlVersion then " | KDL: v" + .kdlVersion else "" end) + (if .k10Configuration.source then " | Config Source: " + .k10Configuration.source else "" end) + "</div>
+    <div class=\"subtitle\">Generated: " + (now | strftime("%Y-%m-%d %H:%M:%S UTC")) + " | Platform: " + .platform + " | Version: " + .kastenVersion + (if .kdlVersion then " | KDL: v" + .kdlVersion else "" end) + (if .k10Configuration.source then " | Config Source: " + .k10Configuration.source else "" end) + (if .anonymized.enabled == true then " | ANONYMIZED" else "" end) + "</div>
   </div>
   <div class=\"controls\">
     <button class=\"btn\" id=\"issuesToggle\" aria-pressed=\"false\">Only issues</button>
