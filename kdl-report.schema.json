@@ -809,13 +809,37 @@
                 "type": "string"
               },
               "frequency": {
-                "$ref": "#/$defs/nullableString"
+                "$ref": "#/$defs/nullableString",
+                "description": "Backup frequency (spec.backup.frequency; spec.frequency on older catalogs). null when the preset does not set it."
               },
               "retention": {
                 "type": [
                   "object",
                   "null"
-                ]
+                ],
+                "description": "Backup retention (spec.backup.retention; spec.retention on older catalogs): hourly, daily, weekly, monthly, yearly and/or table. null when not set."
+              },
+              "exports": {
+                "type": "array",
+                "description": "Export settings of the preset: spec.exports[] when set (it supersedes the deprecated spec.export), otherwise spec.export as a one-entry list, otherwise empty.",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "frequency": {
+                      "$ref": "#/$defs/nullableString"
+                    },
+                    "retention": {
+                      "type": [
+                        "object",
+                        "null"
+                      ]
+                    },
+                    "profile": {
+                      "$ref": "#/$defs/nullableString",
+                      "description": "Name of the location profile of this export."
+                    }
+                  }
+                }
               }
             },
             "required": [

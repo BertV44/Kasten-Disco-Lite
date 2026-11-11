@@ -714,6 +714,35 @@ def deepest_msg($depth):
 def deepest_msg: deepest_msg(5);
 '
 
+# PolicyPreset normaliser (v2.8.0). The served schema (config.kio.kasten.io/v1alpha1
+# PolicyPreset) keeps the settings under spec.backup.{frequency,retention,profile}
+# and spec.export.{frequency,retention,profile}; spec.exports[] (a list, one entry
+# per export location) supersedes the deprecated single spec.export when both are
+# set. The pre-9.0 layout (spec.frequency / spec.retention) is kept as a fallback
+# for older catalogs. A value the preset does not set is null, never a default.
+# shellcheck disable=SC2016  # jq program: $vars are jq variables, single quotes are intended
+JQ_PRESET_LIB='
+def preset_exports:
+  ((.spec // {}) as $s
+   | (if (($s.exports // []) | type) == "array" and (($s.exports // []) | length) > 0 then $s.exports
+      elif ($s.export | type) == "object" then [$s.export]
+      else [] end)
+   | map({frequency: (.frequency // null), retention: (.retention // null),
+          profile: (.profile.name // null)}));
+def preset_norm:
+  ((.spec // {}) as $s
+   | {name: .metadata.name,
+      frequency: ($s.backup.frequency // $s.frequency // null),
+      retention: ($s.backup.retention // $s.retention // null),
+      exports: preset_exports});
+def ret_str:
+  if type == "object" then
+    (to_entries | map(select(.value != null)
+       | "\(.key)=" + (if (.value | type) == "array" then "<\(.value | length) entries>" else (.value | tostring) end))
+     | join(", "))
+  else tostring end;
+'
+
 # --- Shared selector helpers (v2.2.0, #kasten-v9) -------------------------
 # Kasten 9.0 added a second VM selector shape. A policy now targets either
 # namespaces or VMs, via one of three mutually-exclusive matchExpression keys
@@ -11361,7 +11390,7 @@ printf '%s' "$K10_INFRA_VOLUMES" > "$TEMP_DIR/k10InfraVolumes.json"
 printf '%s' "$K10_PVC_FINDINGS" > "$TEMP_DIR/k10InfraVolumeFindings.json"
 printf '%s' "$K10_PVC_EXCLUDED" > "$TEMP_DIR/k10InfraVolumesExcluded.json"
 printf '%s' "$STORAGE_REPO_MAINTENANCE" > "$TEMP_DIR/storageRepoMaintenance.json"
-_ep "$PRESETS_JSON" | jq -c '.items | map({name: .metadata.name, frequency: .spec.frequency, retention: .spec.retention})' > "$TEMP_DIR/presets.json" 2>/dev/null || echo '[]' > "$TEMP_DIR/presets.json"
+_ep "$PRESETS_JSON" | jq -c "$JQ_PRESET_LIB"'.items | map(preset_norm)' > "$TEMP_DIR/presets.json" 2>/dev/null || echo '[]' > "$TEMP_DIR/presets.json"
 jq -c '.items | map({name: .metadata.name, namespace: .metadata.namespace, actions: ((.actions // .spec.actions // {}) | keys)})' "$BLUEPRINTS_FILE" > "$TEMP_DIR/blueprints.json" 2>/dev/null || echo '[]' > "$TEMP_DIR/blueprints.json"
 jq -c '.items | map({name: .metadata.name, namespace: .metadata.namespace, blueprint: (.spec.blueprintRef.name // "N/A")})' "$BINDINGS_FILE" > "$TEMP_DIR/bindings.json" 2>/dev/null || echo '[]' > "$TEMP_DIR/bindings.json"
 _ep "$TRANSFORMSETS_JSON" | jq -c '.items | map({name: .metadata.name, transformCount: ((.spec.transforms // []) | length)})' > "$TEMP_DIR/transformsets.json" 2>/dev/null || echo '[]' > "$TEMP_DIR/transformsets.json"
@@ -13111,13 +13140,14 @@ fi
 printf "\n${COLOR_BOLD}[LIST] Policy Presets${COLOR_RESET}\n"
 if [ "$PRESET_COUNT" -gt 0 ]; then
   printf "  Presets: ${COLOR_GREEN}$PRESET_COUNT${COLOR_RESET}\n"
-  _ep "$PRESETS_JSON" | jq -r '
-.items[]? |
-"  - \(.metadata.name)\n" +
-"    Frequency: \(.spec.frequency // "not set")\n" +
-(if .spec.retention then
-  "    Retention: " + ([.spec.retention | to_entries[] | "\(.key)=\(.value)"] | join(", ")) + "\n"
-else "" end)
+  _ep "$PRESETS_JSON" | jq -r "$JQ_PRESET_LIB"'
+.items[]? | preset_norm |
+"  - \(.name)\n" +
+"    Frequency: \(.frequency // "not set")\n" +
+(if .retention then "    Retention: " + (.retention | ret_str) + "\n" else "" end) +
+([.exports[]? | "    Export" + (if .profile then " to " + .profile else "" end) + ": "
+   + (.frequency // "not set")
+   + (if .retention then " (retention " + (.retention | ret_str) + ")" else "" end) + "\n"] | join(""))
 ' 2>/dev/null || printf "  ${COLOR_YELLOW}Unable to parse preset details${COLOR_RESET}\n"
   if [ "$POLICIES_WITH_PRESETS" -gt 0 ]; then
     printf "  Policies using presets: ${COLOR_GREEN}$POLICIES_WITH_PRESETS${COLOR_RESET}\n"
