@@ -93,7 +93,9 @@ case "$cmd" in
     _mask_txt < "$o/base/report.txt" > "$o/base.txt.n"; _mask_txt < "$o/cand/report.txt" > "$o/cand.txt.n"
     diff -u "$o/base.json.n" "$o/cand.json.n" > "$o/json.diff" || st=1
     diff -u "$o/base.txt.n" "$o/cand.txt.n" > "$o/txt.diff" || st=1
-    diff -u "$o/base/report.html" "$o/cand/report.html" > "$o/html.diff" || st=1
+    _mask_html() { sed -E 's/[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2} UTC/<masked>/g' "$1"; }
+    _mask_html "$o/base/report.html" > "$o/base.html.n"; _mask_html "$o/cand/report.html" > "$o/cand.html.n"
+    diff -u "$o/base.html.n" "$o/cand.html.n" > "$o/html.diff" || st=1
     for s in json txt html; do printf '%-5s diff lines: %s\n' "$s" "$(grep -c '^[-+][^-+]' "$o/$s.diff")"; done
     [ -s "$c/../unrecorded.log" ] && echo "unrecorded calls: $(sort -u "$c/../unrecorded.log" | wc -l | tr -d ' ') (see $c/../unrecorded.log)"
     exit $st ;;
