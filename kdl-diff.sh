@@ -1600,10 +1600,20 @@ snapshotRetentionHigh|info|Snapshot retention high|best-practices.md|
 snapshotRetentionZero|warn|Fast local recovery|best-practices.md|
 KDL_BP_CATALOG
 )
-BP_LIST=$(jq -r 'if ((.bestPracticesCatalog | type) == "array") and ((.bestPracticesCatalog | length) > 0) then .bestPracticesCatalog[].key else empty end' "$CURRENT" 2>/dev/null || true)
-if [ -z "$BP_LIST" ]; then
-  BP_LIST=$(printf '%s\n' "$BP_CATALOG_TABLE" | cut -d'|' -f1)
-fi
+# The catalog of EACH report (the embedded copy stands in for a report that has
+# none), then their union: a check only the baseline knows (removed since) is
+# compared as well as one only the current report knows. A check that is in one
+# catalog and not in the other cannot be compared: it is reported, not ignored.
+_bp_embedded=$(printf '%s\n' "$BP_CATALOG_TABLE" | cut -d'|' -f1)
+_bp_cat() { # $1 = report
+  _bpc=$(jq -r 'if ((.bestPracticesCatalog | type) == "array") and ((.bestPracticesCatalog | length) > 0) then .bestPracticesCatalog[].key else empty end' "$1" 2>/dev/null || true)
+  if [ -z "$_bpc" ]; then _bpc=$_bp_embedded; fi
+  printf '%s\n' "$_bpc"
+}
+BP_CAT_B=$(_bp_cat "$BASELINE")
+BP_CAT_C=$(_bp_cat "$CURRENT")
+BP_LIST=$(printf '%s\n%s\n' "$BP_CAT_C" "$BP_CAT_B" | awk 'NF && !seen[$0]++')
+BP_NC=$(printf '%s\n%s\n' "$BP_CAT_C" "$BP_CAT_B" | awk 'NF { n[$0]++ } END { for (k in n) if (n[k] == 1) print k }' | sort)
 BP_CHANGES_JSON="["
 BP_FIRST=true
 BP_CHANGED=false
@@ -1643,6 +1653,18 @@ if [ "$BP_CHANGED" = false ] && [ "$SUMMARY_ONLY" = false ] && [ "$MODE" = "huma
   print_change "[OK]" "$COLOR_GREEN" "No changes across tracked best practices"
 fi
 add_section_json "bestPractices" "$BP_CHANGES_JSON"
+if [ -n "$BP_NC" ]; then
+  BP_NC_JSON="["
+  _bp_first=true
+  for _bp in $BP_NC; do
+    if printf '%s\n' "$BP_CAT_B" | grep -qx "$_bp"; then _bp_side=current; else _bp_side=baseline; fi
+    print_change "[N/C]" "$COLOR_YELLOW" "${_bp}: not in the ${_bp_side} report's catalog - not comparable, not removed"
+    if [ "$_bp_first" = true ]; then _bp_first=false; else BP_NC_JSON="${BP_NC_JSON},"; fi
+    BP_NC_JSON="${BP_NC_JSON}{\"pillar\":\"${_bp}\",\"absentIn\":\"${_bp_side}\"}"
+  done
+  BP_NC_JSON="${BP_NC_JSON}]"
+  add_section_json "bestPracticesNotComparable" "$BP_NC_JSON"
+fi
 
 ### -------------------------
 ### Schema compatibility (only when a schemaVersion is present)
@@ -1654,6 +1676,7 @@ add_section_json "bestPractices" "$BP_CHANGES_JSON"
 # BP_LIST.
 if [ "$SCHEMA_PRESENT" = "true" ]; then
   SCHEMA_NC='[]'
+  SCHEMA_NC_FAILED=false
   if [ "$SCHEMA_MAJOR_MISMATCH" = "true" ]; then
     SCHEMA_NC=$(jq -n -c --slurpfile b "$BASELINE" --slurpfile c "$CURRENT" '
       def has_path($d; $p): ((try ($d | getpath($p)) catch null) != null);
@@ -1680,10 +1703,12 @@ if [ "$SCHEMA_PRESENT" = "true" ]; then
          | (has_path($b[0]; $p)) as $inB | (has_path($c[0]; $p)) as $inC
          | select($inB != $inC)
          | {key: ($p | join(".")), absentIn: (if $inB then "current" else "baseline" end)}]
-    ' 2>/dev/null) || SCHEMA_NC='[]'
+    ' 2>/dev/null) || { SCHEMA_NC='[]'; SCHEMA_NC_FAILED=true; }
     print_section "Schema compatibility"
     _nc_count=$(printf '%s' "$SCHEMA_NC" | jq 'length')
-    if [ "$_nc_count" -eq 0 ]; then
+    if [ "$SCHEMA_NC_FAILED" = true ]; then
+      print_change "[N/A]" "$COLOR_YELLOW" "Not assessed: the key comparison could not be computed (jq error); do not read this section as 'no key is missing'"
+    elif [ "$_nc_count" -eq 0 ]; then
       print_change "[OK]" "$COLOR_GREEN" "No key is present on one side only"
     else
       printf '%s' "$SCHEMA_NC" | jq -r '.[] | "\(.key) \(.absentIn)"' | while read -r _k _side; do
@@ -1693,10 +1718,11 @@ if [ "$SCHEMA_PRESENT" = "true" ]; then
   fi
   SCHEMA_JSON=$(jq -c -n \
     --arg b "$B_SCHEMA" --arg c "$C_SCHEMA" \
-    --argjson mm "$SCHEMA_MAJOR_MISMATCH" --argjson nc "$SCHEMA_NC" '
+    --argjson mm "$SCHEMA_MAJOR_MISMATCH" --argjson nc "$SCHEMA_NC" --argjson failed "$SCHEMA_NC_FAILED" '
     {baselineSchemaVersion: (if $b == "" then null else $b end),
      currentSchemaVersion: (if $c == "" then null else $c end),
      majorMismatch: $mm, notComparable: $nc}
+    + (if $failed then {notAssessed: true} else {} end)
   ')
   add_section_json "schema" "$SCHEMA_JSON"
 fi

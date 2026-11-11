@@ -239,4 +239,20 @@ printf '%s\n' "$T3" | grep -q 'not comparable (pseudonyms differ' || fail "--tre
 printf '%s\n' "$T3" | grep -q 'DEGRADED' && printf '%s\n' "$T3" | grep -i 'unprotected' | grep -q 'DEGRADED' && fail "--trend shows a degraded member row across different pseudonyms"
 ok "kdl-diff --trend: 3 reports run; different salts warned, member rows not comparable"
 
+# ---- 8. kdl-diff: best practices catalogs, failed schema comparison ---------------------
+P="$WORK/probe-ok.json"
+jq -c '.bestPracticesCatalog += [{"key":"newCheck","severity":"info","label":"New","anchor":"x"}] | .bestPractices.newCheck = "OK"' "$P" > "$WORK/bp-extra.json"
+jq -c 'del(.bestPracticesCatalog[] | select(.key == "auditLogging")) | del(.bestPractices.auditLogging)' "$P" > "$WORK/bp-less.json"
+DBE=$("$SH_BIN" "$ROOT/kdl-diff.sh" "$P" "$WORK/bp-extra.json" --no-color 2>&1) || true
+printf '%s\n' "$DBE" | grep -q '\[N/C\] newCheck: not in the baseline report' || fail "a check only the current catalog knows is not reported as not comparable"
+DBL=$("$SH_BIN" "$ROOT/kdl-diff.sh" "$P" "$WORK/bp-less.json" --no-color 2>&1) || true
+printf '%s\n' "$DBL" | grep -q '\[N/C\] auditLogging: not in the current report' || fail "a check only the baseline catalog knows is not reported as not comparable"
+DBS=$("$SH_BIN" "$ROOT/kdl-diff.sh" "$P" "$P" --no-color 2>&1) || true
+printf '%s\n' "$DBS" | grep -q 'not in the .* report.s catalog' && fail "equal catalogs must give no catalog line"
+jq -c '.schemaVersion = "2.0.0" | .bestPractices = "oops"' "$P" > "$WORK/sc-bad.json"
+DSC=$("$SH_BIN" "$ROOT/kdl-diff.sh" "$WORK/sc-bad.json" "$P" --no-color 2>&1) || true
+printf '%s\n' "$DSC" | grep -q 'Not assessed: the key comparison could not be computed' || fail "a failed schema key comparison is shown as clean"
+printf '%s\n' "$DSC" | grep -q 'No key is present on one side only' && fail "a failed schema key comparison says no key is missing"
+ok "kdl-diff: catalogs compared as a union, a check on one side only is [N/C], a failed key comparison is not assessed"
+
 printf 'check-features: OK\n'
