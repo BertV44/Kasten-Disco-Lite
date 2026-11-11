@@ -197,6 +197,11 @@ cat > "$JQ_PROGRAM" <<'KDL_RENDER_JQ'
 # a red "Critical" cell contradicts itself. FAILING and FAILING_INACTIVE did
 # exactly that until they were added. Adding a rollup value is a change here
 # too; the gate asserts the pairing.
+# The time the REPORT was generated: the page shows `generatedAt` when the report
+# has one, and the time of the rendering only for an older report that has none.
+# (A report rendered a week later must not claim to have been generated today.)
+def genstamp:
+  ((.generatedAt? // null) | if type == "string" then (try fromdateiso8601 catch null) else null end) // now;
 def badge(v):
   if v == true or v == "VALID" or v == "ENABLED" or v == "IN_USE" or v == "COMPLIANT" or v == "CONFIGURED" or v == "COMPLETE" or v == "OK" then 
     "<span class=\"badge ok\">\u2713 " + (v | tostring | gsub("_"; " ")) + "</span>"
@@ -786,7 +791,7 @@ body.only-issues tbody tr:not(.has-issue) { display:none; }
 <div class=\"topbar\">
   <div>
     <h1>Kasten Discovery Lite Report</h1>
-    <div class=\"subtitle\">Generated: " + (now | strftime("%Y-%m-%d %H:%M:%S UTC")) + " | Platform: " + .platform + " | Version: " + .kastenVersion + (if .kdlVersion then " | KDL: v" + .kdlVersion else "" end) + (if .k10Configuration.source then " | Config Source: " + .k10Configuration.source else "" end) + (if .anonymized.enabled == true then " | ANONYMIZED" else "" end) + "</div>
+    <div class=\"subtitle\">Generated: " + (genstamp | strftime("%Y-%m-%d %H:%M:%S UTC")) + " | Platform: " + .platform + " | Version: " + .kastenVersion + (if .kdlVersion then " | KDL: v" + .kdlVersion else "" end) + (if .k10Configuration.source then " | Config Source: " + .k10Configuration.source else "" end) + (if .anonymized.enabled == true then " | ANONYMIZED" else "" end) + "</div>
   </div>
   <div class=\"controls\">
     <button class=\"btn\" id=\"issuesToggle\" aria-pressed=\"false\">Only issues</button>
@@ -3354,7 +3359,7 @@ else "" end) + "
 <div class=\"footer\">
   <strong>Kasten Discovery Lite" + (if .kdlVersion then " v" + .kdlVersion else "" end) + "</strong><br>
   This report provides observational signals only and does not assert compliance.<br>
-  Generated from JSON output of Kasten Discovery Lite script on " + (now | strftime("%Y-%m-%d %H:%M:%S UTC")) + ".
+  Generated from JSON output of Kasten Discovery Lite script on " + (genstamp | strftime("%Y-%m-%d %H:%M:%S UTC")) + ".
 </div>
 
 </main>

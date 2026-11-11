@@ -121,4 +121,14 @@ grep -q 'Profile.status.error' "$WORK/probe-type.html" && grep -q 'served string
   || fail "the HTML report does not name the field and the served type"
 ok "HTML: the schema check names the field, the expected and the served type"
 
+# ---- 6. HTML shows generatedAt, not the time of the rendering -----------------------
+jq -c '.generatedAt = "2020-01-02T03:04:05Z"' "$WORK/probe-ok.json" > "$WORK/gen.json"
+"$SH_BIN" "$ROOT/kdl-json-to-html.sh" "$WORK/gen.json" "$WORK/gen.html" >/dev/null 2>&1 || fail "kdl-json-to-html.sh failed (generatedAt)"
+grep -q 'Generated: 2020-01-02 03:04:05 UTC' "$WORK/gen.html" || fail "the HTML header does not show generatedAt"
+grep -q 'on 2020-01-02 03:04:05 UTC' "$WORK/gen.html" || fail "the HTML footer does not show generatedAt"
+jq -c 'del(.generatedAt)' "$WORK/probe-ok.json" > "$WORK/nogen.json"
+"$SH_BIN" "$ROOT/kdl-json-to-html.sh" "$WORK/nogen.json" "$WORK/nogen.html" >/dev/null 2>&1 || fail "kdl-json-to-html.sh failed (no generatedAt)"
+grep -q 'Generated: [0-9][0-9][0-9][0-9]-' "$WORK/nogen.html" || fail "an old report without generatedAt must still render a time"
+ok "HTML: generatedAt shown when present, rendering time only for old reports"
+
 printf 'check-features: OK\n'
