@@ -5820,11 +5820,76 @@
         "redactionNote": {
           "type": "string"
         },
-        "schedulerNote": {
-          "type": "string"
+        "schedulerStateRules": {
+          "description": "k10SchedulerState values and the fields beside them, published once. Every non-null k10SchedulerState resolves here; kind principle states a rule no state stands for.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string",
+                "description": "Identifier a repository row refers to, or the name of a principle."
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "principle",
+                  "state"
+                ]
+              },
+              "summary": {
+                "type": "string",
+                "description": "One short sentence."
+              },
+              "detail": {
+                "type": "string",
+                "description": "The full rule."
+              }
+            },
+            "required": [
+              "code",
+              "kind",
+              "summary",
+              "detail"
+            ],
+            "additionalProperties": false
+          }
         },
-        "severityGateNote": {
-          "type": "string"
+        "severityGateRules": {
+          "description": "The severity gate rules, published once. Every code a repository carries in quietReason or activeReason resolves here; kind principle states a rule no repository code stands for.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string",
+                "description": "Identifier a repository row refers to, or the name of a principle."
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "principle",
+                  "active",
+                  "quiet"
+                ]
+              },
+              "summary": {
+                "type": "string",
+                "description": "One short sentence."
+              },
+              "detail": {
+                "type": "string",
+                "description": "The full rule."
+              }
+            },
+            "required": [
+              "code",
+              "kind",
+              "summary",
+              "detail"
+            ],
+            "additionalProperties": false
+          }
         },
         "staleCount": {
           "$ref": "#/$defs/count"
@@ -6016,8 +6081,8 @@
         "readNote",
         "readOnlyCount",
         "redactionNote",
-        "schedulerNote",
-        "severityGateNote",
+        "schedulerStateRules",
+        "severityGateRules",
         "staleCount",
         "strandedFloorBytes",
         "summary",

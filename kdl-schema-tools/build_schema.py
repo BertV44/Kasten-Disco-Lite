@@ -339,6 +339,8 @@ ENUMS = {
  ".profiles.items[].profileType": ["location", "infrastructure", "undetermined"],
  ".volumeSnapshotClasses.provisionerClassification.classificationSource": ["csidriver-api", "name-heuristic"],
  ".volumeSnapshotClasses.provisionerClassification.items[].class": ["csi", "inTree", "unknown"],
+ ".storageRepositories.severityGateRules[].kind": ["principle", "active", "quiet"],
+ ".storageRepositories.schedulerStateRules[].kind": ["principle", "state"],
 }
 for p in ("emptyPolicies", "unresolvablePolicies", "resolved", "policiesWithNonExistingReferences"):
     ENUMS[".policyAnalysis.%s[].pausedState" % p] = ["enabled", "paused", "unknown"]

@@ -40,3 +40,4 @@ kdl-replay.sh
 kdl-anonymize-test.sh
 kdl-profile-preset-test.sh
 kdl-schema-tools/
+kdl-gate-rules-test.sh
