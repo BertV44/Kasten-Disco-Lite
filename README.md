@@ -150,7 +150,12 @@ instead of `oc login`: see [docs/rbac.md](docs/rbac.md#run-kdl-as-the-kdl-servic
 # Structured JSON for automation / CI gates
 ./kdl-diff.sh baseline.json current.json --json > delta.json
 echo "Regressions: $?"   # exit code = number of regressions
+
+# Trend over N reports (N >= 2): series, first degradation, persistence
+./kdl-diff.sh --trend r1.json r2.json r3.json r4.json
 ```
+
+Trend mode and the `schemaVersion` handling are described in [docs/kdl-diff.md](docs/kdl-diff.md).
 
 ### kdl-json-to-html.sh — render HTML report
 
@@ -192,6 +197,7 @@ and the optional rules: **[docs/rbac.md](docs/rbac.md)**.
 | [Ransomware Readiness Score](docs/ransomware-score.md) | Pillars, weights, evidence rules, grade thresholds and known limitations |
 | [Troubleshooting](docs/troubleshooting.md) | Silent exits, unexpected values, debug mode |
 | [Architecture and portability](docs/architecture.md) | Script structure, supported platforms, POSIX measures |
+| [kdl-diff](docs/kdl-diff.md) | Two-report comparison, the `--trend` mode over N reports, `schemaVersion` handling |
 | [Maintenance checks](docs/maintenance-checks.md) | Developer guide to the storage-repository maintenance checks |
 | [Release notes](docs/release-notes.md) | Per-version highlights; the full record is [CHANGELOG.md](CHANGELOG.md) |
 
@@ -239,7 +245,7 @@ The Ransomware Readiness Score is a synthesis indicator intended for executive /
 |------|-------------|
 | `KDL.sh` | Main discovery script |
 | `kdl-json-to-html.sh` | HTML report generator |
-| `kdl-diff.sh` | JSON comparator (snapshot N vs N-1) |
+| `kdl-diff.sh` | JSON comparator (snapshot N vs N-1, or a trend over N reports) |
 | `README.md` | This page |
 | `docs/` | Reference documentation (see [Documentation](#documentation)) |
 | `kdl-rbac.yaml` | Least-privilege RBAC manifest |
