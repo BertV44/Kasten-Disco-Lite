@@ -222,8 +222,8 @@ mkdir -p "$WORK/pc"
 ( TEMP_DIR="$WORK/pc"; mkdir -p "$TEMP_DIR/anon"; warn() { :; }
   # shellcheck disable=SC1090
   . "$WORK/fns.sh"; _anon_write_programs "$TEMP_DIR/anon"
-  cat "$TEMP_DIR/anon/lib.jq" "$TEMP_DIR/anon/verify.jq" > "$TEMP_DIR/anon/pass4.jq" )
-vcheck() { jq -rn --slurpfile raw "$1" --slurpfile anon "$2" -f "$WORK/pc/anon/pass4.jq"; }
+  cat "$TEMP_DIR/anon/lib.jq" "$TEMP_DIR/anon/verify.jq" > "$TEMP_DIR/anon/pass4.jq" ) 2>/dev/null || true
+vcheck() { jq -rn --slurpfile raw "$1" --slurpfile anon "$2" --arg k10ns "" -f "$WORK/pc/anon/pass4.jq" 2>&1; }
 eq "post-check: a faithful anonymization has no violation" "" "$(vcheck "$WORK/st.json" "$WORK/st.out")"
 jq '.multiCluster.role = "ns-000001"' "$WORK/st.out" > "$WORK/st.bad1"
 has "post-check: enumeration rewritten -> violation" ".multiCluster.role" "$(vcheck "$WORK/st.json" "$WORK/st.bad1")"
@@ -235,6 +235,57 @@ jq '.coverage.unprotectedNamespaces.count = 8' "$WORK/st.out" > "$WORK/st.bad4"
 has "post-check: number changed -> violation" "unprotectedNamespaces.count" "$(vcheck "$WORK/st.json" "$WORK/st.bad4")"
 jq 'del(.coverage.note)' "$WORK/st.out" > "$WORK/st.bad5"
 has "post-check: a key dropped -> violation" "keys added or removed" "$(vcheck "$WORK/st.json" "$WORK/st.bad5")"
+
+echo "== customer names equal to K10 service words are anonymized =="
+cat > "$WORK/k10w.json" <<'EOF'
+{
+  "kdlVersion": "2.8.0",
+  "coverage": {"unprotectedNamespaces": {"count": 8, "items": ["frontend", "gateway", "logging", "backup", "system", "restore", "state", "catalog-prod1"]}},
+  "policies": {"items": [{"name": "frontend", "namespace": "kasten-io"}, {"name": "k10-disaster-recovery-policy", "namespace": "kasten-io"}, {"name": "gateway-bak", "namespace": "kasten-io"}]},
+  "profiles": {"items": [{"name": "openshift-vault", "endpoint": "https://vault.corp.example.com", "bucket": "catalog"}]},
+  "k10Resources": {"pods": [{"name": "gateway-656496dd7f-fdcxr", "component": "gateway", "containers": [{"name": "gateway"}, {"name": "catalog-svc"}, {"name": "state"}]}]},
+  "k10InfraVolumes": {"items": [{"name": "prometheus-server"}, {"name": "catalog-pv-claim"}]},
+  "k10Rbac": {"subjects": {"items": [{"kind": "ServiceAccount", "name": "gateway", "namespace": "kasten-io"}, {"kind": "ServiceAccount", "name": "gateway", "namespace": "app"}, {"kind": "ServiceAccount", "name": "state-svc", "namespace": "kasten-io"}]}},
+  "license": {"licenses": [{"customer": "starter-license", "secret": "k10-license-k5rhn", "id": "abc-123"}]},
+  "residualSnapshots": {"items": [{"name": "openshift-etcd-scheduled-7dqdn"}, {"name": "frontend-scheduled-4wswx"}]},
+  "storageClasses": {"items": [{"name": "default"}, {"name": "gateway"}]}
+}
+EOF
+anon "$WORK/k10w.json" "$WORK/k10w.out" "salt-k"
+KO=$(cat "$WORK/k10w.out")
+eq "each customer namespace named like a K10 word is replaced (frontend gateway logging backup system restore state catalog-prod1)" 0 \
+   "$(jq '[.coverage.unprotectedNamespaces.items[] | select(test("^ns-[0-9]{6}$") | not)] | length' "$WORK/k10w.out")"
+eq "policy frontend is replaced (same pseudonym as the namespace of that name)" \
+   "$(jq -r '.coverage.unprotectedNamespaces.items[0]' "$WORK/k10w.out")" "$(jq -r '.policies.items[0].name' "$WORK/k10w.out")"
+eq "K10 disaster-recovery policy kept" k10-disaster-recovery-policy "$(jq -r '.policies.items[1].name' "$WORK/k10w.out")"
+eq "profile openshift-vault is replaced (a customer profile is not standard by prefix)" 0 \
+   "$(jq '[.profiles.items[0].name | select(test("^profile-[0-9]{6}$") | not)] | length' "$WORK/k10w.out")"
+eq "K10 pod name kept" gateway-656496dd7f-fdcxr "$(jq -r '.k10Resources.pods[0].name' "$WORK/k10w.out")"
+eq "K10 containers kept (component words, in the K10 pods section)" "gateway catalog-svc state" \
+   "$(jq -r '.k10Resources.pods[0].containers | map(.name) | join(" ")' "$WORK/k10w.out")"
+eq "K10 infra volume prometheus-server kept, other volume replaced" "prometheus-server" "$(jq -r '.k10InfraVolumes.items[0].name' "$WORK/k10w.out")"
+eq "customer PVC catalog-pv-claim replaced" 0 \
+   "$(jq '[.k10InfraVolumes.items[1].name | select(test("^pvc-[0-9]{6}$") | not)] | length' "$WORK/k10w.out")"
+eq "K10 service account gateway (namespace kasten-io) kept" gateway "$(jq -r '.k10Rbac.subjects.items[0].name' "$WORK/k10w.out")"
+eq "customer service account gateway (namespace app) replaced" 0 \
+   "$(jq '[.k10Rbac.subjects.items[1].name | select(test("^(sa|ns)-[0-9]{6}$") | not)] | length' "$WORK/k10w.out")"
+eq "K10 service account state-svc kept" state-svc "$(jq -r '.k10Rbac.subjects.items[2].name' "$WORK/k10w.out")"
+eq "K10 license names kept (starter-license, k10-license-xxxxx)" "starter-license k10-license-k5rhn" \
+   "$(jq -r '.license.licenses[0] | "\(.customer) \(.secret)"' "$WORK/k10w.out")"
+eq "openshift-* restore point kept, customer restore point replaced" "openshift-etcd-scheduled-7dqdn" "$(jq -r '.residualSnapshots.items[0].name' "$WORK/k10w.out")"
+eq "customer restore point frontend-scheduled-4wswx replaced" 0 \
+   "$(jq '[.residualSnapshots.items[1].name | select(test("frontend"))] | length' "$WORK/k10w.out")"
+eq "StorageClass default kept, StorageClass gateway replaced" "default" "$(jq -r '.storageClasses.items[0].name' "$WORK/k10w.out")"
+eq "customer StorageClass gateway replaced" 0 "$(jq '[.storageClasses.items[1].name | select(test("gateway"))] | length' "$WORK/k10w.out")"
+# the namespace KDL was run against is standard whatever its name
+cat > "$WORK/k10ns.json" <<'EOF'
+{"coverage": {"unprotectedNamespaces": {"items": ["kasten", "app"]}}, "k10Resources": {"pods": [{"name": "x", "namespace": "kasten"}]}}
+EOF
+( NAMESPACE=kasten; export NAMESPACE; N=$((N+1)); TEMP_DIR="$WORK/t.k$N"; mkdir -p "$TEMP_DIR"; ANON_SALT=s; ANON_MAP=""
+  warn() { :; }
+  # shellcheck disable=SC1090
+  . "$WORK/fns.sh"; anonymize_report "$WORK/k10ns.json" "$WORK/k10ns.out" 2>/dev/null )
+eq "the K10 namespace is kept whatever its name" "kasten" "$(jq -r '.k10Resources.pods[0].namespace' "$WORK/k10ns.out")"
 
 echo "== degenerate inputs =="
 printf '{}' > "$WORK/e1.json"; anon "$WORK/e1.json" "$WORK/e1.out" && ok "empty object" || bad "empty object" "ok" "failed"

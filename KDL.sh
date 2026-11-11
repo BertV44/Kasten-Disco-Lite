@@ -10713,31 +10713,35 @@ _anon_write_programs() { # $1 = directory
 # Concatenated in front of the collect, assign and apply programs.
 def set($a): reduce $a[] as $x ({}; .[$x] = true);
 
-# Names that are never anonymized: standard Kubernetes / OpenShift / Kasten names.
-set(["default","openshift","kasten-io","kasten-io-mc",
-     "k10-disaster-recovery-policy","k10-system-reports-policy",
+# Standard Kasten names that cannot be mistaken for a customer name: prefixed
+# literals, licenses, "-svc" services. Kept at the object classes that K10 owns
+# (secret, ConfigMap, license, role, binding, service account, object) and, for
+# the two disaster-recovery / reports policies, at the policy class.
+set(["default","k10-disaster-recovery-policy","k10-system-reports-policy",
      "k10-license","k10-trial-license","starter-license","trialstarter-license",
      "k10-k10-prometheus-config","k10-config","k10-features","k10-dr-secret",
      "k10-admin","k10-basic","k10-ns-admin","k10-config-view","k10-config-edit",
      "k10-mc-admin","k10-virtualmachines-admin","k10-prometheus-server",
      "k10-id-provider","k10-kasten-operator-rhmp-controller-manager",
-     "aggregatedapis","aggregatedapis-svc","auth","auth-svc","bloblifecyclemanager-svc",
-     "catalog","catalog-svc","console-plugin","console-plugin-proxy",
-     "controllermanager","controllermanager-svc","crypto","crypto-svc",
-     "dashboardbff","dashboardbff-svc","events-svc","executor","executor-svc",
-     "frontend","frontend-svc","garbagecollector-svc","gateway","jobs","jobs-svc",
-     "kanister","kanister-sidecar","kanister-svc","logging","logging-svc","manager",
-     "metering","metering-svc","nginx","prometheus-server",
-     "prometheus-server-configmap-reload","repositories-svc","server","state","state-svc",
-     "vbrintegrationapi-svc","mc-svc","grafana","k10-grafana","unknown"]) as $K10 |
+     "aggregatedapis-svc","auth-svc","bloblifecyclemanager-svc","catalog-svc",
+     "console-plugin-proxy","controllermanager-svc","crypto-svc","dashboardbff-svc",
+     "events-svc","executor-svc","frontend-svc","garbagecollector-svc","jobs-svc",
+     "kanister-svc","logging-svc","metering-svc","repositories-svc","state-svc",
+     "vbrintegrationapi-svc","mc-svc","k10-grafana"]) as $K10LIT |
 
-# Vocabulary of the report itself: a customer name equal to one of these words is
-# left alone, otherwise enumerations and structural words would be rewritten.
-set(["all","none","null","true","false","N/A","n/a","unknown","namespace","namespaces",
-     "cluster","backup","export","import","restore","snapshot","snapshots","local",
-     "enabled","disabled","paused","active","system","default","LoadBalancer",
-     "NodePort","ClusterIP","HOST","UUID","IP","Route","Ingress","policy","profile",
-     "policies","profiles","status","state","name","items"]) as $RES |
+# Bare component words of K10 (container and component names). They are also
+# ordinary words a customer picks for a namespace, a policy or a bucket
+# (frontend, gateway, logging, state, catalog...): standard ONLY for the pods and
+# containers of K10 (section k10Resources), never by resemblance elsewhere.
+set(["aggregatedapis","auth","catalog","console-plugin","controllermanager","crypto",
+     "dashboardbff","executor","frontend","gateway","jobs","kanister","kanister-sidecar",
+     "logging","manager","metering","nginx","prometheus-server",
+     "prometheus-server-configmap-reload","server","state","grafana"]) as $K10COMP |
+
+# Values that stand for "no identifier": never collected, never rewritten at an
+# identifier position.
+set(["all","none","null","true","false","N/A","n/a","unknown","HOST","UUID","IP",
+     "enabled","disabled","paused","active"]) as $SENT |
 
 # Domains that carry no customer information: never masked, never collected.
 set(["kasten.io","kubernetes.io","k8s.io","openshift.io","openshift.com","coreos.com",
@@ -10850,20 +10854,51 @@ def lex:
   [ match("([A-Za-z0-9]+)|([^A-Za-z0-9]+)"; "g")
     | [(.captures[0].string != null), .string] ];
 
-def is_pod($v):
-  ([$v | capture("^(?<b>.+)-[a-z0-9]{6,10}-[a-z0-9]{5}$")] | .[0].b) as $b1
-  | ([$v | capture("^(?<b>.+)-[a-z0-9]{5}$")] | .[0].b) as $b2
-  | (($b1 != null) and ($K10[$b1] == true)) or (($b2 != null) and ($K10[$b2] == true));
-def is_std($v):
-  ($K10[$v] == true)
-  or ($v | test("^(kube|openshift)-"))
+# Namespaces that are never customer namespaces: the standard ones, the K10
+# namespace itself ($k10ns, the namespace KDL was run against), kube-* and
+# openshift-* (a customer namespace created under those prefixes is kept too).
+def is_std_ns($v):
+  ($v == "default") or ($v == "openshift") or ($v == "kasten-io") or ($v == "kasten-io-mc")
+  or (($k10ns | length) > 0 and $v == $k10ns)
+  or ($v | test("^(kube|openshift)-"));
+# Standard Kasten names that carry a prefix or a "-svc" suffix.
+def is_std_lit($v):
+  ($K10LIT[$v] == true)
   or ($v | test("^k10-kasten-operator-"))
   or ($v | test("^kasten-io-k10-"))
   or ($v | test("^kasten-[a-z]+-svc$"))
-  or is_pod($v);
+  or ($v | test("^k10-license-[a-z0-9]{5}$"));
+# A K10 pod name: <deployment>-<replicaset hash>-<id> for any K10 component, or
+# <daemonset>-<id> for the "-svc" ones only (catalog-prod1 is not a pod).
+def is_pod_k10($v):
+  ([$v | capture("^(?<b>.+)-[a-z0-9]{6,10}-[a-z0-9]{5}$")] | .[0].b) as $b1
+  | ([$v | capture("^(?<b>.+)-[a-z0-9]{5}$")] | .[0].b) as $b2
+  | (($b1 != null) and (($K10LIT[$b1] == true) or ($K10COMP[$b1] == true)))
+    or (($b2 != null) and ($K10LIT[$b2] == true));
+# What the sentence scanner copies whole, so that a name inside it is never
+# rewritten (openshift-monitoring): no class is known there.
+def is_std($v): is_std_ns($v) or is_std_lit($v) or is_pod_k10($v);
+# A name met in the K10 pods section: the component words count too.
+def is_std_k10obj($v): is_std($v) or ($K10COMP[$v] == true);
+# Is $v, read as a name of class $c, a standard name? The class decides: a
+# customer's profile, PVC, bucket or policy is never standard because it looks
+# like one. $k10: the name sits in the K10 pods section.
+def std_for($c; $v; $k10):
+  if $v == "default" then true
+  elif $k10 then is_std_k10obj($v)
+  elif $c == "ns" then is_std_ns($v)
+  elif ($c == "policy") then ($v == "k10-disaster-recovery-policy" or $v == "k10-system-reports-policy")
+  elif $c == "rp" then ($v | test("^(kube-|openshift-|kasten-io-)"))
+  elif ($c == "profile" or $c == "pvc" or $c == "pv" or $c == "bucket" or $c == "repo"
+        or $c == "vm" or $c == "vmref" or $c == "sc" or $c == "vsc" or $c == "cluster"
+        or $c == "target" or $c == "region" or $c == "vbrrepo"
+        or $c == "preset" or $c == "transformset" or $c == "action"
+        or $c == "node" or $c == "owner" or $c == "release" or $c == "blueprint"
+        or $c == "label" or $c == "lval") then false
+  else is_std_lit($v) end;
 def is_junk($v):
   ($v | length) < 2 or ($v | length) > 253 or ($v | test("^[0-9.:_-]*$"))
-  or ($RES[$v] == true) or ($v | test("[[:cntrl:]]"));
+  or ($SENT[$v] == true) or ($v | test("[[:cntrl:]]"));
 def infra_key($k):
   ($k | test("(^|[.])(kubernetes|k8s|openshift|kasten|coreos|cncf|istio|knative|tekton|operatorframework)[.](io|com)(/|$)"))
   or ($k | test("^olm[.]"));
@@ -10929,9 +10964,13 @@ KDL_ANON_LIB_EOF
 
 | def prio($c): ($PRIO | index($c)) // 999;
   def mk($c; $o; $s): {c: $c, o: $o, s: $s};
+  # kobj, ksa, kpvc: the same classes, read in K10's own sections (component
+  # words are standard there).
   def emit($c; $v):
-    if ($v | isstr) and (is_junk($v) | not) and (is_std($v) | not)
-    then mk($c; $v; true) else empty end;
+    (if $c == "kobj" then "obj" elif $c == "ksa" then "sa" elif $c == "kpvc" then "pvc" else $c end) as $cc
+    | if ($v | isstr) and (is_junk($v) | not)
+         and (std_for($cc; $v; ($c == "kobj" or $c == "ksa" or $c == "kpvc")) | not)
+      then mk($cc; $v; true) else empty end;
   # A namespace value may be a glob such as "prod-*": the literal parts are the
   # identifier, the wildcard is kept by the replacement pass.
   def emit_ns($v):
@@ -10939,13 +10978,13 @@ KDL_ANON_LIB_EOF
     elif ($v | index("*")) != null then
       ($v | split("*")[] | . as $lit
        | ($lit | sub("[-_.]+$"; "") | sub("^[-_.]+"; "")) as $st
-       | select((is_std($lit) | not) and (is_std($st) | not))
+       | select((is_std_ns($lit) | not) and (is_std_ns($st) | not))
        | emit("ns"; $st))
     else emit("ns"; $v) end;
   def emit_host($v):
-    if ($v | isstr | not) or ($RES[$v] == true) then empty else
+    if ($v | isstr | not) or ($SENT[$v] == true) then empty else
       ($v | host_of) as $h
-      | if ($h | length) < 2 or ($h | test("^[<]")) or ($RES[$h] == true)
+      | if ($h | length) < 2 or ($h | test("^[<]")) or ($SENT[$h] == true)
            or ($h | test("^[A-Za-z0-9._-]+$") | not) then empty
         elif isip($h) then mk("ip"; $h; true)
         elif std_dom($h) then empty
@@ -10976,10 +11015,13 @@ KDL_ANON_LIB_EOF
     | ($o | if type == "object" then (.kind // null) else null end) as $kind
     | if $kind == "User" then "user"
       elif $kind == "Group" then "group"
-      elif $kind == "ServiceAccount" then "sa"
+      elif $kind == "ServiceAccount" then
+        (if ($o.namespace | isstr) and is_std_ns($o.namespace) then "ksa" else "sa" end)
       elif $p[0] == "k10Rbac" then
         (if ($p[1] == "clusterRoleBindings" or $p[1] == "roleBindings") then "rbinding" else "role" end)
       elif $p[0] == "kanister" then (if $p[1] == "blueprints" then "blueprint" else "kbinding" end)
+      elif $p[0] == "k10Resources" then "kobj"
+      elif $p[0] == "k10InfraVolumes" then "kpvc"
       elif ($p[0] | isstr) and ($SEC[$p[0]] != null) then $SEC[$p[0]]
       else "obj" end;
   def label_entry($k; $v):
@@ -10992,7 +11034,7 @@ KDL_ANON_LIB_EOF
      elif $k == "k10.kasten.io/exportProfile" then emit("profile"; $v)
      elif $k == "k10.kasten.io/runActionName" then emit("action"; $v)
      elif infra_key($k) then empty
-     elif is_junk($v) or is_std($v) then empty
+     elif is_junk($v) or is_std_ns($v) or is_std_lit($v) then empty
      else mk("lval"; $v; false) end);
 
   # ---- identifiers named by their key or by their place in the report ---------
@@ -11018,7 +11060,7 @@ KDL_ANON_LIB_EOF
           ($R | getpath($p[0:-2] + ["key"])) as $sk
           | if ($sk | isstr) and $sk == "k10.kasten.io/appNamespace" then emit_ns($v)
             elif ($sk | isstr) and (infra_key($sk) or generic_key($sk)) then empty
-            elif is_junk($v) or is_std($v) then empty
+            elif is_junk($v) or is_std_ns($v) or is_std_lit($v) then empty
             else mk("lval"; $v; false) end
         elif $KEEPKEYS[$nk] == true then empty
         elif $LISTKEYS[$nk] != null then by_class($LISTKEYS[$nk]; $v)
@@ -11237,14 +11279,15 @@ KDL_ANON_ASSIGN_EOF
     if infra_key($k) or generic_key($k) then ($k | idscan($IDS; $BYFIRST; false)) else ($LABK[$k] // $k) end;
   def labv($k; $v):
     if ($v | isstr | not) then $v
-    elif is_junk($v) or is_std($v) then $v
+    elif is_junk($v) or is_std_ns($v) or is_std_lit($v) then $v
     elif $IDS[$v] != null then ($v | xs)
     elif infra_key($k) then ($v | xs)
     else ($LABV[$v] // $v) end;
   def xf($pk; $role; $top):
     if isstr then
       (if $role == "keep" then .
-       elif $role == "id" then xs
+       elif $role == "id" then
+         (if (($top == "k10Resources") or ($top == "k10InfraVolumes")) and is_std_k10obj(.) then . else xs end)
        else xplain end)
     elif type == "array" then map(xf($pk; $role; $top))
     elif type == "object" then
@@ -11263,9 +11306,11 @@ KDL_ANON_ASSIGN_EOF
                     else ($o[$k] | map(labv($sk; .))) end)
                  else ($o[$k] | xf($k; role_for($k; $role; $pk; $t0); ($t0 // $k))) end))
         else
-          reduce ($o | keys_unsorted[]) as $k ({};
+          (($o.kind == "ServiceAccount") and ($o.namespace | isstr) and is_std_ns($o.namespace)) as $ksa
+          | reduce ($o | keys_unsorted[]) as $k ({};
             .[(if $role == "keep" then $k else ($k | xk) end)] =
-              ($o[$k] | xf($k; role_for($k; $role; $pk; $t0); ($t0 // $k))))
+              (if $ksa and ($k == "name") and ($o[$k] | isstr) and is_std_k10obj($o[$k]) then $o[$k]
+               else ($o[$k] | xf($k; role_for($k; $role; $pk; $t0); ($t0 // $k))) end))
         end
     else . end;
 
@@ -11364,7 +11409,7 @@ anonymize_report() {
   cat "$_an_dir/lib.jq" "$_an_dir/collect.jq" > "$_an_dir/pass1.jq"
   cat "$_an_dir/lib.jq" "$_an_dir/apply.jq" > "$_an_dir/pass3.jq"
   cat "$_an_dir/lib.jq" "$_an_dir/verify.jq" > "$_an_dir/pass4.jq"
-  jq -f "$_an_dir/pass1.jq" "$1" > "$_an_dir/ids.json" || return 1
+  jq --arg k10ns "${NAMESPACE-}" -f "$_an_dir/pass1.jq" "$1" > "$_an_dir/ids.json" || return 1
   if [ -n "$ANON_SALT" ]; then
     _an_tool=$(_anon_hash_tool)
     if [ "$_an_tool" = cksum ]; then
@@ -11383,11 +11428,12 @@ anonymize_report() {
     --arg salted "$_an_salted" --arg salt "$_an_salt" -f "$_an_dir/assign.jq" \
     > "$_an_dir/map.json" || return 1
   jq --slurpfile map "$_an_dir/map.json" --arg saltmode "$_an_mode" --arg hashalg "$_an_tool" \
+    --arg k10ns "${NAMESPACE-}" \
     -f "$_an_dir/pass3.jq" "$1" > "$2" || return 1
   jq -e . "$2" >/dev/null 2>&1 || return 1
   # Post-check: nothing but identifier positions may differ from the raw report.
   # A violation is a defect of the anonymizer, never something to ship: no report.
-  if ! jq -rn --slurpfile raw "$1" --slurpfile anon "$2" -f "$_an_dir/pass4.jq" \
+  if ! jq -rn --slurpfile raw "$1" --slurpfile anon "$2" --arg k10ns "${NAMESPACE-}" -f "$_an_dir/pass4.jq" \
        > "$_an_dir/violations.txt" 2>"$_an_dir/verify.err"; then
     echo "ERROR: --anonymize post-check could not run; no report written." >&2
     return 1
