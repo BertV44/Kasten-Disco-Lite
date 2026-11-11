@@ -179,13 +179,17 @@ eq "no identifier on an empty report" 0 "$(jq -r '.anonymized.identifiers' "$WOR
 
 echo "== command line =="
 D="$WORK/clitmp"; mkdir -p "$D"
-rc=0; OUTC=$(sh "$KDL" kasten-io --anonymize 2>"$WORK/cli.err") || rc=$?
-eq "--anonymize without --json: exit status" 2 "$rc"
-eq "--anonymize without --json: nothing on stdout" "" "$OUTC"
-has "--anonymize without --json: message" "requires --json" "$(cat "$WORK/cli.err")"
-rc=0; sh "$KDL" kasten-io --anonymize --output "$WORK/o.txt" 2>/dev/null || rc=$?
-eq "--anonymize --output FILE.txt: exit status" 2 "$rc"
-[ ! -e "$WORK/o.txt" ] && ok "--anonymize --output FILE.txt: no file written" || bad "no file written" "absent" "present"
+# --anonymize without --json: the terminal report is rendered from the anonymized
+# JSON. A fake cluster CLI (every list empty) keeps it offline and fast.
+FB="$WORK/fakebin"; mkdir -p "$FB"
+printf '#!/bin/sh\necho %s\n' "'{\"items\":[]}'" > "$FB/kubectl"; chmod +x "$FB/kubectl"; cp "$FB/kubectl" "$FB/oc"
+rc=0; OUTC=$(PATH="$FB:$PATH" TMPDIR="$D" sh "$KDL" kasten-io --no-color --anonymize 2>"$WORK/cli.err") || rc=$?
+eq "--anonymize without --json: exit status" 0 "$rc"
+has "--anonymize without --json: terminal report on stdout" "Kasten Discovery Lite" "$OUTC"
+has "--anonymize without --json: says it anonymized" "identifiers pseudonymized" "$(cat "$WORK/cli.err")"
+rc=0; PATH="$FB:$PATH" TMPDIR="$D" sh "$KDL" kasten-io --no-color --anonymize --output "$WORK/o.txt" 2>/dev/null || rc=$?
+eq "--anonymize --output FILE.txt: exit status" 0 "$rc"
+[ -s "$WORK/o.txt" ] && ok "--anonymize --output FILE.txt: file written" || bad "file written" "present" "absent"
 rc=0; sh "$KDL" kasten-io --json --anonymize-map "$WORK/m.json" 2>/dev/null || rc=$?
 eq "--anonymize-map without --anonymize: exit status" 2 "$rc"
 rc=0; sh "$KDL" kasten-io --json --anonymize --anonymize-map "$WORK/same.json" --output "$WORK/same.json" 2>/dev/null || rc=$?
