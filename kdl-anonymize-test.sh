@@ -1,0 +1,197 @@
+#!/bin/sh
+# kdl-anonymize-test.sh -- offline regression test for `KDL.sh --anonymize`.
+#
+# MAINTAINER TOOLING, not part of the deliverable: kept off `main`, pushed on
+# the dev branch, like the other kdl-*-test.sh harnesses.
+#
+# The anonymization functions are extracted from KDL.sh itself (so the test runs
+# the shipped code), then fed a synthetic report full of the cases that corrupt
+# naive implementations: short common names (`app`, `test`) inside prose, names
+# nested in standard names, URLs, IPs, UUIDs, label maps, RBAC subjects, globs.
+#
+# Usage:  sh kdl-anonymize-test.sh      (next to KDL.sh)
+set -eu
+
+SELF_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+KDL="$SELF_DIR/KDL.sh"
+[ -f "$KDL" ] || { echo "KDL.sh not found next to this script" >&2; exit 3; }
+command -v jq >/dev/null 2>&1 || { echo "jq is required" >&2; exit 3; }
+
+WORK=$(mktemp -d -t kdlanon.XXXXXX)
+trap 'rm -rf "$WORK"' EXIT
+
+PASS=0; FAIL=0; N=0
+ok()   { PASS=$((PASS+1)); printf '  [PASS] %s\n' "$1"; }
+bad()  { FAIL=$((FAIL+1)); printf '  [FAIL] %s\n         expected: %s\n         actual:   %s\n' "$1" "$2" "$3"; }
+eq()   { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1" "$2" "$3"; fi; }
+ne()   { if [ "$2" != "$3" ]; then ok "$1"; else bad "$1" "different values" "both: $2"; fi; }
+has()  { if printf '%s' "$3" | grep -q -F -- "$2"; then ok "$1"; else bad "$1" "contains: $2" "$(printf '%s' "$3" | head -c 300)"; fi; }
+hasnt(){ if printf '%s' "$3" | grep -q -F -- "$2"; then bad "$1" "must NOT contain: $2" "found it"; else ok "$1"; fi; }
+
+# --- the shipped functions, extracted from KDL.sh ---
+awk '/^_anon_write_programs\(\) \{/ {p=1} p {print} /^anonymize_report\(\) \{/ {f=1} f && /^\}/ {exit}' "$KDL" > "$WORK/fns.sh"
+[ -s "$WORK/fns.sh" ] || { echo "cannot extract the anonymization functions from KDL.sh" >&2; exit 3; }
+
+# anon IN OUT [SALT] [MAP]
+anon() {
+  ( N=$((N+1)); TEMP_DIR="$WORK/t.$N"; mkdir -p "$TEMP_DIR"
+    ANON_SALT="${3-}"; ANON_MAP="${4-}"
+    warn() { echo "[WARN] $*" >&2; }
+    # shellcheck disable=SC1090
+    . "$WORK/fns.sh"
+    anonymize_report "$1" "$2" 2>"$TEMP_DIR/err"; rc=$?
+    cp "$TEMP_DIR/anon/map.json" "$2.map" 2>/dev/null || true
+    rm -rf "$TEMP_DIR"; exit $rc )
+}
+
+cat > "$WORK/fx.json" <<'EOF'
+{
+  "kdlVersion": "2.7.3",
+  "kastenVersion": "9.0.10",
+  "platform": "OpenShift",
+  "policies": {
+    "items": [
+      {"name": "test", "namespace": "kasten-io", "selector": {"matchExpressions": [{"key": "k10.kasten.io/appNamespace", "operator": "In", "values": ["app", "prod-*", "monitoring"]}, {"key": "team", "operator": "In", "values": ["payments", "true"]}], "matchLabels": {"env": "prod", "tier": "gold", "k10.kasten.io/appName": "app"}}, "actions": ["backup", "export"]},
+      {"name": "dev", "namespace": "kasten-io", "selector": "all", "actions": ["backup"]}
+    ]
+  },
+  "coverage": {
+    "unprotectedNamespaces": {"count": 3, "items": ["app", "monitoring", "openshift-monitoring"]},
+    "namespacesInventory": {"items": [
+      {"name": "app", "labels": {"kubernetes.io/metadata.name": "app", "team": "payments", "name": "app", "pod-security.kubernetes.io/enforce": "baseline", "olm.operatorgroup.uid/3f525019-ef15-42bc-a293-7b84b5259e78": ""}},
+      {"name": "monitoring", "labels": {"kubernetes.io/metadata.name": "monitoring"}},
+      {"name": "openshift-monitoring", "labels": {"kubernetes.io/metadata.name": "openshift-monitoring"}},
+      {"name": "default", "labels": {}}
+    ]},
+    "note": "Scope: app policies only. The namespace app is not the application. Retry app. Not app-x nor x-app nor app_y nor apply/application/happy; test, a test-run, latest and prod-1. In x-monitoring-y and openshift-monitoring. See https://docs.kasten.io/latest/ and https://minio.corp.example.com:9000/bucket/k10/x?y=1 or s3://HOST/path from 10.20.30.40:6443, 10.20.30.4 and 10.20.30.40 (not 1.2.3 nor v9.0.10.1). Contact ops@acme-corp.example.com. Node worker-1.apps.lab.home failed; api.lab.home too. uuid 3f525019-ef15-42bc-a293-7b84b5259e78."
+  },
+  "profiles": {"items": [{"name": "s3-prod", "endpoint": "https://s3.corp.example.com", "region": "us-east-1", "bucket": "acme-backups"}, {"name": "az", "endpoint": "N/A", "region": "westeurope"}]},
+  "k10Configuration": {"dashboardAccess": {"method": "Route", "host": "k10.apps.lab.home"}, "clusterName": "acme-prod-cluster", "security": {"authentication": {"details": "https://login.corp.example.com/realms/acme"}}},
+  "virtualization": {"vms": [{"name": "db-vm-01", "namespace": "app", "vmLabels": {"owner": "dba-team", "backup": "daily"}}], "protection": {"unprotectedVmList": ["app/db-vm-01", "monitoring/zz"]}},
+  "k10Rbac": {"subjects": {"items": [{"kind": "User", "name": "alice@acme-corp.example.com", "namespace": null}, {"kind": "Group", "name": "acme:admins"}, {"kind": "ServiceAccount", "name": "aggregatedapis-svc", "namespace": "kasten-io"}, {"kind": "ServiceAccount", "name": "ci-bot", "namespace": "app"}]}},
+  "license": {"licenses": [{"customer": "ACME Corporation", "id": "acme-0b2c3d4e-0000-4000-8000-123456789abc", "secret": "my-license"}]},
+  "storageRepositories": {"items": [{"name": "kopia-volumedata-repository-aaaaaaaaaa", "profile": "s3-prod", "procedureError": "unable to open repository s3://HOST/k10/UUID: NoSuchBucket for app in test"}], "note": "Kopia repositories used for exports"},
+  "volumeSnapshotClasses": {"items": [{"name": "acme-fast", "driver": "ebs.csi.aws.com"}], "provisionerClassification": {"items": [{"provisioner": "ebs.csi.aws.com", "class": "csi"}]}},
+  "bestPractices": {"namespaceProtection": "GAPS_DETECTED"},
+  "numbers": {"count": 12, "ratio": 1.5, "flag": true, "nothing": null}
+}
+EOF
+
+cat > "$WORK/equiv.jq" <<'EOF'
+def lm: ["labels","matchLabels","vmLabels","annotations","nodeSelector"];
+def underlabel($p): any($p[]; (type == "string") and (. as $k | (lm | index($k)) != null));
+def pthsig($d): [$d | paths | select(underlabel(.) | not)];
+($a[0] | del(.anonymized)) as $A | ($b[0] | del(.anonymized)) as $B
+| pthsig($A) as $PA | pthsig($B) as $PB
+| [ $PA[] | . as $p | {x: ($A | getpath($p)), y: ($B | getpath($p))} ] as $L
+| ((($PA - $PB) | length) + (($PB - $PA) | length)
+   + ([ $L[] | select((.x | type) != (.y | type)) ] | length)
+   + ([ $L[] | select(((.x | type) | IN("string", "object", "array") | not) and .x != .y) ] | length))
+EOF
+
+cat > "$WORK/reverse.jq" <<'EOF'
+def inv($t): reduce ($t | to_entries[]) as $e ({}; .[$e.value] = $e.key);
+($m[0]) as $M | (inv($M.ids) + inv($M.labv) + inv($M.labk)) as $R
+# a URL loses its path, query and credentials by design: compare without them
+| def nopath: gsub("(?<u>://[^/\\s]+)[^\\s\"'<>(){},;|\\[\\]]*"; .u);
+  def back: gsub("(?<p>(?<![A-Za-z0-9])([a-z]+-[0-9]{4,6}(\\.example\\.invalid|@example\\.invalid)?|10\\.[0-9]+\\.[0-9]+\\.[0-9]+|00000000-0000-4000-8000-[0-9a-f]{12})(?![A-Za-z0-9]))"; ($R[.p] // .p));
+  ($a[0] | del(.anonymized)) as $A | ($b[0] | del(.anonymized)) as $B
+| [ $A | paths(type == "string") ] as $P
+| [ $P[] | . as $p
+    | select(any($p[]; (type == "string") and (. == "labels" or . == "matchLabels" or . == "vmLabels")) | not)
+    | select(($A | getpath($p) | nopath) != ($B | getpath($p) | back | nopath)) ] | length
+EOF
+
+echo "== synthetic report, random salt =="
+anon "$WORK/fx.json" "$WORK/o1.json"
+jq -e . "$WORK/o1.json" >/dev/null && ok "anonymized report is valid JSON" || bad "valid JSON" "ok" "invalid"
+OUT=$(cat "$WORK/o1.json")
+eq "structure, numbers, statuses unchanged (paths, types, non-string values)" 0 \
+   "$(jq -n --slurpfile a "$WORK/fx.json" --slurpfile b "$WORK/o1.json" -f "$WORK/equiv.jq")"
+eq "lossless: inverse of the map restores every string" 0 \
+   "$(jq -n --slurpfile a "$WORK/fx.json" --slurpfile b "$WORK/o1.json" --slurpfile m "$WORK/o1.json.map" -f "$WORK/reverse.jq")"
+for s in db-vm-01 ci-bot s3-prod acme-backups acme-prod-cluster corp.example.com lab.home \
+         10.20.30.40 10.20.30.4 0b2c3d4e 3f525019 alice acme-corp ACME dba-team payments \
+         my-license acme-fast kopia-volumedata-repository-aaaaaaaaaa minio acme:admins \
+         realms/acme worker-1; do
+  hasnt "original gone: $s" "$s" "$OUT"
+done
+has "standard namespace kept (default)" '"name": "default"' "$OUT"
+has "standard name kept inside prose (openshift-monitoring)" "and openshift-monitoring." "$OUT"
+has "standard K10 service account kept" '"aggregatedapis-svc"' "$OUT"
+has "CSI driver kept" '"driver": "ebs.csi.aws.com"' "$OUT"
+has "standard region kept" '"region": "us-east-1"' "$OUT"
+has "custom domain URL path dropped, docs URL kept" "https://docs.kasten.io/latest/" "$OUT"
+has "already-masked scheme://HOST kept" "s3://HOST/path" "$OUT"
+has "infra label key kept" '"pod-security.kubernetes.io/enforce": "baseline"' "$OUT"
+has "label map key kept (kubernetes.io/metadata.name)" '"kubernetes.io/metadata.name"' "$OUT"
+NSP=$(jq -r '.coverage.namespacesInventory.items[0].name' "$WORK/o1.json")
+has "ns pseudonym format" "ns-" "$NSP"
+NOTE=$(jq -r '.coverage.note' "$WORK/o1.json")
+has "short name replaced when it stands alone (the namespace NS is)" "The namespace $NSP is not the application. Retry $NSP." "$NOTE"
+has "short name untouched inside app-x, x-app, app_y, apply, application, happy" \
+    "Not app-x nor x-app nor app_y nor apply/application/happy;" "$NOTE"
+has "short name untouched in test-run and latest" "a test-run, latest and prod-1." "$NOTE"
+hasnt "no word corrupted by a name (no pseudonym glued to a letter)" "$(printf '%sply' "$NSP")" "$NOTE"
+has "long name replaced when embedded (x-monitoring-y)" "In x-ns-" "$NOTE"
+has "glob keeps its wildcard on the replaced literal" '-*"' "$(jq -c '.policies.items[0].selector.matchExpressions[0].values' "$WORK/o1.json")"
+has "IPv4 with port" ":6443" "$NOTE"
+has "host under a learned domain replaced (worker-1.apps.lab.home)" "Node host-" "$NOTE"
+has "URL keeps scheme and port, drops path" ".example.invalid:9000 or" "$NOTE"
+has "e-mail replaced" "@example.invalid." "$NOTE"
+has "UUID replaced by a v4-shaped pseudonym" "uuid 00000000-0000-4000-8000-" "$NOTE"
+has "RBAC user pseudonym" '"name": "user-' "$OUT"
+has "RBAC group pseudonym" '"name": "group-' "$OUT"
+has "custom label key replaced" '"label-' "$OUT"
+has "custom label value replaced" '"lval-' "$OUT"
+has "license id replaced" '"id": "license-' "$OUT"
+has "error text: names replaced, scheme://HOST kept" "s3://HOST/k10/UUID: NoSuchBucket for " "$(jq -r '.storageRepositories.items[0].procedureError' "$WORK/o1.json")"
+eq "anonymized block" "true random false" "$(jq -r '.anonymized | "\(.enabled) \(.saltMode) \(.stable)"' "$WORK/o1.json")"
+hasnt "no salt in the report" "salt\"" "$(jq -c '.anonymized | keys' "$WORK/o1.json")"
+
+echo "== salts =="
+anon "$WORK/fx.json" "$WORK/s1.json" "s3cret-A" "$WORK/map1.json"
+anon "$WORK/fx.json" "$WORK/s2.json" "s3cret-A"
+anon "$WORK/fx.json" "$WORK/s3.json" "s3cret-B"
+eq "same salt, same report" "$(cat "$WORK/s1.json")" "$(cat "$WORK/s2.json")"
+ne "other salt, other pseudonyms" "$(jq -c '.coverage.namespacesInventory.items' "$WORK/s1.json")" "$(jq -c '.coverage.namespacesInventory.items' "$WORK/s3.json")"
+eq "salted run flagged stable" "supplied true" "$(jq -r '.anonymized | "\(.saltMode) \(.stable)"' "$WORK/s1.json")"
+hasnt "salt not written to the report" "s3cret" "$(cat "$WORK/s1.json")"
+hasnt "salt not written to the map" "s3cret" "$(cat "$WORK/map1.json")"
+eq "map file mode" 600 "$(stat -c '%a' "$WORK/map1.json" 2>/dev/null || stat -f '%Lp' "$WORK/map1.json")"
+has "map file carries a warning" '"warning"' "$(cat "$WORK/map1.json")"
+eq "map maps a name to its pseudonym" "$(jq -r '.coverage.namespacesInventory.items[0].name' "$WORK/s1.json")" "$(jq -r '.ids.app' "$WORK/map1.json")"
+eq "salted pseudonyms: structure unchanged" 0 \
+   "$(jq -n --slurpfile a "$WORK/fx.json" --slurpfile b "$WORK/s1.json" -f "$WORK/equiv.jq")"
+eq "salted pseudonyms: lossless" 0 \
+   "$(jq -n --slurpfile a "$WORK/fx.json" --slurpfile b "$WORK/s1.json" --slurpfile m "$WORK/map1.json" -f "$WORK/reverse.jq")"
+# the pseudonym of a name does not depend on the other names of the report
+jq '.coverage.namespacesInventory.items += [{"name":"extra-ns-xyz","labels":{}}]' "$WORK/fx.json" > "$WORK/fx2.json"
+anon "$WORK/fx2.json" "$WORK/s4.json" "s3cret-A"
+eq "salted pseudonym stable when the report gains an identifier" \
+   "$(jq -r '.coverage.namespacesInventory.items[0].name' "$WORK/s1.json")" \
+   "$(jq -r '.coverage.namespacesInventory.items[0].name' "$WORK/s4.json")"
+
+echo "== degenerate inputs =="
+printf '{}' > "$WORK/e1.json"; anon "$WORK/e1.json" "$WORK/e1.out" && ok "empty object" || bad "empty object" "ok" "failed"
+printf '{"items":[],"n":0}' > "$WORK/e2.json"; anon "$WORK/e2.json" "$WORK/e2.out" && ok "empty list report" || bad "empty list report" "ok" "failed"
+eq "no identifier on an empty report" 0 "$(jq -r '.anonymized.identifiers' "$WORK/e2.out")"
+
+echo "== command line =="
+D="$WORK/clitmp"; mkdir -p "$D"
+rc=0; OUTC=$(sh "$KDL" kasten-io --anonymize 2>"$WORK/cli.err") || rc=$?
+eq "--anonymize without --json: exit status" 2 "$rc"
+eq "--anonymize without --json: nothing on stdout" "" "$OUTC"
+has "--anonymize without --json: message" "requires --json" "$(cat "$WORK/cli.err")"
+rc=0; sh "$KDL" kasten-io --anonymize --output "$WORK/o.txt" 2>/dev/null || rc=$?
+eq "--anonymize --output FILE.txt: exit status" 2 "$rc"
+[ ! -e "$WORK/o.txt" ] && ok "--anonymize --output FILE.txt: no file written" || bad "no file written" "absent" "present"
+rc=0; sh "$KDL" kasten-io --json --anonymize-map "$WORK/m.json" 2>/dev/null || rc=$?
+eq "--anonymize-map without --anonymize: exit status" 2 "$rc"
+rc=0; sh "$KDL" kasten-io --json --anonymize --anonymize-map "$WORK/same.json" --output "$WORK/same.json" 2>/dev/null || rc=$?
+eq "--anonymize-map equal to --output: exit status" 2 "$rc"
+rc=0; sh "$KDL" kasten-io --json --anonymize --anonymize-salt 2>/dev/null || rc=$?
+ne "--anonymize-salt without a value fails" 0 "$rc"
+
+printf '\n%s passed, %s failed\n' "$PASS" "$FAIL"
+[ "$FAIL" -eq 0 ]

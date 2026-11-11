@@ -109,6 +109,9 @@ instead of `oc login`: see [docs/rbac.md](docs/rbac.md#run-kdl-as-the-kdl-servic
 | `--no-color` | Disable color output (useful for logs/CI) |
 | `--no-helm` | Skip Helm release secret read (k10-config ConfigMap fallback still used) — use in security-sensitive environments |
 | `--output FILE` | Write output to FILE (auto-detects `.json` for JSON mode) |
+| `--anonymize` | Replace names, hosts, IPs, UUIDs and other identifiers with pseudonyms before the report leaves the machine. JSON only (`--json` or `--output FILE.json`); the HTML rendered from that JSON is anonymized too. Rules and limits: [docs/anonymization.md](docs/anonymization.md) |
+| `--anonymize-salt VALUE` | Secret salt: same salt, same pseudonyms at every run, so `kdl-diff.sh` can compare two anonymized reports. Prefer the `KDL_ANON_SALT` environment variable. Without it, a random salt is used per run |
+| `--anonymize-map FILE` | Also write the pseudonym-to-real-name table to FILE (mode 600). Keep it on the customer side |
 | `--version`, `-V` | Show version and exit |
 | `--help`, `-h` | Show usage help and exit |
 
@@ -132,6 +135,9 @@ instead of `oc login`: see [docs/rbac.md](docs/rbac.md#run-kdl-as-the-kdl-servic
 
 # Skip Helm extraction (no read on the Helm release secret)
 ./KDL.sh kasten-io --no-helm --json --output secure-discovery.json
+
+# Anonymized report, comparable from one run to the next
+KDL_ANON_SALT='a-long-secret' ./KDL.sh kasten-io --json --anonymize --output report-anon.json
 
 # Version check
 ./KDL.sh --version
@@ -197,6 +203,7 @@ and the optional rules: **[docs/rbac.md](docs/rbac.md)**.
 | [Report sections](docs/report-sections.md) | Every section of the report, the JSON keys, and how the analytical sections are computed |
 | [Best practices](docs/best-practices.md) | The best-practice checks, their severities, and the reasoning behind residual snapshots and K10 infra volumes |
 | [Ransomware Readiness Score](docs/ransomware-score.md) | Pillars, weights, evidence rules, grade thresholds and known limitations |
+| [Anonymization](docs/anonymization.md) | What `--anonymize` replaces and keeps, the pseudonym formats, salts, and what it does not guarantee |
 | [Troubleshooting](docs/troubleshooting.md) | Silent exits, unexpected values, debug mode |
 | [Architecture and portability](docs/architecture.md) | Script structure, supported platforms, POSIX measures |
 | [JSON report schema](docs/json-schema.md) | The schema contract for `--json`, `schemaVersion` rules, how to validate a report |
