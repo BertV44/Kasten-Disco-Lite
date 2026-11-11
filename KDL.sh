@@ -583,6 +583,9 @@ fi
 
 # Start execution timer
 START_TIME=$(date +%s)
+# Wall-clock instant of this run, taken once (UTC, RFC3339, no fraction). Published
+# as generatedAt so kdl-diff.sh --trend can order reports chronologically.
+GENERATED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ 2>/dev/null) || GENERATED_AT=""
 
 ### -------------------------
 ### Color support
@@ -11357,6 +11360,7 @@ if [ "$MODE" = "json" ]; then
     --arg kdlVersion "$KDL_VERSION" \
     --argjson bpCatalog "$(printf '%s\n' "$BP_CATALOG_TABLE" | jq -Rcn '[inputs | select(length > 0) | split("|") | {key: .[0], severity: (.[1] | split(":")[0])} + (if (.[1] | startswith("value-dependent:")) then {baseSeverity: (.[1] | split(":")[1])} else {} end) + {label: .[2], doc: .[3]} + (if ((.[4] // "") != "") then {rule: .[4]} else {} end)]')" \
     --arg schemaVersion "$KDL_SCHEMA_VERSION" \
+    --arg generatedAt "$GENERATED_AT" \
     --arg platform "$PLATFORM" \
     --arg version "$KASTEN_VERSION" \
     --arg kastenMajorMinor "${KASTEN_MAJOR_MINOR:-}" \
@@ -11826,6 +11830,7 @@ if [ "$MODE" = "json" ]; then
     {
       kdlVersion: $kdlVersion,
       schemaVersion: $schemaVersion,
+      generatedAt: (if $generatedAt == "" then null else $generatedAt end),
       platform: $platform,
       kastenVersion: $version,
       # Compatibility signal (#kasten-v9): highest Kasten release this KDL
