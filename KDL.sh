@@ -10768,7 +10768,7 @@ set(["com","net","org","io","edu","gov","local","lan","home","internal","intrane
   "release":"release","repository":"repo","repoName":"repo",
   "configSource":"cm","configMap":"cm","presetRef":"preset",
   "blueprint":"blueprint","blueprintName":"blueprint","runActionName":"action",
-  "actionName":"action" } as $IDKEYS |
+  "actionName":"action","roleRef":"roleref" } as $IDKEYS |
 
 # Keys whose value is an array of identifiers, or whose parent names the kind of
 # the string items below it ("items" arrays).
@@ -10779,12 +10779,46 @@ set(["com","net","org","io","edu","gov","local","lan","home","internal","intrane
   "policies":"policy","policyDisplayNames":"policy","retainerPolicies":"policy",
   "policiesWithoutExport":"policy","snapshotRetentionZero":"policy",
   "exportWithoutExplicitRetention":"policy","profiles":"profile",
-  "unprotectedVmList":"vmref","patterns":"ns" } as $LISTKEYS |
+  "unprotectedVmList":"vmref","patterns":"ns","storageClasses":"sc","vmRefs":"vmref" } as $LISTKEYS |
 
 # Keys whose string value is read by the report logic or is a version: left as is.
 set(["kdlVersion","kastenVersion","kubernetesVersion","version","detectedMajorMinor",
      "validatedUpTo","provisioner","driver","drivers","provisioners","timestamp",
      "lastBackup","lastExport","lastRestore","creationTimestamp","dateStart","dateEnd"]) as $KEEPKEYS |
+
+# KDL-authored subtrees: constant texts, codes and rule tables, never customer
+# data. Nothing in them is collected or rewritten (a customer namespace called
+# "monitoring" must not turn the check key "monitoring" into a pseudonym).
+set(["bestPracticesCatalog","severityGateRules","schedulerStateRules"]) as $STRUCTKEYS |
+
+# Words KDL itself writes in its fixed texts and enumerations. In free text, a
+# customer name equal to one of them is replaced only where it is used as a name
+# (inside a dashed token, quoted, around a "/", or after namespace/policy/profile/...), never as a bare
+# word ("monitoring is not configured"). The keys of the report are added at run
+# time. Not used at identifier positions: there the value IS the identifier.
+set(["all","none","null","true","false","N/A","n/a","unknown","namespace","namespaces",
+     "cluster","backup","backups","export","exports","import","imports","restore",
+     "snapshot","snapshots","local","enabled","disabled","paused","active","system",
+     "default","policy","policies","profile","profiles","status","state","name","items",
+     "primary","secondary","live","deleted","csi","volumedata","monitoring",
+     "authentication","encryption","logging","storage","repository","repositories",
+     "retention","schedule","license","immutable","catalog","kanister","blueprint",
+     "blueprints","restorepoint","restorepoints","action","actions","error","errors",
+     "warning","healthy","unhealthy","ready","failed","success","completed","running",
+     "pending","stale","orphaned","residual","expired","expiring","bound","unbound",
+     "manual","protected","unprotected","scheduler","maintenance","disaster","recovery",
+     "frontend","gateway","server","manager","auth","jobs","executor","metering",
+     "Route","Ingress","LoadBalancer","NodePort","ClusterIP","HOST","UUID","IP"]) as $VOC |
+
+# Built-in Kubernetes / OpenShift cluster roles: never customer names.
+set(["cluster-admin","admin","edit","view","basic-user","cluster-reader","cluster-status",
+     "self-provisioner","registry-admin","registry-editor","registry-viewer",
+     "system:authenticated","system:unauthenticated"]) as $K8SROLES |
+
+# Words that, before a name in free text, mark it as the name of an object.
+set(["namespace","namespaces","ns","policy","policies","profile","profiles",
+     "application","applications","app","apps","repository","repositories",
+     "repo","cluster","vm","bucket","storageclass"]) as $KINDW |
 
 # Maps whose KEYS are label keys chosen by the customer.
 set(["labels","matchLabels","vmLabels","annotations","nodeSelector"]) as $LABMAPS |
@@ -10797,6 +10831,21 @@ set(["labels","matchLabels","vmLabels","annotations","nodeSelector"]) as $LABMAP
  "label","lval"] as $PRIO |
 
 def isstr: type == "string";
+
+# Role of the value stored under key $k: "id" (the string IS an identifier of the
+# customer), "keep" (read by the report logic: never touched), "plain" (anything
+# else: an enumeration, a status, a code, a sentence). $prole is the role of the
+# container ("keep" is inherited by the whole subtree), $pk the key of the
+# container, $top the top-level section. Shared by the apply pass and by the
+# post-check, so that both agree on what may change.
+def role_for($k; $prole; $pk; $top):
+  if $prole == "keep" then "keep"
+  elif ($STRUCTKEYS[$k] == true) or ($KEEPKEYS[$k] == true) then "keep"
+  elif ($IDKEYS[$k] != null) or ($LISTKEYS[$k] != null) or ($k == "name") then "id"
+  elif ($k == "id") and ($top == "license") then "id"
+  elif ($k == "items") and ($pk | isstr) and ($LISTKEYS[$pk] != null) then "id"
+  else "plain" end;
+
 def lex:
   [ match("([A-Za-z0-9]+)|([^A-Za-z0-9]+)"; "g")
     | [(.captures[0].string != null), .string] ];
@@ -10908,8 +10957,16 @@ KDL_ANON_LIB_EOF
       | if ($a | length) >= 2 then emit("ns"; $a[0]), emit("vm"; ($a[1:] | join("/")))
         else emit("vm"; $v) end
     end;
+  # roleRef: "ClusterRole/name" or "Role/name"
+  def emit_roleref($v):
+    if ($v | isstr | not) then empty else
+      ($v | split("/")) as $a
+      | ((if ($a | length) >= 2 then ($a[1:] | join("/")) else $v end)) as $r
+      | if ($K8SROLES[$r] == true) or ($r | test("^system:")) then empty else emit("role"; $r) end
+    end;
   def by_class($c; $v):
     if $c == "ns" then emit_ns($v)
+    elif $c == "roleref" then emit_roleref($v)
     elif $c == "hosty" then emit_host($v)
     elif $c == "vmref" then emit_vmref($v)
     elif $c == "region" then (if ($v | isstr) and (std_region($v) | not) then emit("region"; $v) else empty end)
@@ -10948,6 +11005,7 @@ KDL_ANON_LIB_EOF
     | ($ks | last) as $nk
     | ($ks | if length >= 2 then .[-2] else null end) as $nk2
     | if ($v | isstr | not) then empty
+      elif ($ks | any($STRUCTKEYS[.] == true)) then empty
       elif ($k | isstr) then
         if ($pk | isstr) and ($LABMAPS[$pk] == true) then label_entry($k; $v)
         elif $KEEPKEYS[$k] == true then empty
@@ -10999,7 +11057,7 @@ KDL_ANON_LIB_EOF
     end;
 
   # Strings to scan, with the keys: a leaf under a read-by-the-logic key is skipped.
-  [ $R | paths(isstr) ] as $SP
+  [ $R | paths(isstr) | select(any(.[]; isstr and ($STRUCTKEYS[.] == true)) | not) ] as $SP
   | [ $SP[] | . as $p
       | ([$p[] | select(isstr)] | last) as $nk
       | select(($KEEPKEYS[$nk] != true))
@@ -11007,7 +11065,8 @@ KDL_ANON_LIB_EOF
   | (set([ $SP[] | . as $p
            | ([$p[] | select(isstr)] | last) as $nk
            | select($KEEPKEYS[$nk] == true) | ($R | getpath($p)) ])) as $KEEPVAL
-  | [ $R | paths | select(.[-1] | isstr) | .[-1] ] | unique as $KEYS
+  | [ $R | paths | select(.[-1] | isstr)
+      | select(any(.[]; isstr and ($STRUCTKEYS[.] == true)) | not) | .[-1] ] | unique as $KEYS
   | [ key_seeds ] as $S1
   | [ ($STRS[] , $KEYS[]) | pat_seeds ] as $S2
   | ( $S1 + $S2 | map(select(.c == "host") | .o) | unique ) as $HOSTS
@@ -11077,6 +11136,8 @@ KDL_ANON_COLLECT_EOF
        | .out
      end) as $OUT
   | { ids: (reduce ($OUT[] | select(.s)) as $e ({}; .[$e.o] = $e.p)),
+      shape: (reduce ($OUT[] | select(.s and (.c == "host" or .c == "domain" or .c == "email"
+                                              or .c == "ip" or .c == "uuid"))) as $e ({}; .[$e.o] = $e.p)),
       labk: (reduce ($OUT[] | select(.c == "label")) as $e ({}; .[$e.o] = $e.p)),
       labv: (reduce ($OUT[] | select(.c == "lval")) as $e ({}; .[$e.o] = $e.p)),
       counts: ($OUT | group_by(.c) | map({key: .[0].c, value: length}) | from_entries) }
@@ -11087,27 +11148,45 @@ KDL_ANON_ASSIGN_EOF
 # --arg saltmode supplied|random, --arg hashalg NAME.
 ($map[0]) as $M
 | ($M.ids) as $IDS
+| ($M.shape) as $SH
 | ($M.labk) as $LABK
 | ($M.labv) as $LABV
+# Words of the report itself (its field names, label maps excluded): see $VOC.
+| (set([ paths | select(.[-1] | isstr)
+         | select(any(.[:-1][]; isstr and ($LABMAPS[.] == true)) | not) | .[-1] ])) as $RK
 # First run of each identifier -> the run counts it can span (longest first), so
 # that most positions of a string cost one lookup.
-| (reduce ($IDS | keys[]) as $o ({};
-     ($o | lex) as $L
-     | ($L | length) as $n
-     | if $L[0][0] and $L[$n - 1][0] then .[$L[0][1]] += [$n] else . end)
-   | map_values(unique | reverse)) as $BYFIRST
+| def bfirst($T):
+    reduce ($T | keys[]) as $o ({};
+      ($o | lex) as $L
+      | ($L | length) as $n
+      | if $L[0][0] and $L[$n - 1][0] then .[$L[0][1]] += [$n] else . end)
+    | map_values(unique | reverse);
+  bfirst($IDS) as $BYFIRST
+| bfirst($SH) as $BFSH
 
-# Replace identifiers inside a string: leftmost-longest match over whole runs of
-# letters and digits. A short single-word identifier (4 characters or fewer, e.g.
-# "app" or "test") matches only when it stands alone: a name that continues
-# through "-", "_" or "." (kdrill-app-x, app.example) is a different token.
-| def idscan:
+# Replace identifiers inside a string with the table $T (original -> pseudonym,
+# $BF = bfirst($T)): leftmost-longest match over whole runs of letters and digits.
+# A short single-word identifier (4 characters or fewer, e.g. "app" or "test")
+# matches only when it stands alone: a name that continues through "-", "_" or "."
+# (kdrill-app-x, app.example) is a different token. With $vc, an identifier that
+# is also a word of KDL's own texts ($VOC, the field names) is replaced only where
+# it is used as a name (inside a dashed token, quoted, next to a "/", after namespace/policy/profile/...).
+| def idscan($T; $BF; $vc):
     . as $s
     | if ($s | test("[A-Za-z0-9]") | not) then $s else
         (lex) as $L
         | ($L | length) as $n
         | def jb($i): ($i >= 2) and ($L[$i - 1][1] | test("^[-_.]$"));
           def ja($j): ($j + 1 < $n) and ($L[$j][1] | test("^[-_.]$"));
+          def vname($i; $k):
+            jb($i) or ja($i + $k)
+            or (($i >= 1) and ($L[$i - 1][0] | not) and ($L[$i - 1][1] | test("[\"'`/]$")))
+            or ((($i + $k) < $n) and ($L[$i + $k][0] | not) and ($L[$i + $k][1] | test("^[\"'`/]")))
+            or (($i >= 2) and ($L[$i - 1][1] == " ") and $L[$i - 2][0]
+                and ($KINDW[($L[$i - 2][1] | ascii_downcase)] == true));
+          def vok($i; $k; $t):
+            if $vc and (($VOC[$t] == true) or ($RK[$t] == true)) then vname($i; $k) else true end;
           # Last run of the name-like token that starts at run $j (runs joined by a
           # single "-", "_" or "."); a standard name is copied whole so that an
           # identifier inside it (openshift-monitoring) is never rewritten.
@@ -11118,19 +11197,21 @@ KDL_ANON_ASSIGN_EOF
             elif ($L[$i][0] | not) then go($i + 1; $acc + $L[$i][1])
             elif ((jb($i) | not)
                   and (tend($i) as $te | ($te > $i)
-                       and (($L[$i:($te + 1)] | map(.[1]) | join("")) | is_std(.)))) then
+                       and (($L[$i:($te + 1)] | map(.[1]) | join("")) as $tok
+                            | ($T[$tok] == null) and is_std($tok)))) then
               (tend($i)) as $te
               | go($te + 1; $acc + ($L[$i:($te + 1)] | map(.[1]) | join("")))
             else
-              ( first( ($BYFIRST[$L[$i][1]] // [])[] | select($i + . <= $n)
+              ( first( ($BF[$L[$i][1]] // [])[] | select($i + . <= $n)
                        | . as $k
                        | ($L[$i:($i + $k)] | map(.[1]) | join("")) as $t
-                       | select($IDS[$t] != null)
+                       | select($T[$t] != null)
                        | select(($k > 1) or (($t | length) > 4)
                                 or ((jb($i) | not) and (ja($i + 1) | not)))
+                       | select(vok($i; $k; $t))
                        | {k: $k, t: $t} ) // null ) as $m
               | if $m == null then go($i + 1; $acc + $L[$i][1])
-                else go($i + $m.k; $acc + $IDS[$m.t]) end
+                else go($i + $m.k; $acc + $T[$m.t]) end
             end;
           go(0; "")
       end;
@@ -11142,25 +11223,37 @@ KDL_ANON_ASSIGN_EOF
         elif $IDS[$p.host] == null then $u
         else $p.scheme + "://" + $IDS[$p.host]
              + (if $p.port != null then ":" + $p.port else "" end) end);
-  def xs: if isstr then (url_sub | idscan) else . end;
-  def xk: if test("[-./: ]") then idscan else . end;
+  def sub_all($T; $BF; $vc): if isstr then (url_sub | idscan($T; $BF; $vc)) else . end;
+  # identifier position: the value is the identifier (or contains it)
+  def xs: sub_all($IDS; $BYFIRST; false);
+  # sentence of the report: every identifier, with the vocabulary guard
+  def xprose: sub_all($IDS; $BYFIRST; true);
+  # one bare word at a non-identifier key (a status, a code): only what is
+  # recognised by its SHAPE (URL, host, IP, UUID, e-mail), never a name
+  def xshape: sub_all($SH; $BFSH; false);
+  def xplain: if test("\\s") then xprose else xshape end;
+  def xk: if test("[-./: ]") then idscan($IDS; $BYFIRST; false) else . end;
   def lkey($k):
-    if infra_key($k) or generic_key($k) then ($k | idscan) else ($LABK[$k] // $k) end;
+    if infra_key($k) or generic_key($k) then ($k | idscan($IDS; $BYFIRST; false)) else ($LABK[$k] // $k) end;
   def labv($k; $v):
     if ($v | isstr | not) then $v
     elif is_junk($v) or is_std($v) then $v
     elif $IDS[$v] != null then ($v | xs)
     elif infra_key($k) then ($v | xs)
     else ($LABV[$v] // $v) end;
-  def xf($pk):
-    if isstr then (if $KEEPKEYS[$pk] == true then . else xs end)
-    elif type == "array" then map(xf($pk))
+  def xf($pk; $role; $top):
+    if isstr then
+      (if $role == "keep" then .
+       elif $role == "id" then xs
+       else xplain end)
+    elif type == "array" then map(xf($pk; $role; $top))
     elif type == "object" then
       . as $o
-      | if ($pk | isstr) and ($LABMAPS[$pk] == true) then
+      | $top as $t0
+      | if ($pk | isstr) and ($LABMAPS[$pk] == true) and ($role != "keep") then
           reduce ($o | keys_unsorted[]) as $k ({}; .[lkey($k)] = labv($k; $o[$k]))
         elif ($o | has("key")) and ($o | has("values"))
-             and (($o.key | isstr)) and (($o.values | type) == "array") then
+             and (($o.key | isstr)) and (($o.values | type) == "array") and ($role != "keep") then
           ($o.key) as $sk
           | reduce ($o | keys_unsorted[]) as $k ({};
               .[$k | xk] =
@@ -11168,13 +11261,15 @@ KDL_ANON_ASSIGN_EOF
                  elif $k == "values" then
                    (if $sk == "k10.kasten.io/appNamespace" then ($o[$k] | map(xs))
                     else ($o[$k] | map(labv($sk; .))) end)
-                 else ($o[$k] | xf($k)) end))
+                 else ($o[$k] | xf($k; role_for($k; $role; $pk; $t0); ($t0 // $k))) end))
         else
-          reduce ($o | keys_unsorted[]) as $k ({}; .[$k | xk] = ($o[$k] | xf($k)))
+          reduce ($o | keys_unsorted[]) as $k ({};
+            .[(if $role == "keep" then $k else ($k | xk) end)] =
+              ($o[$k] | xf($k; role_for($k; $role; $pk; $t0); ($t0 // $k))))
         end
     else . end;
 
-  xf(null)
+  xf(null; "plain"; null)
   | .anonymized = {
       enabled: true,
       schema: 1,
@@ -11189,6 +11284,46 @@ KDL_ANON_ASSIGN_EOF
                       "CSI provisioners and drivers", "versions, dates, numbers, statuses"]
     }
 KDL_ANON_APPLY_EOF
+  cat > "$1/verify.jq" <<'KDL_ANON_VERIFY_EOF'
+# KDL --anonymize, post-check: only identifier positions may differ.
+# Input: none (jq -n). Args: --slurpfile raw FILE, --slurpfile anon FILE.
+# Output: one line per violation (a position that holds an enumeration, a status,
+# a code, a number or KDL's own text and that the anonymization changed).
+($raw[0]) as $A
+| ($anon[0] | del(.anonymized)) as $B
+| def shaped:
+    test("://|[0-9]{1,3}[.][0-9]{1,3}[.][0-9]{1,3}[.][0-9]{1,3}|[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-|@|[A-Za-z0-9][.][A-Za-z0-9]|[0-9A-Fa-f]{0,4}:[0-9A-Fa-f]{0,4}:|[0-9]{12}");
+  def w($a; $b; $role; $pk; $top; $p):
+    if ($a | type) != ($b | type) then "\($p): type changed"
+    elif ($a | type) == "object" then
+      if ($a | length) != ($b | length) then "\($p): keys added or removed"
+      else
+        ($a | keys_unsorted) as $ka
+        | ($b | keys_unsorted) as $kb
+        | ((($pk | isstr) and ($LABMAPS[$pk] == true)) and ($role != "keep")) as $lm
+        | ((($a | has("key")) and ($a | has("values")) and (($a.key | isstr)) and ($role != "keep"))) as $sel
+        | range(0; ($ka | length)) as $i
+        | $ka[$i] as $x
+        | $kb[$i] as $y
+        | (if $x != $y and ($lm | not) and (($role == "keep") or (($x | test("[-./: ]")) | not))
+           then "\($p).\($x): key rewritten" else empty end),
+          (if $lm then empty
+           elif $sel and ($x == "key" or $x == "values") then empty
+           else w($a[$x]; $b[$y]; role_for($x; $role; $pk; $top); $x; ($top // $x); "\($p).\($x)") end)
+      end
+    elif ($a | type) == "array" then
+      if ($a | length) != ($b | length) then "\($p): array length changed"
+      else range(0; ($a | length)) as $i | w($a[$i]; $b[$i]; $role; $pk; $top; "\($p)[\($i)]") end
+    elif ($a | type) == "string" then
+      if $a == $b then empty
+      elif $role == "id" then empty
+      elif $role == "keep" then "\($p): value changed"
+      elif ($a | test("\\s")) or ($a | shaped) then empty
+      else "\($p): value changed" end
+    elif $a == $b then empty
+    else "\($p): value changed" end;
+  w($A; $B; "plain"; null; null; "")
+KDL_ANON_VERIFY_EOF
 }
 
 # Strongest hash available. sha256sum, shasum and openssl are not guaranteed on a
@@ -11228,6 +11363,7 @@ anonymize_report() {
   _anon_write_programs "$_an_dir"
   cat "$_an_dir/lib.jq" "$_an_dir/collect.jq" > "$_an_dir/pass1.jq"
   cat "$_an_dir/lib.jq" "$_an_dir/apply.jq" > "$_an_dir/pass3.jq"
+  cat "$_an_dir/lib.jq" "$_an_dir/verify.jq" > "$_an_dir/pass4.jq"
   jq -f "$_an_dir/pass1.jq" "$1" > "$_an_dir/ids.json" || return 1
   if [ -n "$ANON_SALT" ]; then
     _an_tool=$(_anon_hash_tool)
@@ -11249,6 +11385,18 @@ anonymize_report() {
   jq --slurpfile map "$_an_dir/map.json" --arg saltmode "$_an_mode" --arg hashalg "$_an_tool" \
     -f "$_an_dir/pass3.jq" "$1" > "$2" || return 1
   jq -e . "$2" >/dev/null 2>&1 || return 1
+  # Post-check: nothing but identifier positions may differ from the raw report.
+  # A violation is a defect of the anonymizer, never something to ship: no report.
+  if ! jq -rn --slurpfile raw "$1" --slurpfile anon "$2" -f "$_an_dir/pass4.jq" \
+       > "$_an_dir/violations.txt" 2>"$_an_dir/verify.err"; then
+    echo "ERROR: --anonymize post-check could not run; no report written." >&2
+    return 1
+  fi
+  if [ -s "$_an_dir/violations.txt" ]; then
+    echo "ERROR: --anonymize changed a position that is not an identifier ($(wc -l < "$_an_dir/violations.txt" | tr -d ' ') position(s)); no report written. First ones:" >&2
+    head -n 5 "$_an_dir/violations.txt" >&2
+    return 1
+  fi
   if [ -n "$ANON_MAP" ]; then
     # original -> pseudonym: the one file that can undo the anonymization.
     ( umask 077

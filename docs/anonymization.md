@@ -34,12 +34,42 @@ anonymization fails, KDL exits with status 1 and writes **no** report.
 
 ## How it works
 
-One transformation of the final JSON, in three `jq` passes (programs embedded in
-`KDL.sh`, no change to any collection section):
+One transformation of the final JSON, in three `jq` passes plus a check (programs
+embedded in `KDL.sh`, no change to any collection section):
 
 1. **Collect**: list the identifiers found in the report.
 2. **Assign**: give each one a pseudonym.
-3. **Apply**: rewrite every string value and every label key.
+3. **Apply**: rewrite the string values that sit at an identifier position, the
+   sentences, and every label key (see "Where a value is rewritten").
+4. **Check**: compare the anonymized report with the raw one. Everything that is
+   not an identifier position (numbers, booleans, enumerations, statuses, codes,
+   the check keys, KDL's own texts) must be identical. Any difference is a defect
+   of the anonymizer: KDL exits with status 1 and writes **no** report.
+
+### Where a value is rewritten
+
+A customer may call a namespace `monitoring`, `authentication`, `primary`,
+`live`, `csi` or `volumedata`: the words KDL itself writes in its enumerations
+and check keys. A value is therefore rewritten by **position**, never by
+equality with a collected name:
+
+| Position | Rewritten |
+|----------|-----------|
+| Keys that carry an identifier (`name`, `namespace`, `profile`, `roleRef`, ...) and the lists of identifiers (`unprotectedNamespaces`, `storageClasses`, `vmRefs`, ...) | Every collected identifier in the value |
+| A sentence (a value with a space: notes, error messages, details) | Every collected identifier, with the vocabulary guard below |
+| A bare word at any other key (`role: "primary"`, `appNamespaceState: "live"`, `class: "csi"`, `kind: "volumedata"`, a status, a code) | Never a name. Only what is recognised by its shape: URL, host, IP, UUID, e-mail |
+| `bestPracticesCatalog`, `severityGateRules`, `schedulerStateRules` (KDL's own constant tables), and the keys read by the report logic (`version`, `provisioner`, `driver`, dates, ...) | Never |
+
+Vocabulary guard, in sentences: a collected name that is also a word of KDL's
+texts (`monitoring`, `backup`, `state`, `frontend`, `primary`, ... and every field
+name of the report) is replaced only where it is used **as a name**: inside a
+dashed token (`x-monitoring-y`), quoted, next to a `/`, or right after
+`namespace`, `ns`, `policy`, `profile`, `application`, `repository`, ... So
+"monitoring is not configured" keeps its first word while "namespace monitoring
+has no backup" does not name the customer. A bare use of such a word as a name
+(`Not protected: monitoring, db`) is not recognised as one and is kept: the
+price of never breaking KDL's own text. Names that are not KDL words are replaced
+wherever they appear.
 
 ## What is replaced
 
@@ -52,7 +82,9 @@ An identifier is collected from three sources:
   `pvcName`, `clusterName`, `primaryName`, `clusterId`, `bucket`, `container`,
   `target`, `region`, `host`, `endpoint`, `storageClass`, ... and the arrays
   that list them (`targetedNamespaces`, `unprotectedNamespaces`, `excludedApps`,
-  `retainerPolicies`, `matchNames`, `unprotectedVmList`, ...). RBAC subjects are
+  `retainerPolicies`, `matchNames`, `unprotectedVmList`, `storageClasses`,
+  `vmRefs`, ...; `roleRef` is `Kind/name`, only the name is an identifier).
+  RBAC subjects are
   classified by their `kind` (User, Group, ServiceAccount).
 - **By its shape, in any string** (values, error messages, notes, object keys):
   URLs (`scheme://host[:port]/path`, kept as `scheme://pseudonym[:port]`, path,
@@ -151,6 +183,10 @@ Anonymization here is **pseudonymization of the identifiers KDL knows how to
 find**. It is not a proof that the report contains nothing identifying. Check
 what you send. In particular:
 
+- **A name at a key that is not listed above is not rewritten at that key**, even
+  when the same name was collected elsewhere: a bare word at an unlisted key is
+  taken for an enumeration or a status (see "Where a value is rewritten"). Keys
+  KDL adds later must be added to the lists in `KDL.sh`.
 - **A name that is read nowhere else and sits at a key that is not listed above
   is not collected.** Free text published by the cluster (error messages,
   `procedureError`, `lastRunError`, notes) is protected only for the

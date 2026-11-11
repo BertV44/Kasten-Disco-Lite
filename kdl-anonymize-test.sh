@@ -172,6 +172,70 @@ eq "salted pseudonym stable when the report gains an identifier" \
    "$(jq -r '.coverage.namespacesInventory.items[0].name' "$WORK/s1.json")" \
    "$(jq -r '.coverage.namespacesInventory.items[0].name' "$WORK/s4.json")"
 
+echo "== structural positions survive a customer name equal to KDL's own words =="
+cat > "$WORK/st.json" <<'EOF'
+{
+  "kdlVersion": "2.8.0",
+  "multiCluster": {"role": "primary", "clusterName": "acme-prod"},
+  "bestPracticesCatalog": [{"key": "monitoring", "severity": "info", "text": "monitoring is not configured"}, {"key": "authentication", "severity": "crit", "text": "x"}, {"key": "encryption", "severity": "info", "text": "x"}],
+  "severityGateRules": [{"code": "csi", "kind": "state", "summary": "live volumedata primary"}],
+  "schedulerStateRules": [{"kind": "state", "code": "monitoring", "detail": "authentication"}],
+  "bestPractices": {"monitoring": "WARN", "authentication": "OK", "encryption": "OK"},
+  "storageRepositories": {"items": [{"name": "kopia-volumedata-repository-abc", "appNamespaceState": "live", "kind": "volumedata", "namespace": "volumedata", "profile": "s3-prod"}]},
+  "volumeSnapshotClasses": {"provisionerClassification": {"items": [{"provisioner": "ebs.csi.aws.com", "class": "csi", "storageClasses": ["csi"]}]}},
+  "coverage": {"unprotectedNamespaces": {"count": 7, "items": ["monitoring", "authentication", "encryption", "primary", "live", "csi", "volumedata"]},
+    "note": "monitoring is not configured; namespace monitoring has no backup. Retry in 'monitoring' or ns/monitoring."},
+  "profiles": {"items": [{"name": "s3-prod", "region": "us-east-1"}]}
+}
+EOF
+anon "$WORK/st.json" "$WORK/st.out" "salt-st"
+SO=$(cat "$WORK/st.out")
+for c in bestPracticesCatalog severityGateRules schedulerStateRules bestPractices; do
+  eq "KDL-authored $c unchanged" "$(jq -c ".$c" "$WORK/st.json")" "$(jq -c ".$c" "$WORK/st.out")"
+done
+eq "multiCluster.role (enumeration) unchanged" primary "$(jq -r '.multiCluster.role' "$WORK/st.out")"
+eq "appNamespaceState (enumeration) unchanged" live "$(jq -r '.storageRepositories.items[0].appNamespaceState' "$WORK/st.out")"
+eq "provisionerClassification.class (enumeration) unchanged" csi "$(jq -r '.volumeSnapshotClasses.provisionerClassification.items[0].class' "$WORK/st.out")"
+eq "repository kind (enumeration) unchanged" volumedata "$(jq -r '.storageRepositories.items[0].kind' "$WORK/st.out")"
+eq "the customer namespaces at identifier positions are all replaced" 0 \
+   "$(jq '[.coverage.unprotectedNamespaces.items[] | select(test("^ns-[0-9]{6}$") | not)] | length' "$WORK/st.out")"
+eq "storageClasses list: customer name replaced" 0 \
+   "$(jq '[.volumeSnapshotClasses.provisionerClassification.items[0].storageClasses[] | select(test("^(sc|ns)-[0-9]{6}$") | not)] | length' "$WORK/st.out")"
+eq "namespace key at a repository: replaced" 0 \
+   "$(jq '[.storageRepositories.items[0].namespace | select(test("^ns-[0-9]{6}$") | not)] | length' "$WORK/st.out")"
+SNOTE=$(jq -r '.coverage.note' "$WORK/st.out")
+has "bare KDL word in prose untouched (monitoring is not configured)" "monitoring is not configured;" "$SNOTE"
+has "name after the word namespace replaced" "namespace ns-" "$SNOTE"
+has "quoted name replaced" "in 'ns-" "$SNOTE"
+has "name after ns/ replaced" "or ns/ns-" "$SNOTE"
+hasnt "no 'monitoring' left after 'namespace '" "namespace monitoring" "$SNOTE"
+# kdl-diff on a pair of anonymized reports (same salt) finds the same regression as on the raw pair
+jq '.bestPractices.authentication = "NOT_CONFIGURED"' "$WORK/st.json" > "$WORK/st2.json"
+anon "$WORK/st2.json" "$WORK/st2.out" "salt-st"
+DR=$(sh "$SELF_DIR/kdl-diff.sh" "$WORK/st.json" "$WORK/st2.json" --no-color 2>&1 || true)
+DA=$(sh "$SELF_DIR/kdl-diff.sh" "$WORK/st.out" "$WORK/st2.out" --no-color 2>&1 || true)
+has "kdl-diff, raw pair: authentication regression" "[REGRESSION] authentication: OK" "$DR"
+has "kdl-diff, anonymized pair: authentication regression" "[REGRESSION] authentication: OK" "$DA"
+
+echo "== post-check: a changed non-identifier position is refused =="
+mkdir -p "$WORK/pc"
+( TEMP_DIR="$WORK/pc"; mkdir -p "$TEMP_DIR/anon"; warn() { :; }
+  # shellcheck disable=SC1090
+  . "$WORK/fns.sh"; _anon_write_programs "$TEMP_DIR/anon"
+  cat "$TEMP_DIR/anon/lib.jq" "$TEMP_DIR/anon/verify.jq" > "$TEMP_DIR/anon/pass4.jq" )
+vcheck() { jq -rn --slurpfile raw "$1" --slurpfile anon "$2" -f "$WORK/pc/anon/pass4.jq"; }
+eq "post-check: a faithful anonymization has no violation" "" "$(vcheck "$WORK/st.json" "$WORK/st.out")"
+jq '.multiCluster.role = "ns-000001"' "$WORK/st.out" > "$WORK/st.bad1"
+has "post-check: enumeration rewritten -> violation" ".multiCluster.role" "$(vcheck "$WORK/st.json" "$WORK/st.bad1")"
+jq '.bestPracticesCatalog[0].key = "ns-000001"' "$WORK/st.out" > "$WORK/st.bad2"
+has "post-check: catalog key rewritten -> violation" "bestPracticesCatalog[0].key" "$(vcheck "$WORK/st.json" "$WORK/st.bad2")"
+jq '.bestPractices.monitoring = "ns-000001"' "$WORK/st.out" > "$WORK/st.bad3"
+has "post-check: status rewritten -> violation" ".bestPractices.monitoring" "$(vcheck "$WORK/st.json" "$WORK/st.bad3")"
+jq '.coverage.unprotectedNamespaces.count = 8' "$WORK/st.out" > "$WORK/st.bad4"
+has "post-check: number changed -> violation" "unprotectedNamespaces.count" "$(vcheck "$WORK/st.json" "$WORK/st.bad4")"
+jq 'del(.coverage.note)' "$WORK/st.out" > "$WORK/st.bad5"
+has "post-check: a key dropped -> violation" "keys added or removed" "$(vcheck "$WORK/st.json" "$WORK/st.bad5")"
+
 echo "== degenerate inputs =="
 printf '{}' > "$WORK/e1.json"; anon "$WORK/e1.json" "$WORK/e1.out" && ok "empty object" || bad "empty object" "ok" "failed"
 printf '{"items":[],"n":0}' > "$WORK/e2.json"; anon "$WORK/e2.json" "$WORK/e2.out" && ok "empty list report" || bad "empty list report" "ok" "failed"
