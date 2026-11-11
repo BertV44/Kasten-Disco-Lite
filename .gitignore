@@ -37,3 +37,4 @@ kdl-v9-validate.sh
 RELEASING.md
 kdl-residual-test.sh
 kdl-replay.sh
+kdl-anonymize-test.sh
