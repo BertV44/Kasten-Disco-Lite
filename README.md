@@ -4,7 +4,9 @@ A lightweight, read-only discovery script for Veeam Kasten (K10) backup infrastr
 
 **Validated against Veeam Kasten up to 9.0** (9.0.0 / 9.0.1 / 9.0.2 / 9.0.5 / 9.0.6). On a newer
 cluster the report prints a warning and sets `kastenCompatibility.newerThanValidated`,
-rather than silently analysing an unknown CRD schema.
+rather than silently analysing an unknown CRD schema. `kastenCompatibility.schemaDrift`
+also checks the fields KDL reads against the OpenAPI schema the cluster serves
+(see [docs/report-sections.md](docs/report-sections.md)).
 
 ## Overview
 

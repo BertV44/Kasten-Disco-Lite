@@ -774,6 +774,13 @@ body.only-issues tbody tr:not(.has-issue) { display:none; }
       ([$rbacLimited.denied[]? | "<code>" + (. | tostring | @html) + "</code>"] | join(", ")) +
       "</div>"
     else "" end) +
+((.kastenCompatibility.schemaDrift // null) as $sd |
+    if $sd == null then ""
+    else
+      "<div class=\"" + (if $sd.status == "DRIFT" then "warning-box" else "info-box" end) + "\">"
+      + (if $sd.status == "DRIFT" then "⚠ " else "ℹ " end)
+      + "<strong>Kasten schema check.</strong> " + (($sd.summary // $sd.status // "NOT_ASSESSED") | tostring | @html) + "</div>"
+    end) +
 (if .ransomwareReadiness then
 "<div class=\"verdict\">
   <div class=\"grade grade-" + (.ransomwareReadiness.grade // "na" | ascii_downcase) + "\">" + (.ransomwareReadiness.grade // "?") + "</div>
