@@ -36,3 +36,4 @@ kdl-gate-negtest.sh
 kdl-v9-validate.sh
 RELEASING.md
 kdl-residual-test.sh
+kdl-replay.sh
