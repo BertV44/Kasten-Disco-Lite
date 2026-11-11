@@ -42,7 +42,7 @@ if [ "${KDL_CI_NO_SHELLCHECK:-0}" = 1 ]; then
 else
   command -v shellcheck >/dev/null 2>&1 || fail "shellcheck is not installed (set KDL_CI_NO_SHELLCHECK=1 to skip)"
   # shellcheck disable=SC2086
-  shellcheck -s sh $SCRIPTS .github/scripts/ci.sh || fail "shellcheck reported alerts (0 expected)"
+  shellcheck -s sh $SCRIPTS .github/scripts/ci.sh .github/scripts/check-features.sh || fail "shellcheck reported alerts (0 expected)"
   printf 'shellcheck: 0 alert\n'
 fi
 
@@ -111,6 +111,10 @@ fi
 printf 'html: utf-8 ok, no control character\n'
 
 ### 3. Extra checks (.github/scripts/check-*.sh) -----------------------------
+# check-features.sh runs KDL.sh against a fake CLI that serves OpenAPI fixtures
+# and a small cluster: the schema probe (typed, drift, free-form), --anonymize,
+# kdl-diff (two reports and --trend), the HTML header. These are the jq programs
+# the empty gate above never reaches; the jq 1.6 job exercises them too.
 step "3. extra checks"
 N=0
 for chk in "$ROOT"/.github/scripts/check-*.sh; do

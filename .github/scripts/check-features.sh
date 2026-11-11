@@ -117,8 +117,9 @@ ok "schema probe: free-form fields above 25% -> NOT_ASSESSED with a reason"
 # ---- 5. HTML names the types in default ----------------------------------------------
 "$SH_BIN" "$ROOT/kdl-json-to-html.sh" "$WORK/probe-type.json" "$WORK/probe-type.html" >/dev/null 2>&1 \
   || fail "kdl-json-to-html.sh failed on the type-drift report"
-grep -q 'Profile.status.error' "$WORK/probe-type.html" && grep -q 'served string' "$WORK/probe-type.html" \
-  || fail "the HTML report does not name the field and the served type"
+if ! grep -q 'Profile.status.error' "$WORK/probe-type.html" || ! grep -q 'served string' "$WORK/probe-type.html"; then
+  fail "the HTML report does not name the field and the served type"
+fi
 ok "HTML: the schema check names the field, the expected and the served type"
 
 # ---- 6. HTML shows generatedAt, not the time of the rendering -----------------------
@@ -236,7 +237,9 @@ rc=0; T3=$("$SH_BIN" "$ROOT/kdl-diff.sh" --trend "$WORK/a1.json" "$WORK/a2.json"
 printf '%s\n' "$T3" | grep -q 'Anonymized reports: the reports were anonymized with different salts' \
   || fail "--trend gives no warning for a series with different salts"
 printf '%s\n' "$T3" | grep -q 'not comparable (pseudonyms differ' || fail "--trend does not mark the member rows as not comparable"
-printf '%s\n' "$T3" | grep -q 'DEGRADED' && printf '%s\n' "$T3" | grep -i 'unprotected' | grep -q 'DEGRADED' && fail "--trend shows a degraded member row across different pseudonyms"
+if printf '%s\n' "$T3" | grep -i 'unprotected' | grep -q 'DEGRADED'; then
+  fail "--trend shows a degraded member row across different pseudonyms"
+fi
 ok "kdl-diff --trend: 3 reports run; different salts warned, member rows not comparable"
 
 # ---- 8. kdl-diff: best practices catalogs, failed schema comparison ---------------------
