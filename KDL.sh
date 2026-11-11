@@ -334,6 +334,13 @@ KDL_BP_CATALOG
 # field's own floor; without it the floor is the 9.0 baseline (a cluster older
 # than the baseline is not assessed at all, see the aggregation).
 #
+# A path may end in ":type" (string, integer, number, boolean, object, array,
+# array<T>): the type KDL's reading depends on. A field served with another type
+# is reported as DRIFT in typeMismatch, exactly like a missing one (Profile
+# status.error is a list of strings: read as one string it breaks silently). The
+# types were taken from the schema served by Kasten 9.0.6. An untyped served node
+# is not judged.
+#
 # Deliberately NOT listed, because the schema cannot answer for them:
 #   - metadata.* and every label or annotation (k10.kasten.io/appNamespace,
 #     policyName, exportProfile, ...): free-form maps, not schema fields;
@@ -349,119 +356,119 @@ KDL_BP_CATALOG
 #     report drift on every healthy 9.0.6 cluster.
 # ----------------------------------------------------------------------------
 KDL_SCHEMA_INVENTORY=$(cat <<'KDL_SCHEMA_EOF'
-config.kio.kasten.io/v1alpha1 Policy spec.paused
-config.kio.kasten.io/v1alpha1 Policy spec.frequency
-config.kio.kasten.io/v1alpha1 Policy spec.subFrequency.minutes[]
-config.kio.kasten.io/v1alpha1 Policy spec.subFrequency.hours[]
-config.kio.kasten.io/v1alpha1 Policy spec.subFrequency.weekdays[]
-config.kio.kasten.io/v1alpha1 Policy spec.subFrequency.days[]
-config.kio.kasten.io/v1alpha1 Policy spec.subFrequency.months[]
-config.kio.kasten.io/v1alpha1 Policy spec.retention.hourly
-config.kio.kasten.io/v1alpha1 Policy spec.retention.daily
-config.kio.kasten.io/v1alpha1 Policy spec.retention.weekly
-config.kio.kasten.io/v1alpha1 Policy spec.retention.monthly
-config.kio.kasten.io/v1alpha1 Policy spec.retention.yearly
-config.kio.kasten.io/v1alpha1 Policy spec.selector.matchExpressions[].key
-config.kio.kasten.io/v1alpha1 Policy spec.selector.matchExpressions[].operator
-config.kio.kasten.io/v1alpha1 Policy spec.selector.matchExpressions[].values[]
-config.kio.kasten.io/v1alpha1 Policy spec.selector.matchLabels
-config.kio.kasten.io/v1alpha1 Policy spec.presetRef.name
-config.kio.kasten.io/v1alpha1 Policy spec.actions[].action
-config.kio.kasten.io/v1alpha1 Policy spec.actions[].retention
-config.kio.kasten.io/v1alpha1 Policy spec.actions[].backupParameters.profile.name
-config.kio.kasten.io/v1alpha1 Policy spec.actions[].exportParameters.profile.name
-config.kio.kasten.io/v1alpha1 Policy spec.actions[].exportParameters.blockModeProfile.name
-config.kio.kasten.io/v1alpha1 Policy spec.actions[].exportParameters.exportData.enabled
-config.kio.kasten.io/v1alpha1 Policy spec.actions[].exportParameters.frequency
-config.kio.kasten.io/v1alpha1 Policy spec.actions[].importParameters.profile.name
-config.kio.kasten.io/v1alpha1 Policy spec.kdrSnapshotConfiguration.takeLocalCatalogSnapshot
-config.kio.kasten.io/v1alpha1 Policy spec.kdrSnapshotConfiguration.exportCatalogSnapshot
-config.kio.kasten.io/v1alpha1 Profile spec.type
-config.kio.kasten.io/v1alpha1 Profile spec.locationSpec.type
-config.kio.kasten.io/v1alpha1 Profile spec.locationSpec.objectStore.name
-config.kio.kasten.io/v1alpha1 Profile spec.locationSpec.objectStore.objectStoreType
-config.kio.kasten.io/v1alpha1 Profile spec.locationSpec.objectStore.region
-config.kio.kasten.io/v1alpha1 Profile spec.locationSpec.objectStore.endpoint
-config.kio.kasten.io/v1alpha1 Profile spec.locationSpec.objectStore.protectionPeriod
-config.kio.kasten.io/v1alpha1 Profile spec.locationSpec.objectStore.skipSSLVerify
-config.kio.kasten.io/v1alpha1 Profile spec.locationSpec.vbr.repoName
-config.kio.kasten.io/v1alpha1 Profile spec.locationSpec.vbr.repoType
-config.kio.kasten.io/v1alpha1 Profile spec.locationSpec.vbr.skipSSLVerify
-config.kio.kasten.io/v1alpha1 Profile spec.locationSpec.imageRepo.skipSSLVerify
-config.kio.kasten.io/v1alpha1 Profile spec.locationSpec.fileStore.claimName
-config.kio.kasten.io/v1alpha1 Profile spec.locationSpec.fileStore.path
-config.kio.kasten.io/v1alpha1 Profile status.validation
-config.kio.kasten.io/v1alpha1 Profile status.error
-config.kio.kasten.io/v1alpha1 BlueprintBinding spec.blueprintRef.name
-config.kio.kasten.io/v1alpha1 TransformSet spec.transforms[]
-actions.kio.kasten.io/v1alpha1 RunAction spec.subject.name
-actions.kio.kasten.io/v1alpha1 RunAction spec.subject.namespace
-actions.kio.kasten.io/v1alpha1 RunAction status.state
-actions.kio.kasten.io/v1alpha1 RunAction status.startTime
-actions.kio.kasten.io/v1alpha1 RunAction status.endTime
-actions.kio.kasten.io/v1alpha1 RunAction status.error.message
-actions.kio.kasten.io/v1alpha1 RunAction status.error.cause
-actions.kio.kasten.io/v1alpha1 BackupAction spec.subject.namespace
-actions.kio.kasten.io/v1alpha1 BackupAction status.state
-actions.kio.kasten.io/v1alpha1 BackupAction status.startTime
-actions.kio.kasten.io/v1alpha1 BackupAction status.endTime
-actions.kio.kasten.io/v1alpha1 BackupAction status.error.message
-actions.kio.kasten.io/v1alpha1 BackupAction status.error.cause
-actions.kio.kasten.io/v1alpha1 ExportAction spec.subject.namespace
-actions.kio.kasten.io/v1alpha1 ExportAction status.state
-actions.kio.kasten.io/v1alpha1 ExportAction status.startTime
-actions.kio.kasten.io/v1alpha1 ExportAction status.endTime
-actions.kio.kasten.io/v1alpha1 ExportAction status.error.message
-actions.kio.kasten.io/v1alpha1 ExportAction status.error.cause
-actions.kio.kasten.io/v1alpha1 RestoreAction spec.subject.namespace
-actions.kio.kasten.io/v1alpha1 RestoreAction status.state
-actions.kio.kasten.io/v1alpha1 RestoreAction status.startTime
-actions.kio.kasten.io/v1alpha1 RestoreAction status.endTime
-actions.kio.kasten.io/v1alpha1 RestoreAction status.error.message
-actions.kio.kasten.io/v1alpha1 RestoreAction status.error.cause
-actions.kio.kasten.io/v1alpha1 ReportAction status.state
-apps.kio.kasten.io/v1alpha1 RestorePoint status.vmInfo.snapshotConsistency
-apps.kio.kasten.io/v1alpha1 RestorePointContent status.state
-apps.kio.kasten.io/v1alpha1 RestorePointContent status.actionTime
-apps.kio.kasten.io/v1alpha1 RestorePointContent status.scheduledTime
-apps.kio.kasten.io/v1alpha1 RestorePointContent status.restorePointRef.namespace
-apps.kio.kasten.io/v1alpha1 RestorePointContent status.restorePointContentDetails.artifacts[].meta.kanister.meta.profileRef.name
-apps.kio.kasten.io/v1alpha1 RestorePointContent status.restorePointContentDetails.artifacts[].meta.snapshot
-apps.kio.kasten.io/v1alpha1 RestorePointContent status.restorePointContentDetails.artifacts[].meta.spec
-apps.kio.kasten.io/v1alpha1 ClusterRestorePoint status.actionTime
-apps.kio.kasten.io/v1alpha1 ClusterRestorePoint status.scheduledTime
-repositories.kio.kasten.io/v1alpha1 StorageRepository spec.disableMaintenance
-repositories.kio.kasten.io/v1alpha1 StorageRepository spec.backgroundProcessTimeout
-repositories.kio.kasten.io/v1alpha1 StorageRepository status.contentType
-repositories.kio.kasten.io/v1alpha1 StorageRepository status.readOnly
-repositories.kio.kasten.io/v1alpha1 StorageRepository status.processResults.processCount
-repositories.kio.kasten.io/v1alpha1 StorageRepository status.processResults.recentResults[].procedure
-repositories.kio.kasten.io/v1alpha1 StorageRepository status.processResults.recentResults[].procedureError
-repositories.kio.kasten.io/v1alpha1 StorageRepository status.processResults.recentResults[].succeeded
-repositories.kio.kasten.io/v1alpha1 StorageRepository status.processResults.recentResults[].startTime
-repositories.kio.kasten.io/v1alpha1 StorageRepository status.processResults.recentResults[].commandResults[].desc
-repositories.kio.kasten.io/v1alpha1 StorageRepository status.processResults.recentResults[].commandResults[].succeeded
-repositories.kio.kasten.io/v1alpha1 StorageRepository status.details.modifiedTime
-repositories.kio.kasten.io/v1alpha1 StorageRepository status.details.nextProessTime 9.0.5
-repositories.kio.kasten.io/v1alpha1 StorageRepository status.details.kopiaMeta.maintenanceRun.recentResults[].completedTime
-repositories.kio.kasten.io/v1alpha1 StorageRepository status.details.kopiaMeta.maintenanceRun.recentResults[].scheduledTime
-repositories.kio.kasten.io/v1alpha1 StorageRepository status.details.kopiaMeta.maintenanceRun.recentResults[].stats.inUseContents.sizeB
-repositories.kio.kasten.io/v1alpha1 StorageRepository status.details.kopiaMeta.maintenanceRun.recentResults[].stats.inUseSysContents.sizeB
-repositories.kio.kasten.io/v1alpha1 StorageRepository status.details.kopiaMeta.maintenanceRun.recentResults[].stats.unusedContents.sizeB
-repositories.kio.kasten.io/v1alpha1 StorageRepository status.details.kopiaMeta.maintenanceInfo.nextFullMaintenanceTime
-repositories.kio.kasten.io/v1alpha1 StorageRepository status.details.kopiaMeta.maintenanceInfo.full.enabled
-repositories.kio.kasten.io/v1alpha1 StorageRepository status.details.kopiaMeta.maintenanceInfo.full.interval
-repositories.kio.kasten.io/v1alpha1 StorageRepository status.details.kopiaMeta.maintenanceInfo.quick.enabled
-repositories.kio.kasten.io/v1alpha1 StorageRepository status.details.kopiaMeta.maintenanceInfo.quick.interval
-repositories.kio.kasten.io/v1alpha1 StorageRepository status.details.kopiaMeta.maintenanceInfo.runs.*[].start
-repositories.kio.kasten.io/v1alpha1 StorageRepository status.details.kopiaMeta.maintenanceInfo.runs.*[].end
-repositories.kio.kasten.io/v1alpha1 StorageRepository status.details.kopiaMeta.maintenanceInfo.runs.*[].success
-repositories.kio.kasten.io/v1alpha1 StorageRepository status.details.kopiaMeta.maintenanceInfo.runs.*[].error
-repositories.kio.kasten.io/v1alpha1 StorageRepository status.details.kopiaMeta.storageUsage.snapshotStats.sizeStat.count
-repositories.kio.kasten.io/v1alpha1 StorageRepository status.details.kopiaMeta.storageUsage.snapshotStats.completedTime
-repositories.kio.kasten.io/v1alpha1 StorageRepository status.details.kopiaMeta.storageUsage.blobStats.sizeStat.sizeB
-repositories.kio.kasten.io/v1alpha1 StorageRepository status.details.kopiaMeta.storageUsage.blobStats.completedTime
-reporting.kio.kasten.io/v1alpha1 Report results
+config.kio.kasten.io/v1alpha1 Policy spec.paused:boolean
+config.kio.kasten.io/v1alpha1 Policy spec.frequency:string
+config.kio.kasten.io/v1alpha1 Policy spec.subFrequency.minutes[]:integer
+config.kio.kasten.io/v1alpha1 Policy spec.subFrequency.hours[]:integer
+config.kio.kasten.io/v1alpha1 Policy spec.subFrequency.weekdays[]:integer
+config.kio.kasten.io/v1alpha1 Policy spec.subFrequency.days[]:integer
+config.kio.kasten.io/v1alpha1 Policy spec.subFrequency.months[]:integer
+config.kio.kasten.io/v1alpha1 Policy spec.retention.hourly:integer
+config.kio.kasten.io/v1alpha1 Policy spec.retention.daily:integer
+config.kio.kasten.io/v1alpha1 Policy spec.retention.weekly:integer
+config.kio.kasten.io/v1alpha1 Policy spec.retention.monthly:integer
+config.kio.kasten.io/v1alpha1 Policy spec.retention.yearly:integer
+config.kio.kasten.io/v1alpha1 Policy spec.selector.matchExpressions[].key:string
+config.kio.kasten.io/v1alpha1 Policy spec.selector.matchExpressions[].operator:string
+config.kio.kasten.io/v1alpha1 Policy spec.selector.matchExpressions[].values[]:string
+config.kio.kasten.io/v1alpha1 Policy spec.selector.matchLabels:object
+config.kio.kasten.io/v1alpha1 Policy spec.presetRef.name:string
+config.kio.kasten.io/v1alpha1 Policy spec.actions[].action:string
+config.kio.kasten.io/v1alpha1 Policy spec.actions[].retention:object
+config.kio.kasten.io/v1alpha1 Policy spec.actions[].backupParameters.profile.name:string
+config.kio.kasten.io/v1alpha1 Policy spec.actions[].exportParameters.profile.name:string
+config.kio.kasten.io/v1alpha1 Policy spec.actions[].exportParameters.blockModeProfile.name:string
+config.kio.kasten.io/v1alpha1 Policy spec.actions[].exportParameters.exportData.enabled:boolean
+config.kio.kasten.io/v1alpha1 Policy spec.actions[].exportParameters.frequency:string
+config.kio.kasten.io/v1alpha1 Policy spec.actions[].importParameters.profile.name:string
+config.kio.kasten.io/v1alpha1 Policy spec.kdrSnapshotConfiguration.takeLocalCatalogSnapshot:boolean
+config.kio.kasten.io/v1alpha1 Policy spec.kdrSnapshotConfiguration.exportCatalogSnapshot:boolean
+config.kio.kasten.io/v1alpha1 Profile spec.type:string
+config.kio.kasten.io/v1alpha1 Profile spec.locationSpec.type:string
+config.kio.kasten.io/v1alpha1 Profile spec.locationSpec.objectStore.name:string
+config.kio.kasten.io/v1alpha1 Profile spec.locationSpec.objectStore.objectStoreType:string
+config.kio.kasten.io/v1alpha1 Profile spec.locationSpec.objectStore.region:string
+config.kio.kasten.io/v1alpha1 Profile spec.locationSpec.objectStore.endpoint:string
+config.kio.kasten.io/v1alpha1 Profile spec.locationSpec.objectStore.protectionPeriod:string
+config.kio.kasten.io/v1alpha1 Profile spec.locationSpec.objectStore.skipSSLVerify:boolean
+config.kio.kasten.io/v1alpha1 Profile spec.locationSpec.vbr.repoName:string
+config.kio.kasten.io/v1alpha1 Profile spec.locationSpec.vbr.repoType:string
+config.kio.kasten.io/v1alpha1 Profile spec.locationSpec.vbr.skipSSLVerify:boolean
+config.kio.kasten.io/v1alpha1 Profile spec.locationSpec.imageRepo.skipSSLVerify:boolean
+config.kio.kasten.io/v1alpha1 Profile spec.locationSpec.fileStore.claimName:string
+config.kio.kasten.io/v1alpha1 Profile spec.locationSpec.fileStore.path:string
+config.kio.kasten.io/v1alpha1 Profile status.validation:string
+config.kio.kasten.io/v1alpha1 Profile status.error:array<string>
+config.kio.kasten.io/v1alpha1 BlueprintBinding spec.blueprintRef.name:string
+config.kio.kasten.io/v1alpha1 TransformSet spec.transforms[]:object
+actions.kio.kasten.io/v1alpha1 RunAction spec.subject.name:string
+actions.kio.kasten.io/v1alpha1 RunAction spec.subject.namespace:string
+actions.kio.kasten.io/v1alpha1 RunAction status.state:string
+actions.kio.kasten.io/v1alpha1 RunAction status.startTime:string
+actions.kio.kasten.io/v1alpha1 RunAction status.endTime:string
+actions.kio.kasten.io/v1alpha1 RunAction status.error.message:string
+actions.kio.kasten.io/v1alpha1 RunAction status.error.cause:string
+actions.kio.kasten.io/v1alpha1 BackupAction spec.subject.namespace:string
+actions.kio.kasten.io/v1alpha1 BackupAction status.state:string
+actions.kio.kasten.io/v1alpha1 BackupAction status.startTime:string
+actions.kio.kasten.io/v1alpha1 BackupAction status.endTime:string
+actions.kio.kasten.io/v1alpha1 BackupAction status.error.message:string
+actions.kio.kasten.io/v1alpha1 BackupAction status.error.cause:string
+actions.kio.kasten.io/v1alpha1 ExportAction spec.subject.namespace:string
+actions.kio.kasten.io/v1alpha1 ExportAction status.state:string
+actions.kio.kasten.io/v1alpha1 ExportAction status.startTime:string
+actions.kio.kasten.io/v1alpha1 ExportAction status.endTime:string
+actions.kio.kasten.io/v1alpha1 ExportAction status.error.message:string
+actions.kio.kasten.io/v1alpha1 ExportAction status.error.cause:string
+actions.kio.kasten.io/v1alpha1 RestoreAction spec.subject.namespace:string
+actions.kio.kasten.io/v1alpha1 RestoreAction status.state:string
+actions.kio.kasten.io/v1alpha1 RestoreAction status.startTime:string
+actions.kio.kasten.io/v1alpha1 RestoreAction status.endTime:string
+actions.kio.kasten.io/v1alpha1 RestoreAction status.error.message:string
+actions.kio.kasten.io/v1alpha1 RestoreAction status.error.cause:string
+actions.kio.kasten.io/v1alpha1 ReportAction status.state:string
+apps.kio.kasten.io/v1alpha1 RestorePoint status.vmInfo.snapshotConsistency:string
+apps.kio.kasten.io/v1alpha1 RestorePointContent status.state:string
+apps.kio.kasten.io/v1alpha1 RestorePointContent status.actionTime:string
+apps.kio.kasten.io/v1alpha1 RestorePointContent status.scheduledTime:string
+apps.kio.kasten.io/v1alpha1 RestorePointContent status.restorePointRef.namespace:string
+apps.kio.kasten.io/v1alpha1 RestorePointContent status.restorePointContentDetails.artifacts[].meta.kanister.meta.profileRef.name:string
+apps.kio.kasten.io/v1alpha1 RestorePointContent status.restorePointContentDetails.artifacts[].meta.snapshot:object
+apps.kio.kasten.io/v1alpha1 RestorePointContent status.restorePointContentDetails.artifacts[].meta.spec:object
+apps.kio.kasten.io/v1alpha1 ClusterRestorePoint status.actionTime:string
+apps.kio.kasten.io/v1alpha1 ClusterRestorePoint status.scheduledTime:string
+repositories.kio.kasten.io/v1alpha1 StorageRepository spec.disableMaintenance:boolean
+repositories.kio.kasten.io/v1alpha1 StorageRepository spec.backgroundProcessTimeout:string
+repositories.kio.kasten.io/v1alpha1 StorageRepository status.contentType:string
+repositories.kio.kasten.io/v1alpha1 StorageRepository status.readOnly:boolean
+repositories.kio.kasten.io/v1alpha1 StorageRepository status.processResults.processCount:integer
+repositories.kio.kasten.io/v1alpha1 StorageRepository status.processResults.recentResults[].procedure:string
+repositories.kio.kasten.io/v1alpha1 StorageRepository status.processResults.recentResults[].procedureError:string
+repositories.kio.kasten.io/v1alpha1 StorageRepository status.processResults.recentResults[].succeeded:boolean
+repositories.kio.kasten.io/v1alpha1 StorageRepository status.processResults.recentResults[].startTime:string
+repositories.kio.kasten.io/v1alpha1 StorageRepository status.processResults.recentResults[].commandResults[].desc:string
+repositories.kio.kasten.io/v1alpha1 StorageRepository status.processResults.recentResults[].commandResults[].succeeded:boolean
+repositories.kio.kasten.io/v1alpha1 StorageRepository status.details.modifiedTime:string
+repositories.kio.kasten.io/v1alpha1 StorageRepository status.details.nextProessTime:string 9.0.5
+repositories.kio.kasten.io/v1alpha1 StorageRepository status.details.kopiaMeta.maintenanceRun.recentResults[].completedTime:string
+repositories.kio.kasten.io/v1alpha1 StorageRepository status.details.kopiaMeta.maintenanceRun.recentResults[].scheduledTime:string
+repositories.kio.kasten.io/v1alpha1 StorageRepository status.details.kopiaMeta.maintenanceRun.recentResults[].stats.inUseContents.sizeB:integer
+repositories.kio.kasten.io/v1alpha1 StorageRepository status.details.kopiaMeta.maintenanceRun.recentResults[].stats.inUseSysContents.sizeB:integer
+repositories.kio.kasten.io/v1alpha1 StorageRepository status.details.kopiaMeta.maintenanceRun.recentResults[].stats.unusedContents.sizeB:integer
+repositories.kio.kasten.io/v1alpha1 StorageRepository status.details.kopiaMeta.maintenanceInfo.nextFullMaintenanceTime:string
+repositories.kio.kasten.io/v1alpha1 StorageRepository status.details.kopiaMeta.maintenanceInfo.full.enabled:boolean
+repositories.kio.kasten.io/v1alpha1 StorageRepository status.details.kopiaMeta.maintenanceInfo.full.interval:integer
+repositories.kio.kasten.io/v1alpha1 StorageRepository status.details.kopiaMeta.maintenanceInfo.quick.enabled:boolean
+repositories.kio.kasten.io/v1alpha1 StorageRepository status.details.kopiaMeta.maintenanceInfo.quick.interval:integer
+repositories.kio.kasten.io/v1alpha1 StorageRepository status.details.kopiaMeta.maintenanceInfo.runs.*[].start:string
+repositories.kio.kasten.io/v1alpha1 StorageRepository status.details.kopiaMeta.maintenanceInfo.runs.*[].end:string
+repositories.kio.kasten.io/v1alpha1 StorageRepository status.details.kopiaMeta.maintenanceInfo.runs.*[].success:boolean
+repositories.kio.kasten.io/v1alpha1 StorageRepository status.details.kopiaMeta.maintenanceInfo.runs.*[].error:string
+repositories.kio.kasten.io/v1alpha1 StorageRepository status.details.kopiaMeta.storageUsage.snapshotStats.sizeStat.count:integer
+repositories.kio.kasten.io/v1alpha1 StorageRepository status.details.kopiaMeta.storageUsage.snapshotStats.completedTime:string
+repositories.kio.kasten.io/v1alpha1 StorageRepository status.details.kopiaMeta.storageUsage.blobStats.sizeStat.sizeB:integer
+repositories.kio.kasten.io/v1alpha1 StorageRepository status.details.kopiaMeta.storageUsage.blobStats.completedTime:string
+reporting.kio.kasten.io/v1alpha1 Report results:object
 KDL_SCHEMA_EOF
 )
 OUTPUT_FILE=""
@@ -1521,8 +1528,27 @@ def isopen:
   or (.additionalProperties == true)
   or ((.additionalProperties | type) == "object")
   or ((((.properties // {}) | length) == 0) and ((.type // "object") == "object"));
+# Served type of a resolved node (OpenAPI 3.0 "type", or the first non-null of a
+# 3.1 type list); a node with properties is an object, one with items an array.
+def ntype:
+  (.type | if type == "array" then (map(select(. != "null")) | first) else . end)
+  // (if ((.properties // {}) | length) > 0 then "object"
+      elif .items != null then "array" else null end);
+# Does the served node satisfy the expected type of the inventory ("string",
+# "integer", "number", "boolean", "object", "array", "array<T>")? A node that
+# declares no type cannot be judged and is not a mismatch; "number" takes an
+# integer; "array<T>" also judges the items.
+def typeok($et; $st; $it):
+  if $et == null then true
+  elif ($et | startswith("array<")) then
+    ($st == null or $st == "array")
+    and ($st == null or $it == null or $it == ($et | sub("^array<"; "") | sub(">$"; "")))
+  elif $st == null then true
+  elif $et == $st then true
+  elif $et == "number" and $st == "integer" then true
+  else false end;
 def probe($d; $s; $segs):
-  if ($segs | length) == 0 then "ok"
+  if ($segs | length) == 0 then {r: "ok", n: ($s | eff($d))}
   else
     ($s | eff($d)) as $e
     | $segs[0] as $seg
@@ -1531,12 +1557,12 @@ def probe($d; $s; $segs):
     | (if $name == "*"
        then (if ($e.additionalProperties | type) == "object" then $e.additionalProperties else null end)
        else ($e.properties[$name]? // null) end) as $nx
-    | if $nx == null then (if ($e | isopen) then "opaque" else "missing" end)
+    | if $nx == null then (if ($e | isopen) then {r: "opaque"} else {r: "missing"} end)
       elif $arr then
         ($nx | eff($d)) as $ne
         | if $ne.items != null then probe($d; $ne.items; $segs[1:])
-          elif (($ne.type // "array") == "array") and ((($ne.properties // {}) | length) == 0) then "opaque"
-          else "missing" end
+          elif (($ne.type // "array") == "array") and ((($ne.properties // {}) | length) == 0) then {r: "opaque"}
+          else {r: "missing"} end
       else probe($d; $nx; $segs[1:]) end
   end;
 . as $d
@@ -1551,9 +1577,17 @@ def probe($d; $s; $segs):
             # prefer the component of the group itself.
             | ([ $d.components.schemas | keys[] | select(endswith("." + $kind)) ]) as $c
             | ((([ $c[] | select(contains("." + $gs + ".")) ] | first)) // ($c | first)) as $key
-            | { g: $g, kind: $kind, path: $r[2], since: ($r[3] // null),
-                r: (if $key == null then "kind_missing"
-                    else probe($d; {"$ref": ("#/components/schemas/" + $key)}; ($r[2] | split("."))) end) } ] }
+            # the path may carry the type the verdict depends on: path:type
+            | ($r[2] | split(":")) as $pt
+            | (if $key == null then {r: "kind_missing"}
+               else probe($d; {"$ref": ("#/components/schemas/" + $key)}; ($pt[0] | split("."))) end) as $p
+            | ($p.n // null) as $n
+            | ($n | if . == null then null else ntype end) as $st
+            | ($n | if . == null or $st != "array" then null else (.items // {} | eff($d) | ntype) end) as $it
+            | { g: $g, kind: $kind, path: $pt[0], since: ($r[3] // null),
+                expected: ($pt[1] // null), served: $st,
+                r: (if ($p.r == "ok") and (typeok(($pt[1] // null); $st; $it) | not) then "typemismatch"
+                    else $p.r end) } ] }
 KDL_JQ_EOF
 cat > "$TEMP_DIR/schema_agg.jq" <<'KDL_JQ_EOF'
 # Version as one comparable number. capture() on a non-matching string emits
@@ -1572,27 +1606,43 @@ def plural($n; $w): ($n | tostring) + " " + $w + (if $n == 1 then "" else "s" en
 | (if $assessable
    then [ $rows[] | select((.since == null) or ($kv >= vnum(.since))) ]
    else [] end) as $active
-| ($active | map(select(.r == "ok")) | length) as $ok
+| ($active | map(select((.r == "ok") or (.r == "typemismatch"))) | length) as $ok
 | ($active | map(select((.r == "missing") or (.r == "kind_missing")))) as $missRows
+| ($active | map(select(.r == "typemismatch"))) as $tmRows
 | ($active | map(select(.r == "opaque")) | length) as $opaque
 | ($missRows | map(.kind + "." + .path)) as $missing
+| ($tmRows | map({field: (.kind + "." + .path), expected: .expected, served: (.served // "untyped")})) as $typeMismatch
 | ($ok + ($missRows | length)) as $checked
+# More than a quarter of the fields turning free-form means the probe no longer
+# sees what it was written to see: not a clean result.
+| ((($checked + $opaque) > 0) and (($opaque * 4) > ($checked + $opaque))) as $mostlyOpaque
 | (if $assessable then (($rows | length) - ($active | length)) else 0 end) as $skipped
 | (if $kv == null
    then { s: "NOT_ASSESSED", why: ("the Kasten version is not readable (" + $kver + "), so the schema baseline cannot be chosen") }
    elif ($assessable | not)
    then { s: "NOT_ASSESSED", why: ("Kasten " + $kver + " predates the " + $tested + " baseline of the field inventory; older releases are not compared") }
-   elif ($missing | length) > 0 then { s: "DRIFT", why: null }
+   elif (($missing | length) > 0) or (($typeMismatch | length) > 0) then { s: "DRIFT", why: null }
    elif ($unreadable | length) > 0
    then { s: "NOT_ASSESSED", why: ("the OpenAPI document could not be read for " + ($unreadable | map(.groupVersion + " (" + .reason + ")") | join("; "))) }
    elif $checked == 0 then { s: "NOT_ASSESSED", why: "no OpenAPI document could be checked" }
+   elif $mostlyOpaque then
+     { s: "NOT_ASSESSED", why: ("more than 25% of the fields read by KDL (" + ($opaque | tostring) + " of " + (($checked + $opaque) | tostring) + ") are now free-form in the served schema and cannot be verified") }
    else { s: "OK", why: null } end) as $v
 | ( if $v.s == "OK" then
       "OK - " + plural($checked; "field") + " read by KDL present in the OpenAPI schema served by Kasten " + $kver
       + (if $opaque > 0 then "; " + plural($opaque; "free-form field") + " not verifiable" else "" end)
     elif $v.s == "DRIFT" then
-      "DRIFT - " + ($missing | length | tostring) + " of " + ($checked | tostring) + " fields read by KDL are absent from the OpenAPI schema served by Kasten " + $kver
-      + ": " + ($missing[0:8] | join(", ")) + (if ($missing | length) > 8 then " and " + (($missing | length) - 8 | tostring) + " more" else "" end)
+      "DRIFT - "
+      + (if ($missing | length) > 0 then
+           ($missing | length | tostring) + " of " + ($checked | tostring) + " fields read by KDL are absent from the OpenAPI schema served by Kasten " + $kver
+           + ": " + ($missing[0:8] | join(", ")) + (if ($missing | length) > 8 then " and " + (($missing | length) - 8 | tostring) + " more" else "" end)
+         else "" end)
+      + (if (($missing | length) > 0) and (($typeMismatch | length) > 0) then "; " else "" end)
+      + (if ($typeMismatch | length) > 0 then
+           ($typeMismatch | length | tostring) + " field" + (if ($typeMismatch | length) == 1 then "" else "s" end) + " served with another type than KDL reads: "
+           + ($typeMismatch[0:8] | map(.field + " (expected " + .expected + ", served " + .served + ")") | join(", "))
+           + (if ($typeMismatch | length) > 8 then " and " + (($typeMismatch | length) - 8 | tostring) + " more" else "" end)
+         else "" end)
       + "; the sections that read them may be incomplete or wrong"
       + (if ($unreadable | length) > 0 then "; not readable: " + ($unreadable | map(.groupVersion) | join(", ")) else "" end)
     else "NOT_ASSESSED - " + $v.why end ) as $summary
@@ -1608,6 +1658,8 @@ def plural($n; $w): ($n | tostring) + " " + $w + (if $n == 1 then "" else "s" en
     fieldsOpaque: $opaque,
     fieldsSkippedByVersion: $skipped,
     missing: $missing,
+    typeMismatch: $typeMismatch,
+    fieldsTyped: ($active | map(select(.expected != null)) | length),
     groupsRead: [ .[].g ],
     groupsUnreadable: $unreadable,
     indexReadable: $idxOk }
@@ -1653,7 +1705,7 @@ SCHEMA_DRIFT_JSON=$(cat "$TEMP_DIR"/oa_probe_*.json 2>/dev/null | jq -s -c \
     --rawfile unread "$TEMP_DIR/oa_unreadable.txt" -f "$TEMP_DIR/schema_agg.jq" 2>/dev/null) || SCHEMA_DRIFT_JSON=""
 if ! printf '%s\n' "$SCHEMA_DRIFT_JSON" | jq -e '.status' >/dev/null 2>&1; then
   warn "Kasten schema drift probe could not be computed (jq error); it is reported as NOT_ASSESSED."
-  SCHEMA_DRIFT_JSON='{"status":"NOT_ASSESSED","reason":"the schema probe could not be computed","summary":"NOT_ASSESSED - the schema probe could not be computed","missing":[],"groupsRead":[],"groupsUnreadable":[],"fieldsChecked":0}'
+  SCHEMA_DRIFT_JSON='{"status":"NOT_ASSESSED","reason":"the schema probe could not be computed","summary":"NOT_ASSESSED - the schema probe could not be computed","missing":[],"typeMismatch":[],"groupsRead":[],"groupsUnreadable":[],"fieldsChecked":0}'
 fi
 debug "Kasten schema drift: $(printf '%s\n' "$SCHEMA_DRIFT_JSON" | jq -r '.summary')"
 

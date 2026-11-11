@@ -342,7 +342,7 @@
                 "DRIFT",
                 "NOT_ASSESSED"
               ],
-              "description": "OK: every inventoried field resolves in the served schema. DRIFT: at least one is absent (see missing). NOT_ASSESSED: a document could not be read, or Kasten predates the 9.0 baseline of the inventory; the counts beside it are not a verified zero."
+              "description": "OK: every inventoried field resolves in the served schema with the expected type. DRIFT: at least one is absent (see missing) or typed differently (see typeMismatch). NOT_ASSESSED: a document could not be read, Kasten predates the 9.0 baseline of the inventory, or more than a quarter of the fields became free-form; the counts beside it are not a verified zero."
             },
             "reason": {
               "$ref": "#/$defs/nullableString",
@@ -381,6 +381,35 @@
             "missing": {
               "$ref": "#/$defs/stringList",
               "description": "group/version Kind field path of each field absent from the served schema."
+            },
+            "typeMismatch": {
+              "description": "Fields present in the served schema with another type than the one KDL reads (the inventory carries the expected type); each one makes the status DRIFT.",
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "field": {
+                    "type": "string",
+                    "description": "Kind field path."
+                  },
+                  "expected": {
+                    "type": "string"
+                  },
+                  "served": {
+                    "type": "string",
+                    "description": "Type served by the cluster, or untyped."
+                  }
+                },
+                "required": [
+                  "field",
+                  "expected",
+                  "served"
+                ]
+              }
+            },
+            "fieldsTyped": {
+              "$ref": "#/$defs/count",
+              "description": "Fields whose type was compared, among those checked."
             },
             "groupsRead": {
               "$ref": "#/$defs/stringList"

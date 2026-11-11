@@ -805,7 +805,13 @@ body.only-issues tbody tr:not(.has-issue) { display:none; }
     else
       "<div class=\"" + (if $sd.status == "DRIFT" then "warning-box" else "info-box" end) + "\">"
       + (if $sd.status == "DRIFT" then "⚠ " else "ℹ " end)
-      + "<strong>Kasten schema check.</strong> " + (($sd.summary // $sd.status // "NOT_ASSESSED") | tostring | @html) + "</div>"
+      + "<strong>Kasten schema check.</strong> " + (($sd.summary // $sd.status // "NOT_ASSESSED") | tostring | @html)
+      + (if (($sd.typeMismatch // []) | length) > 0 then
+           "<br><strong>Fields served with another type than KDL reads:</strong> "
+           + ([ $sd.typeMismatch[] | "<code>" + ((.field // "?") | tostring | @html) + "</code> (expected "
+               + ((.expected // "?") | tostring | @html) + ", served " + ((.served // "?") | tostring | @html) + ")" ] | join(", "))
+         else "" end)
+      + "</div>"
     end) +
 (if .ransomwareReadiness then
 "<div class=\"verdict\">

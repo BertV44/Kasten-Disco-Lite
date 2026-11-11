@@ -184,6 +184,8 @@ collection.
 | `summary` | the one-line judgement, printed as is by the terminal and the HTML |
 | `fieldsChecked` / `fieldsPresent` | fields compared / found in the served schema |
 | `missing` | fields absent from the served schema, as `Kind.path` |
+| `typeMismatch` | fields present but served with another type than KDL reads: `[{field, expected, served}]` (the inventory carries the expected type, `path:type`, taken from the 9.0.6 schema). Same weight as a missing field |
+| `fieldsTyped` | fields whose type was compared |
 | `fieldsOpaque` | fields below a free-form object: not verifiable, counted apart |
 | `fieldsSkippedByVersion` | fields not yet expected on this patch release |
 | `groupsRead` / `groupsUnreadable` | documents read, and those that were not (`reason`: refused, not served, not an OpenAPI document) |
@@ -191,12 +193,14 @@ collection.
 
 Judgement:
 
-- `DRIFT`: at least one field is absent. The report prints a warning that names
+- `DRIFT`: at least one field is absent, or served with another type than the one KDL reads (a list read as a string breaks a verdict as silently as a missing field). The report prints a warning that names
   the fields and says the sections reading them may be incomplete or wrong. It
   is a finding about KDL's inputs, not about the cluster's backups.
 - `NOT_ASSESSED`: a document could not be read (refused, or the group/version is
   no longer served: the index then names what it lists), the Kasten version is
-  not readable, or the cluster is older than 9.0. A refused read is never shown
+  not readable, the cluster is older than 9.0, or more than 25% of the checked
+  fields became free-form in the served schema (the probe no longer sees what
+  it was written to see). A refused read is never shown
   as `OK`.
 - `OK`: every inventoried field resolves in the served schema.
 
