@@ -195,8 +195,16 @@ a "repo maintenance: zero repositories is not asserted when some were listed" \
 # Note for the maintenance work: bpSeverityOf() overrides the map per VALUE but
 # still falls back to bpSevMap[$key], so the map remains the coverage authority
 # and this assertion keeps its force.
-sed -n '/^def bpSevMap:/,+1p' "$HTML" | tail -1 | grep -o '"[A-Za-z0-9]*":' | tr -d '":' \
-  | jq -R . | jq -s . > "$OUT/bpsev.json"
+# 2.8.0: the severity map is derived from the catalog (bestPracticesCatalog in the
+# report, an embedded copy in the renderer for older reports), no longer a literal
+# in kdl-json-to-html.sh. Take the keys from the report's catalog when it has one;
+# only a report that predates it falls back to reading the renderer's literal map.
+if jq -e '.bestPracticesCatalog | type == "array"' "$J" >/dev/null 2>&1; then
+  jq '[.bestPracticesCatalog[].key]' "$J" > "$OUT/bpsev.json"
+else
+  sed -n '/^def bpSevMap:/,+1p' "$HTML" | tail -1 | grep -o '"[A-Za-z0-9]*":' | tr -d '":' \
+    | jq -R . | jq -s . > "$OUT/bpsev.json"
+fi
 _unscored=$(jq -r --slurpfile sev "$OUT/bpsev.json" \
   '[(.bestPractices | del(.clusterScopedResourcesProtected) | keys[])] - ($sev[0]) | join(" ")' \
   "$J" 2>/dev/null)
