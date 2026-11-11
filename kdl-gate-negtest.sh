@@ -26,8 +26,82 @@ fi
 T="${TMPDIR:-/tmp}/kdl-negtest"; mkdir -p "$T"
 PASS=0; FAIL=0
 
+# ---- parallel pool ---------------------------------------------------------
+# The ~85 checks below are independent: each mutates the report or the
+# renderer, runs the gate, and prints one line. With KDL_JOBS > 1 (default: CPU
+# count) the script starts that many copies of itself as workers; every worker
+# walks the same script top to bottom, and a check (or a heading line) is run
+# by whichever worker wins an atomic mkdir on its sequence number. Each check
+# runs in a subshell with its own TMPDIR and its own output file, and this
+# process prints the output files in sequence order once the workers are done,
+# so the result reads as a serial run. Plain sh: no wait -n, no xargs -P.
+# KDL_JOBS=1 runs everything inline, as before.
+JOBS="${KDL_JOBS:-}"
+if [ -z "$JOBS" ]; then
+  JOBS=$(getconf _NPROCESSORS_ONLN 2>/dev/null) || JOBS=""
+  case "$JOBS" in ''|*[!0-9]*|0) JOBS=$(sysctl -n hw.ncpu 2>/dev/null) || JOBS="" ;; esac
+  case "$JOBS" in ''|*[!0-9]*|0) JOBS=4 ;; esac
+fi
+case "$JOBS" in ''|*[!0-9]*|0) echo "KDL_JOBS must be a positive integer, got: $JOBS" >&2; exit 2 ;; esac
+D="$T/par"
+_par=""; _n=0
+[ -z "${KDL_NEG_WORKER:-}" ] || _par=1
+
+if [ "$JOBS" -gt 1 ] && [ -z "$_par" ]; then
+  rm -rf "$D"; mkdir -p "$D/claim"
+  _wp=""; _i=0
+  while [ "$_i" -lt "$JOBS" ]; do
+    KDL_NEG_WORKER=1 sh "$REPO/kdl-gate-negtest.sh" "$SRC" >/dev/null 2>&1 &
+    _wp="$_wp $!"; _i=$((_i + 1))
+  done
+  trap 'kill $_wp 2>/dev/null; exit 130' INT TERM
+  wait
+  trap - INT TERM
+  _tot=0
+  for _f in "$D"/total.*; do
+    if [ -f "$_f" ]; then _tot=$(cat "$_f"); break; fi
+  done
+  _k=1
+  while [ "$_k" -le "$_tot" ]; do
+    if [ -f "$D/out.$_k" ]; then cat "$D/out.$_k"
+    else printf '  [ERR ] check %s produced no output (worker died)\n' "$_k"; fi
+    _k=$((_k + 1))
+  done > "$D/all.txt"
+  if [ "$_tot" -eq 0 ]; then printf '  [ERR ] no worker finished\n' > "$D/all.txt"; fi
+  cat "$D/all.txt"
+  # PASS and FAIL are counted from the lines, the workers' counters being
+  # private to their subshells.
+  PASS=$(grep -c '^  \[ OK \]' "$D/all.txt") || PASS=0
+  FAIL=$(grep -cE '^  \[(MISS|ERR )\]' "$D/all.txt") || FAIL=0
+  echo
+  printf 'negative tests: caught=%s missed=%s\n' "$PASS" "$FAIL"
+  if [ "$FAIL" -eq 0 ]; then
+    echo "Every injected defect was caught. The gate discriminates."
+    exit 0
+  fi
+  echo "A defect slipped past the gate -- the assertion above is decorative, fix it."
+  exit 1
+fi
+
+# One unit of work: run inline (serial), or claim it and run it in a subshell
+# with a private TMPDIR and output file (worker).
+_task() {
+  _n=$((_n + 1))
+  if [ -z "$_par" ]; then "$@"; return; fi
+  mkdir "$D/claim/$_n" 2>/dev/null || return 0
+  ( T="$D/t$_n"; TMPDIR="$T"; export TMPDIR; mkdir -p "$T"; "$@" ) > "$D/out.$_n" 2>&1
+}
+run()       { _task run_impl "$@"; }
+_rmut()     { _task _rmut_impl "$@"; }
+_rgate()    { _task _rgate_impl "$@"; }
+_rgate_in() { _task _rgate_in_impl "$@"; }
+say()       { _task _say_impl "$@"; }
+sayf()      { _task _sayf_impl "$@"; }
+_say_impl()  { echo "$@"; }
+_sayf_impl() { printf "$@"; }
+
 # run <name> <expected-failing-assertion-substring> <jq mutation>
-run() {
+run_impl() {
   _name="$1"; _want="$2"; _mut="$3"
   jq "$_mut" "$SRC" > "$T/m.json" 2>/dev/null || { printf '  [ERR ] %s (mutation failed)\n' "$_name"; FAIL=$((FAIL+1)); return; }
   _out=$(cd "$REPO" && sh kdl-v9-validate.sh --json "$T/m.json" 2>&1)
@@ -38,7 +112,7 @@ run() {
   fi
 }
 
-echo "== negative tests: the gate must fail on each injected defect =="
+say "== negative tests: the gate must fail on each injected defect =="
 
 run "denied /details rendered as 'no exports' (f15f962 #1)" \
     "NOT_CONFIGURED only when" \
@@ -492,9 +566,9 @@ run "a repository status level outside the four" \
 # correct output. The defect lives in the RENDERER, so the renderer is what has
 # to be mutated -- reintroducing the `// false` that 6bcfca3 removed from the
 # best-practice row and that survived until 2026-09-17 in the Monitoring card.
-echo
-echo "== renderer mutation: the P6 null-swallowing trap =="
-_rmut() {
+say
+say "== renderer mutation: the P6 null-swallowing trap =="
+_rmut_impl() {
   _name="$1"; _sed="$2"; _want="$3"
   sed "$_sed" "$REPO/kdl-json-to-html.sh" > "$T/render.sh" && chmod +x "$T/render.sh"
   if ! "$T/render.sh" "$SRC" "$T/mutated.html" >/dev/null 2>&1; then
@@ -511,9 +585,9 @@ _rmut() {
 # back into code that still contains it proves nothing, which is the failure
 # mode this whole file exists to prevent.
 if [ "$(jq -r '.monitoring.prometheusRemoteWrite.enabled | tojson' "$SRC" 2>/dev/null)" != "null" ]; then
-  printf '  [SKIP] %s\n' "report has a measured remote-write state; null path not exercised"
+  sayf '  [SKIP] %s\n' "report has a measured remote-write state; null path not exercised"
 elif ! grep -q 'triBadge(.monitoring.prometheusRemoteWrite.enabled)' "$REPO/kdl-json-to-html.sh"; then
-  printf '  [SKIP] %s\n' "RW-CARD-NULL still open -- nothing to mutate. Re-enable with the fix."
+  sayf '  [SKIP] %s\n' "RW-CARD-NULL still open -- nothing to mutate. Re-enable with the fix."
 else
   _rmut "Monitoring card renders null as 'No' (RW-CARD-NULL)" \
     's|triBadge(.monitoring.prometheusRemoteWrite.enabled)|boolBadge(.monitoring.prometheusRemoteWrite.enabled // false)|' \
@@ -526,9 +600,9 @@ fi
 # itself, so the gate and the mutated renderer are copied into one directory
 # and that copy is run. A mutation that matches nothing is an error, never a
 # pass -- it would prove nothing about the assertion it names.
-echo
-echo "== renderer mutation: the published best-practices line =="
-_rgate() {
+say
+say "== renderer mutation: the published best-practices line =="
+_rgate_impl() {
   _name="$1"; _sed="$2"; _want="$3"
   _d="$T/rgate"; mkdir -p "$_d"
   cp "$REPO/kdl-v9-validate.sh" "$_d/kdl-v9-validate.sh"
@@ -551,7 +625,7 @@ if jq -e '.storageRepositories | has("verdictGloss")' "$SRC" >/dev/null 2>&1; th
     's#(if ((.storageRepositories.verdictGloss // null) | type) == "string" then#(if false then#' \
     "the best-practices line is rendered in the HTML verbatim"
 else
-  printf '  [SKIP] %s\n' "report predates verdictGloss; the published-line path is not exercised"
+  sayf '  [SKIP] %s\n' "report predates verdictGloss; the published-line path is not exercised"
 fi
 if jq -e '[.storageRepositories.items[]? | has("statusLabel")] | any' "$SRC" >/dev/null 2>&1; then
   _rgate "the HTML prints the status name instead of the published label" \
@@ -561,14 +635,14 @@ if jq -e '[.storageRepositories.items[]? | has("statusLabel")] | any' "$SRC" >/d
     's#+ (.label | @html)#+ (.label | ascii_upcase | @html)#' \
     "the section summary is rendered as published"
 else
-  printf '  [SKIP] %s\n' "report predates statusLabel; the published-label path is not exercised"
+  sayf '  [SKIP] %s\n' "report predates statusLabel; the published-label path is not exercised"
 fi
 
 # The same, on a copy of the report that carries the rows the mutation needs,
 # so the answer does not depend on which report the suite was given. The
 # unmutated renderer must pass the named assertion on that copy first: an
 # assertion that fails either way proves nothing.
-_rgate_in() {
+_rgate_in_impl() {
   _name="$1"; _pre="$2"; _sed="$3"; _want="$4"
   _d="$T/rgate"; mkdir -p "$_d"
   if ! jq "$_pre" "$SRC" > "$T/rg-in.json" 2>/dev/null; then
@@ -612,7 +686,7 @@ if jq -e '((.storageRepositories.summary // null) | type == "object") and ((.sto
     's#data-cat=\\"" + (.key | @html)#data-cat=\\"" + ((.key + "x") | @html)#' \
     "the section summary is rendered as published"
 else
-  printf '  [SKIP] %s\n' "report predates summary, or has no repositories; the parts layout is not exercised"
+  sayf '  [SKIP] %s\n' "report predates summary, or has no repositories; the parts layout is not exercised"
 fi
 # The sidebar count of Repository Maintenance. Counted as badges, the summary
 # count beside the rows made two critical repositories read as three. The
@@ -623,7 +697,7 @@ if jq -e '[.storageRepositories.items[]? | has("statusLevel")] | any' "$SRC" >/d
     's#if(h.hasAttribute(`data-crit`)){#if(false){#' \
     "the sidebar reads the counts the heading carries"
 else
-  printf '  [SKIP] %s\n' "report predates statusLevel; the sidebar counts are not exercised"
+  sayf '  [SKIP] %s\n' "report predates statusLevel; the sidebar counts are not exercised"
 fi
 _PILL_PRE='.storageRepositories.items |= (to_entries | map(.value.statusLevel = (if .key == 0 then "error" else "warn" end) | .value))'
 if jq -e '([.storageRepositories.items[]? | has("statusLevel")] | any) and ((.storageRepositories.items | length) >= 3)' "$SRC" >/dev/null 2>&1; then
@@ -637,6 +711,10 @@ if jq -e '[.storageRepositories.items[]? | has("rowNotes")] | any' "$SRC" >/dev/
   run "a remediation command in a row sentence" "the report carries no remediation command" \
     '.storageRepositories.items[0].rowNotes += ["Hand ownership to this cluster: kubectl delete configmap -n kasten-io k10-dr-remove-to-get-ownership."]'
 fi
+
+# Parallel worker: every call above was either claimed and run here or left to
+# another worker; record how many there were and stop before the summary.
+if [ -n "$_par" ]; then echo "$_n" > "$D/total.$$"; exit 0; fi
 
 echo
 printf 'negative tests: caught=%s missed=%s\n' "$PASS" "$FAIL"

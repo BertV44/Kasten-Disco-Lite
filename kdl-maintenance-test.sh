@@ -7,7 +7,16 @@
 # of kdl-residual-test.sh and the 2.7.0 section tests, kept off `main` for the
 # same reason: maintainer tooling, not part of the deliverable.
 #
-#   sh kdl-maintenance-test.sh [repo-dir] [scratch-dir] [case ...]
+#   sh kdl-maintenance-test.sh [-j N] [repo-dir] [scratch-dir] [case ...]
+#
+# Cases run in parallel: -j N or KDL_JOBS=N workers (default: the CPU count,
+# from getconf _NPROCESSORS_ONLN, then sysctl -n hw.ncpu, then 4; -j wins over
+# the variable). KDL_JOBS=1 is the old serial run. The pool is plain sh: N
+# background workers that claim cases with an atomic mkdir, so it runs under
+# dash and BusyBox. Every case has its own TMPDIR ($scratch/tmp/<case>), its
+# own report files and its own log; $scratch/cases.log is assembled from the
+# per-case logs in case order once they are all done, so it is the same file
+# whatever N is. The three negative suites run side by side, one TMPDIR each.
 #
 # Defaults: the directory this script sits in, and a mktemp -d. repo-dir needs
 # KDL.sh, kdl-json-to-html.sh, kdl-v9-validate.sh, kdl-gate-negtest.sh and
@@ -26,11 +35,12 @@
 # -- healthy, under the DR ownership block, and with background maintenance
 # off -- because a mutation can only inject a defect the report's shape can
 # carry (KDL_SKIP_NEGTEST=1 skips it). Exit status is non-zero on any failure.
-# A full run takes about two hours; name cases to run a subset.
+# A full run takes a few minutes on 11 cores (about two hours serial,
+# KDL_JOBS=1); name cases to run a subset.
 #
 # Running the tests. Every harness on this branch is offline, needs sh and jq
 # only, and takes the same two optional arguments:
-#   sh kdl-maintenance-test.sh  [repo-dir] [scratch-dir] [case ...]
+#   sh kdl-maintenance-test.sh  [-j N] [repo-dir] [scratch-dir] [case ...]
 #   sh kdl-dr-mode-test.sh      [repo-dir] [scratch-dir]
 #   sh kdl-runstats-test.sh     [repo-dir] [scratch-dir]
 #   sh kdl-policy-state-test.sh
@@ -39,6 +49,22 @@
 #                                                  skips the cluster sections)
 #   sh kdl-gate-negtest.sh report.json            (proves the gate can fail)
 set -u
+JOBS="${KDL_JOBS:-}"
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -j)  [ $# -ge 2 ] || { echo "-j needs a number" >&2; exit 2; }
+         JOBS="$2"; shift 2 ;;
+    -j?*) JOBS="${1#-j}"; shift ;;
+    --)  shift; break ;;
+    *)   break ;;
+  esac
+done
+if [ -z "$JOBS" ]; then
+  JOBS=$(getconf _NPROCESSORS_ONLN 2>/dev/null) || JOBS=""
+  case "$JOBS" in ''|*[!0-9]*|0) JOBS=$(sysctl -n hw.ncpu 2>/dev/null) || JOBS="" ;; esac
+  case "$JOBS" in ''|*[!0-9]*|0) JOBS=4 ;; esac
+fi
+case "$JOBS" in ''|*[!0-9]*|0) echo "job count must be a positive integer, got: $JOBS" >&2; exit 2 ;; esac
 REPO="${1:-$(cd "$(dirname "$0")" && pwd)}"
 SP="${2:-$(mktemp -d "${TMPDIR:-/tmp}/kdl-maint.XXXXXX")}"
 [ $# -gt 2 ] && shift 2 || set --
@@ -47,6 +73,7 @@ for f in KDL.sh kdl-json-to-html.sh kdl-v9-validate.sh kdl-gate-negtest.sh kdl-m
 done
 command -v jq >/dev/null 2>&1 || { echo "jq is required" >&2; exit 2; }
 mkdir -p "$SP/bin"
+SPABS=$(cd "$SP" && pwd)
 echo "repo:    $REPO"
 echo "scratch: $SP"
 CASES_DIR="$SP/cases"
@@ -211,15 +238,16 @@ sh "$REPO/kdl-maintenance-fixtures.sh" "$CASES_DIR" >"$SP/fixtures.log" 2>&1 \
 KDL_NOW=$(cat "$CASES_DIR/.generated_at")
 export KDL_NOW
 
-run_cases() {
-_cases="${*:-}"
-if [ -z "$_cases" ]; then
-  _cases=$(for c in "$CASES_DIR"/*/; do basename "$c"; done)
-fi
-
-for c in $_cases; do
+# One case. Run in a subshell with stdout and stderr sent to the case's own
+# log, so nothing here is shared with a concurrent case: the TMPDIR below is
+# per case (kdl-v9-validate.sh writes $TMPDIR/kdl-v9, KDL.sh has its TMPDIR
+# cascade), and every file under $OUT is named after the case.
+run_one() {
+  c="$1"
+  TMPDIR="$SPABS/tmp/$c"; export TMPDIR
+  mkdir -p "$TMPDIR"
   CASE="$CASES_DIR/$c"
-  [ -d "$CASE" ] || { printf '=== %-20s SKIP (no such case)\n' "$c"; continue; }
+  [ -d "$CASE" ] || { printf '=== %-20s SKIP (no such case)\n' "$c"; return 0; }
   J="$OUT/$c.json"
   printf '=== %s\n' "$c"
   # Delete first. A failed KDL run used to leave the PREVIOUS report in place,
@@ -231,10 +259,10 @@ for c in $_cases; do
        "$REPO/KDL.sh" kasten-io --json --output "$J" >"$OUT/$c.log" 2>&1; then
     printf '    KDL.sh exited non-zero — see %s\n' "$OUT/$c.log"
     grep -iE 'error|not found|unbound' "$OUT/$c.log" | head -3 | sed 's/^/      /'
-    continue
+    return 0
   fi
   if ! jq -e 'type=="object"' "$J" >/dev/null 2>&1; then
-    printf '    invalid JSON — see %s\n' "$OUT/$c.log"; continue
+    printf '    invalid JSON — see %s\n' "$OUT/$c.log"; return 0
   fi
   jq -r '
     (.storageRepositories // {}) as $s |
@@ -422,12 +450,67 @@ for c in $_cases; do
     printf '      [TXT-FAIL] the terminal output carries a remediation command: %s\n' \
       "$(grep -oE 'kubectl [a-z]|(^|[^a-z])oc (delete|patch|apply|create|edit|annotate|label|scale|rollout)|helm (upgrade|install)|--set [A-Za-z]' "$T" | head -1)"; _tfail=1
   fi
-  [ "$_tfail" -eq 0 ] && printf '    text: OK\n'
-done
-
+  if [ "$_tfail" -eq 0 ]; then printf '    text: OK\n'; fi
 }
 
-run_cases "$@" 2>&1 | tee "$SP/cases.log"
+_cases="${*:-}"
+if [ -z "$_cases" ]; then
+  _cases=$(for c in "$CASES_DIR"/*/; do basename "$c"; done)
+fi
+JOBS_ALL="$JOBS"
+_total=0
+for c in $_cases; do _total=$((_total + 1)); done
+[ "$JOBS" -le "$_total" ] || JOBS="$_total"
+[ "$JOBS" -ge 1 ] || JOBS=1
+
+# Run one case into its own log; the done marker tells a finished case from one
+# whose worker was killed half way.
+run_logged() {
+  ( run_one "$1" ) >"$OUT/$1.case.log" 2>&1
+  : >"$SP/claim/$1/done"
+}
+
+# The pool: JOBS background workers, each walking the whole case list and
+# taking a case by creating its claim directory. mkdir is atomic, so a case
+# runs once however the workers interleave, and a slow case never holds up the
+# queue behind it. Plain sh: no wait -n, no xargs -P, no FIFO.
+worker() {
+  for _wc in $_cases; do
+    mkdir "$SP/claim/$_wc" 2>/dev/null || continue
+    run_logged "$_wc"
+    printf '  done %s\n' "$_wc" >&2
+  done
+}
+
+rm -rf "$SP/claim" "$SP/tmp"
+mkdir -p "$SP/claim" "$SP/tmp"
+for c in $_cases; do rm -f "$OUT/$c.case.log"; done
+_wpids=""
+if [ "$JOBS" -le 1 ]; then
+  # Serial: the old behaviour, output as each case finishes.
+  for c in $_cases; do
+    mkdir "$SP/claim/$c"
+    run_logged "$c"
+    cat "$OUT/$c.case.log"
+  done 2>&1 | tee "$SP/cases.log"
+else
+  echo "running $_total case(s) on $JOBS workers" >&2
+  trap 'kill $_wpids 2>/dev/null; exit 130' INT TERM
+  _i=0
+  while [ "$_i" -lt "$JOBS" ]; do
+    worker &
+    _wpids="$_wpids $!"
+    _i=$((_i + 1))
+  done
+  wait
+  trap - INT TERM
+  # Assemble in case order, whatever order they finished in. A case without its
+  # done marker was cut short: say so in a line the failure count recognises.
+  for c in $_cases; do
+    if [ -f "$OUT/$c.case.log" ]; then cat "$OUT/$c.case.log"; else printf '=== %s\n' "$c"; fi
+    [ -f "$SP/claim/$c/done" ] || printf '    worker interrupted, case exited non-zero\n'
+  done 2>&1 | tee "$SP/cases.log"
+fi
 _ncase=$(grep -c '^=== ' "$SP/cases.log")
 _nfail=$(grep -E '^=== |TXT-FAIL|EXPECT-FAIL|^ *\[FAIL\]|gate: PASS=[0-9]* +FAIL=[1-9]|gate: did not run|exited non-zero|invalid JSON|SKIP \(no such case\)' "$SP/cases.log" \
          | awk '/^=== /{c=$2; next} {print c}' | sort -u | wc -l | tr -d ' ')
@@ -435,10 +518,29 @@ printf '\ncases: %s, failing: %s   (reports in %s)\n' "$_ncase" "$_nfail" "$OUT"
 
 _negfail=0
 if [ "${KDL_SKIP_NEGTEST:-}" != 1 ]; then
+  # Each suite has its own TMPDIR ($SP/neg-<case>) and log, so they can run side
+  # by side; the rc file is how a background job reports its exit status.
+  # kdl-gate-negtest.sh runs its own checks in parallel too: three suites at
+  # once share the job budget, one at a time gets all of it.
+  _negsrc=""
+  _nj="$JOBS_ALL"
+  if [ "$JOBS_ALL" -ge 3 ]; then _nj=$(( (JOBS_ALL + 2) / 3 )); fi
   for _src in healthy dr-ownership-block feature-flag-absent-parked; do
     [ -f "$OUT/$_src.json" ] || continue
+    _negsrc="$_negsrc $_src"
     mkdir -p "$SP/neg-$_src"
-    TMPDIR="$SP/neg-$_src" sh "$REPO/kdl-gate-negtest.sh" "$OUT/$_src.json" >"$SP/neg-$_src.log" 2>&1 || _negfail=$((_negfail + 1))
+    rm -f "$SP/neg-$_src.rc"
+    if [ "$JOBS_ALL" -ge 3 ]; then
+      ( TMPDIR="$SPABS/neg-$_src" KDL_JOBS="$_nj" sh "$REPO/kdl-gate-negtest.sh" "$OUT/$_src.json" >"$SP/neg-$_src.log" 2>&1
+        echo $? >"$SP/neg-$_src.rc" ) &
+    else
+      TMPDIR="$SPABS/neg-$_src" KDL_JOBS="$_nj" sh "$REPO/kdl-gate-negtest.sh" "$OUT/$_src.json" >"$SP/neg-$_src.log" 2>&1
+      echo $? >"$SP/neg-$_src.rc"
+    fi
+  done
+  wait
+  for _src in $_negsrc; do
+    [ "$(cat "$SP/neg-$_src.rc" 2>/dev/null || echo 1)" = 0 ] || _negfail=$((_negfail + 1))
     printf 'negative suite on %s: %s\n' "$_src" "$(grep '^negative tests:' "$SP/neg-$_src.log")"
   done
 fi
