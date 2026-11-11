@@ -20,6 +20,14 @@ KDL_ANON_SALT='a-long-secret' ./KDL.sh kasten-io --json --anonymize --output run
 ./kdl-json-to-html.sh report-anon.json report-anon.html
 ```
 
+`kdl-diff.sh` (two reports and `--trend`) compares pseudonyms as names. When the
+reports were not anonymized with the same salt (a random salt, different
+`saltId`, or only some of them anonymized), it prints a warning at the top: the
+counts and statuses stay comparable, but every line that compares names (added
+or removed policies, profiles, subjects, licenses; the per-member rows of
+`--trend`) is marked `[N/C]` / `not comparable` and is neither counted nor
+judged.
+
 | Option | Meaning |
 |--------|---------|
 | `--anonymize` | Anonymize the final JSON. Requires `--json` or `--output FILE.json`. Without JSON mode KDL exits with status 2 and a message, before reading anything from the cluster: the terminal report is not anonymized |
@@ -27,7 +35,10 @@ KDL_ANON_SALT='a-long-secret' ./KDL.sh kasten-io --json --anonymize --output run
 | `--anonymize-map FILE` | Write the table `original -> pseudonym` to FILE (mode 600, also when FILE already exists with another mode: the file is replaced, never merely truncated; a symbolic link is refused). It is the one file that undoes the anonymization: it stays on the customer side. It is never part of the report |
 
 The report gains a top-level `anonymized` key (`enabled`, `saltMode`, `stable`,
-`hash`, `identifiers`, `byClass`, `rules`). The salt is never written.
+`hash`, `saltId`, `identifiers`, `byClass`, `rules`). The salt is never written;
+`saltId` is the first 8 characters of a one-way hash of it (null without a salt),
+so that `kdl-diff.sh` can tell two reports that share their pseudonyms from two
+that do not.
 
 The raw report is only ever written to KDL's private temporary directory. If the
 anonymization fails, KDL exits with status 1 and writes **no** report.

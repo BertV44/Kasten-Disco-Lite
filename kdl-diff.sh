@@ -356,6 +356,14 @@ def analyse($row; $majors):
     schemaVersion: $schemas[$i],
     timestamp: (if $tsPath == null then null else ($rs[$i] | getpath($tsPath)) end)
   }] as $meta
+# -- anonymized reports: are the pseudonyms of the series the same? ---------------
+| [$rs[] | tryv(.anonymized | if type == "object" and .enabled == true then . else null end)] as $an
+| ([$an[] | select(. != null)]) as $anon
+| (if ($anon | length) == 0 then null
+   elif ($anon | length) < $n then "only some of the reports are anonymized"
+   elif any($anon[]; .stable != true) then "a report was anonymized without a salt (random pseudonyms)"
+   elif ([$anon[] | .saltId // "?"] | unique | length) > 1 then "the reports were anonymized with different salts"
+   else null end) as $ncReason
 # -- rows by id, first-appearance order ---------------------------------------
 | (reduce ($rr[][]) as $d ({ids: [], defs: {}};
      if .defs[$d.id] != null then . else (.defs[$d.id] = ($d | del(.v))) | (.ids += [$d.id]) end)) as $reg
@@ -385,7 +393,8 @@ def analyse($row; $majors):
    | {id, group, label, kind, direction: (.dir // null), member: (.member // false),
       values: .series,
       assessment: [.series[] | cls($row) | if . == "val" then "assessed" elif . == "na" then "not_assessed" else "absent" end]}
-     + $a] as $inds
+     + $a
+   | if (.member and ($ncReason != null)) then .state = "not_comparable" else . end] as $inds
 | ($inds | map(select(.member | not))) as $top
 | ($top | map(select(.state == "degraded"))) as $deg
 | (($deg | length) | if . > 99 then 99 else . end) as $exit
@@ -423,7 +432,7 @@ def analyse($row; $majors):
       notAssessedInLatest: ($top | map(select(.kind != "info" and (.assessment | last) != "assessed")) | length),
       exitCode: $exit
     }
-  }
+  } + (if $ncReason != null then {anonymization: {notComparable: true, reason: $ncReason}} else {} end)
 KDL_TREND_BUILD_JQ
 
   cat > "$_tdir/render.jq" <<'KDL_TREND_RENDER_JQ'
@@ -454,6 +463,7 @@ def verdict:
      "stable" + (if .stableLevel != null then " (" + .stableLevel + ")" else "" end)
    elif .state == "single" then "one assessed report only"
    elif .state == "unassessed" then "not assessed in any report"
+   elif .state == "not_comparable" then "not comparable (pseudonyms differ between the reports)"
    else "" end)
   + (if (.unassessedAt | length) > 0 and .state != "info" and .state != "unassessed" then "; not assessed " + (.unassessedAt | rnlist) else "" end)
   + (if (.absentAt | length) > 0 and .state != "info" then "; absent " + (.absentAt | rnlist) else "" end);
@@ -474,6 +484,9 @@ def verdict:
      + ", schema " + (.schemaVersion // "absent") + ")"
      + (if .timestamp != null then "  " + .timestamp else "" end)
      + (if .argumentPosition != .index then "  [argument " + (.argumentPosition | tostring) + "]" else "" end)),
+  (if $d.anonymization.notComparable
+   then "[WARN] Anonymized reports: " + $d.anonymization.reason + ". Names are pseudonyms that differ, so every per-member row is marked not comparable (no degraded/improved judgement); the counts are comparable. Anonymize every report with the same KDL_ANON_SALT."
+   else empty end),
   (if ($d.schema.absentIn | length) > 0 and ($d.schema.absentIn | length) < $n
    then "[INFO] schemaVersion absent in " + ($d.schema.absentIn | rnlist) + " (reports before 2.8.0), present in the others."
    else empty end),
@@ -615,9 +628,9 @@ REGRESSIONS=0
 IMPROVEMENTS=0
 NEUTRAL_CHANGES=0
 
-mark_regression() { REGRESSIONS=$((REGRESSIONS + 1)); }
-mark_improvement() { IMPROVEMENTS=$((IMPROVEMENTS + 1)); }
-mark_neutral() { NEUTRAL_CHANGES=$((NEUTRAL_CHANGES + 1)); }
+mark_regression() { if [ "${LAST_NC:-false}" = true ]; then LAST_NC=false; else REGRESSIONS=$((REGRESSIONS + 1)); fi; }
+mark_improvement() { if [ "${LAST_NC:-false}" = true ]; then LAST_NC=false; else IMPROVEMENTS=$((IMPROVEMENTS + 1)); fi; }
+mark_neutral() { if [ "${LAST_NC:-false}" = true ]; then LAST_NC=false; else NEUTRAL_CHANGES=$((NEUTRAL_CHANGES + 1)); fi; }
 
 # Collect section-level findings for JSON output
 DIFF_JSON_FRAGMENTS=""
@@ -637,9 +650,33 @@ print_section() {
   fi
 }
 
-# Print a change line (human mode only)
+# Anonymized reports: the names in them are pseudonyms. Two reports made with
+# different salts (or a random one) do not share pseudonyms, so every line that
+# compares names (added/removed policies, profiles, subjects, licenses...) would
+# be a false change. NONCOMP_REASON is empty when the reports are comparable.
+NONCOMP_REASON=$(jq -rn --slurpfile b "$BASELINE" --slurpfile c "$CURRENT" '
+  ($b[0].anonymized // null) as $x | ($c[0].anonymized // null) as $y
+  | ((($x | type) == "object") and ($x.enabled == true)) as $ax
+  | ((($y | type) == "object") and ($y.enabled == true)) as $ay
+  | if ($ax | not) and ($ay | not) then ""
+    elif $ax != $ay then "only one of the two reports is anonymized"
+    elif ($x.stable != true) or ($y.stable != true) then "an anonymized report was made without a salt (random pseudonyms)"
+    elif (($x.saltId // "?") != ($y.saltId // "?")) then "the two reports were anonymized with different salts"
+    else "" end' 2>/dev/null) || NONCOMP_REASON=""
+LAST_NC=false
+
+# Print a change line (human mode only). Under NONCOMP_REASON a line that
+# compares names is shown as not comparable and is not counted.
 print_change() {
   # $1=icon, $2=color, $3=text
+  LAST_NC=false
+  if [ -n "$NONCOMP_REASON" ]; then
+    case "$3" in
+      *" added: "*|*" removed: "*|*" added)"*|*" removed)"*)
+        LAST_NC=true
+        set -- "[N/C]" "$COLOR_YELLOW" "names not comparable (pseudonyms differ): $3" ;;
+    esac
+  fi
   if [ "$MODE" = "human" ]; then
     printf "  %b%s%b %s\n" "$2" "$1" "$COLOR_RESET" "$3"
   fi
@@ -726,6 +763,13 @@ META_JSON=$(jq -c -n \
    kdlVersionMismatch: ($kdlMismatch == "true")}
 ')
 add_section_json "metadata" "$META_JSON"
+if [ -n "$NONCOMP_REASON" ]; then
+  if [ "$MODE" = "human" ]; then
+    printf "%b[WARN] Anonymized reports: %s.%b\n" "$COLOR_YELLOW" "$NONCOMP_REASON" "$COLOR_RESET"
+    printf "%b       Counts and statuses are comparable; names are pseudonyms that differ, so the added/removed\n       lists below are marked [N/C] and not counted. Anonymize every report with the same\n       KDL_ANON_SALT to compare names.%b\n" "$COLOR_YELLOW" "$COLOR_RESET"
+  fi
+  add_section_json "anonymization" "$(jq -cn --arg r "$NONCOMP_REASON" '{notComparable: true, reason: $r}')"
+fi
 
 ### -------------------------
 ### Ransomware Readiness (v2.0)

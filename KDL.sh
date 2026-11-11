@@ -11459,6 +11459,7 @@ KDL_ANON_ASSIGN_EOF
       saltMode: $saltmode,
       stable: ($saltmode == "supplied"),
       hash: $hashalg,
+      saltId: (if $saltid == "" then null else $saltid end),
       pseudonymFormat: (if $saltmode == "supplied" then "class-NNNNNN" else "class-NNNN" end),
       identifiers: ($M.counts | [.[]] | add // 0),
       byClass: $M.counts,
@@ -11556,9 +11557,13 @@ anonymize_report() {
     jq -r '.[] | .o' "$_an_dir/ids.json" | while IFS= read -r _an_v; do
       printf '%s\n' "$(printf '%s\n%s' "$ANON_SALT" "$_an_v" | _anon_hash "$_an_tool")"
     done > "$_an_dir/hashes.txt"
+    # A short one-way fingerprint of the salt (never the salt): lets kdl-diff tell
+    # that two anonymized reports do not share their pseudonyms.
+    _an_sid=$(printf '%s\nkdl-salt-id' "$ANON_SALT" | _anon_hash "$_an_tool" | cut -c2-9)
     _an_salted=true; _an_mode=supplied; _an_salt=""
   else
     _an_tool=none
+    _an_sid=""
     : > "$_an_dir/hashes.txt"
     _an_salted=false; _an_mode=random; _an_salt=$(_anon_random)
   fi
@@ -11566,7 +11571,7 @@ anonymize_report() {
     --arg salted "$_an_salted" --arg salt "$_an_salt" -f "$_an_dir/assign.jq" \
     > "$_an_dir/map.json" || return 1
   jq --slurpfile map "$_an_dir/map.json" --arg saltmode "$_an_mode" --arg hashalg "$_an_tool" \
-    --arg k10ns "${NAMESPACE-}" \
+    --arg k10ns "${NAMESPACE-}" --arg saltid "$_an_sid" \
     -f "$_an_dir/pass3.jq" "$1" > "$2" || return 1
   jq -e . "$2" >/dev/null 2>&1 || return 1
   # Post-check: nothing but identifier positions may differ from the raw report.

@@ -6654,6 +6654,13 @@
         "notAnonymized": {
           "$ref": "#/$defs/stringList",
           "description": "What is deliberately left as is."
+        },
+        "saltId": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "First 8 characters of a one-way hash of the salt (never the salt): two reports with the same saltId share their pseudonyms, kdl-diff marks names of reports with different saltIds as not comparable. null in random mode."
         }
       },
       "required": [

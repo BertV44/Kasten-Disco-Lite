@@ -131,4 +131,112 @@ jq -c 'del(.generatedAt)' "$WORK/probe-ok.json" > "$WORK/nogen.json"
 grep -q 'Generated: [0-9][0-9][0-9][0-9]-' "$WORK/nogen.html" || fail "an old report without generatedAt must still render a time"
 ok "HTML: generatedAt shown when present, rendering time only for old reports"
 
+# ---- 7. --anonymize through KDL.sh, kdl-diff, --trend ---------------------------------
+# A small fake cluster with names that must not survive the anonymization.
+mkdir -p "$WORK/cl"
+cat > "$WORK/cl/namespaces.json" <<'EOF'
+{"items": [
+ {"metadata": {"name": "acme-prod", "labels": {"kubernetes.io/metadata.name": "acme-prod", "team": "acme-payments"}}},
+ {"metadata": {"name": "acme-dev", "labels": {"kubernetes.io/metadata.name": "acme-dev"}}},
+ {"metadata": {"name": "kasten-io", "labels": {"kubernetes.io/metadata.name": "kasten-io"}}}
+]}
+EOF
+cat > "$WORK/cl/policies.json" <<'EOF'
+{"items": [
+ {"metadata": {"name": "acme-nightly", "namespace": "kasten-io"},
+  "spec": {"frequency": "@daily", "retention": {"daily": 7},
+           "selector": {"matchExpressions": [{"key": "k10.kasten.io/appNamespace", "operator": "In", "values": ["acme-dev"]}]},
+           "actions": [{"action": "backup"}, {"action": "export", "exportParameters": {"profile": {"name": "acme-s3"}, "frequency": "@daily"}}]}}
+]}
+EOF
+cat > "$WORK/cl/profiles.json" <<'EOF'
+{"items": [
+ {"metadata": {"name": "acme-s3"},
+  "spec": {"type": "Location", "locationSpec": {"type": "ObjectStore", "objectStore": {"objectStoreType": "S3", "name": "acme-backups", "region": "acme-region-1", "endpoint": "https://[fd00:1::5]:9000"}}},
+  "status": {"validation": "Success"}}
+]}
+EOF
+for cli in kubectl oc; do
+  cat > "$BIN/$cli" <<'EOF'
+#!/bin/sh
+# Fake cluster CLI: a small cluster ($KDL_CL), the OpenAPI documents from $KDL_FX_DIR.
+D="${KDL_FX_DIR:?}"
+for a in "$@"; do
+  case "$a" in
+    version)
+      printf '%s\n' '{"clientVersion":{"gitVersion":"v1.30.0"},"serverVersion":{"gitVersion":"v1.30.0"}}'
+      exit 0 ;;
+    api-resources) exit 0 ;;
+    can-i) printf 'yes\n'; exit 0 ;;
+    /openapi/v3) cat "$D/index.json"; exit 0 ;;
+    /openapi/v3/apis/*)
+      g=${a#/openapi/v3/apis/}; g=${g%%.*}
+      if [ -f "$D/openapi-$g.json" ]; then cat "$D/openapi-$g.json"; exit 0; fi
+      exit 1 ;;
+    jsonpath=*containers*image*) printf '%s\n' 'ghcr.io/kasten-images/catalog:9.0.6'; exit 0 ;;
+    namespaces|namespace) if [ -n "${KDL_CL:-}" ]; then cat "$KDL_CL/namespaces.json"; exit 0; fi ;;
+    policies.config.kio.kasten.io) if [ -n "${KDL_CL:-}" ]; then cat "$KDL_CL/policies.json"; exit 0; fi ;;
+    profiles.config.kio.kasten.io) if [ -n "${KDL_CL:-}" ]; then cat "$KDL_CL/profiles.json"; exit 0; fi ;;
+  esac
+done
+printf '%s\n' '{"items":[]}'
+EOF
+  chmod +x "$BIN/$cli"
+done
+
+# three anonymized runs in parallel: salt A twice, salt B once
+anon_run() { # $1 = out, $2 = salt
+  KDL_CL="$WORK/cl" KDL_FX_DIR="$WORK/fx-ok" KDL_ANON_SALT="$2" PATH="$BIN:$PATH" \
+    "$SH_BIN" "$ROOT/KDL.sh" kasten-io --json --anonymize --output "$1" > "$1.out" 2> "$1.err" \
+    || { cat "$1.err" >&2; fail "KDL.sh --anonymize exited non-zero ($1)"; }
+}
+anon_run "$WORK/a1.json" salt-A-for-ci &
+anon_run "$WORK/a2.json" salt-A-for-ci &
+anon_run "$WORK/a3.json" salt-B-for-ci &
+wait
+for f in a1 a2 a3; do
+  [ -s "$WORK/$f.json" ] || fail "no anonymized report ($f)"
+  jq -e . "$WORK/$f.json" >/dev/null 2>&1 || fail "anonymized report $f is not valid JSON"
+done
+
+# No identifier of the fixture leaves the report.
+for id in acme-prod acme-dev acme-nightly acme-s3 acme-backups acme-payments acme-region-1 'fd00:1::5'; do
+  if grep -q -F -- "$id" "$WORK/a1.json"; then fail "the anonymized report still contains: $id"; fi
+done
+[ "$(jq -r '.anonymized.enabled' "$WORK/a1.json")" = true ] || fail "anonymized.enabled is not true"
+jq -e '.coverage.unprotectedNamespaces.items | length > 0' "$WORK/a1.json" >/dev/null || fail "the fixture produced no unprotected namespace (cannot test member rows)"
+ok "--anonymize: no identifier of the fixture in the report (names, IPv6, label values, region)"
+
+# The salt fingerprint is published, never the salt, and tells the salts apart.
+[ "$(jq -r '.anonymized.saltId | length' "$WORK/a1.json")" = 8 ] || fail "anonymized.saltId is not an 8-character fingerprint"
+grep -q 'salt-A-for-ci' "$WORK/a1.json" && fail "the salt is written to the report"
+[ "$(jq -r '.anonymized.saltId' "$WORK/a1.json")" = "$(jq -r '.anonymized.saltId' "$WORK/a2.json")" ] || fail "same salt, different saltId"
+[ "$(jq -r '.anonymized.saltId' "$WORK/a1.json")" != "$(jq -r '.anonymized.saltId' "$WORK/a3.json")" ] || fail "different salts, same saltId"
+[ "$(jq -c '.policies' "$WORK/a1.json")" = "$(jq -c '.policies' "$WORK/a2.json")" ] || fail "same salt, different pseudonyms"
+ok "--anonymize: saltId published (8 characters), salt never, same salt same pseudonyms"
+
+# kdl-diff, two reports
+D12=$("$SH_BIN" "$ROOT/kdl-diff.sh" "$WORK/a1.json" "$WORK/a2.json" --no-color 2>&1) || fail "kdl-diff on two identical-salt reports exited non-zero"
+printf '%s\n' "$D12" | grep -q 'Anonymized reports' && fail "kdl-diff warns about anonymization for reports sharing their salt"
+jq -c '.bestPractices.authentication = "NOT_CONFIGURED"' "$WORK/a2.json" > "$WORK/a2d.json"
+a1good=$(jq -c '.bestPractices.authentication = "ENABLED"' "$WORK/a1.json"); printf '%s\n' "$a1good" > "$WORK/a1g.json"
+rc=0; D12D=$("$SH_BIN" "$ROOT/kdl-diff.sh" "$WORK/a1g.json" "$WORK/a2d.json" --no-color 2>&1) || rc=$?
+[ "$rc" -ne 0 ] || fail "kdl-diff missed an authentication regression on an anonymized pair"
+printf '%s\n' "$D12D" | grep -q '\[REGRESSION\] authentication: ENABLED' || fail "kdl-diff does not name the authentication regression"
+D13=$("$SH_BIN" "$ROOT/kdl-diff.sh" "$WORK/a1.json" "$WORK/a3.json" --no-color 2>&1) || true
+printf '%s\n' "$D13" | grep -q 'Anonymized reports: the two reports were anonymized with different salts' \
+  || fail "kdl-diff gives no warning for reports anonymized with different salts"
+printf '%s\n' "$D13" | grep -q '\[N/C\] names not comparable' || fail "kdl-diff does not mark the name lines of different salts as not comparable"
+ok "kdl-diff: regression found on an anonymized pair; different salts warned and name lines marked [N/C]"
+
+# kdl-diff --trend, three reports
+T2=$("$SH_BIN" "$ROOT/kdl-diff.sh" --trend "$WORK/a1.json" "$WORK/a2.json" --no-color 2>&1) || true
+printf '%s\n' "$T2" | grep -q 'Anonymized reports' && fail "--trend warns about anonymization for reports sharing their salt"
+rc=0; T3=$("$SH_BIN" "$ROOT/kdl-diff.sh" --trend "$WORK/a1.json" "$WORK/a2.json" "$WORK/a3.json" --no-color 2>&1) || rc=$?
+printf '%s\n' "$T3" | grep -q 'Anonymized reports: the reports were anonymized with different salts' \
+  || fail "--trend gives no warning for a series with different salts"
+printf '%s\n' "$T3" | grep -q 'not comparable (pseudonyms differ' || fail "--trend does not mark the member rows as not comparable"
+printf '%s\n' "$T3" | grep -q 'DEGRADED' && printf '%s\n' "$T3" | grep -i 'unprotected' | grep -q 'DEGRADED' && fail "--trend shows a degraded member row across different pseudonyms"
+ok "kdl-diff --trend: 3 reports run; different salts warned, member rows not comparable"
+
 printf 'check-features: OK\n'
