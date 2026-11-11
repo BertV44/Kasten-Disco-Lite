@@ -287,6 +287,44 @@ EOF
   . "$WORK/fns.sh"; anonymize_report "$WORK/k10ns.json" "$WORK/k10ns.out" 2>/dev/null )
 eq "the K10 namespace is kept whatever its name" "kasten" "$(jq -r '.k10Resources.pods[0].namespace' "$WORK/k10ns.out")"
 
+echo "== IPv6, ARN account id, custom region, unknown-TLD host =="
+cat > "$WORK/v6.json" <<'EOF'
+{
+  "kdlVersion": "2.8.0",
+  "profiles": {"items": [
+    {"name": "p-v6", "endpoint": "https://[fd00:1::5]:9000", "region": "acme-prod-1", "bucket": "b1"},
+    {"name": "p-aws", "endpoint": "https://s3.eu-west-3.amazonaws.com", "region": "eu-west-3"},
+    {"name": "p-gcp", "region": "europe-west4"},
+    {"name": "p-az", "region": "westeurope"},
+    {"name": "p-custom", "region": "eu1", "endpoint": "kopia.internal.acme:9000"},
+    {"name": "p-bare6", "endpoint": "fd00:2::7", "region": "word-word-1"}
+  ]},
+  "storageRepositories": {"items": [{"name": "r1", "procedureError": "dial tcp [fe80::1ff:fe23:4567:890a]:443: i/o timeout; peer fe80::1ff:fe23:4567:890a lost; role arn:aws:iam::123456789012:role/backup assumed; contacted kopia.internal.acme and other.internal.acme; at 10:20:30 mac aa:bb:cc:dd:ee:ff; see kdl-report.schema.json and spec.retention.daily and ::1"}]},
+  "coverage": {"note": "prose-only host repo.vault.zorg failed"}
+}
+EOF
+anon "$WORK/v6.json" "$WORK/v6.out" "salt-v6"
+V6=$(cat "$WORK/v6.out")
+hasnt "IPv6 endpoint host replaced" "fd00:1::5" "$V6"
+hasnt "bare IPv6 endpoint replaced" "fd00:2::7" "$V6"
+has "IPv6 endpoint keeps scheme, brackets and port" "https://[2001:db8::" "$(jq -r '.profiles.items[0].endpoint' "$WORK/v6.out")"
+has "IPv6 endpoint port kept" "]:9000" "$(jq -r '.profiles.items[0].endpoint' "$WORK/v6.out")"
+hasnt "IPv6 link-local in prose replaced" "fe80::1ff" "$V6"
+PE=$(jq -r '.storageRepositories.items[0].procedureError' "$WORK/v6.out")
+has "bracketed IPv6 with port in prose keeps its shape" "dial tcp [2001:db8::" "$PE"
+has "same IPv6 gets the same pseudonym" "peer 2001:db8::" "$PE"
+hasnt "AWS account id replaced" "123456789012" "$V6"
+has "ARN keeps its shape" "arn:aws:iam::acct-" "$PE"
+hasnt "FQDN under an unknown TLD, host key" "kopia.internal.acme" "$V6"
+hasnt "FQDN under an unknown TLD, in prose" "other.internal.acme" "$V6"
+hasnt "FQDN under an unknown TLD, only in prose" "repo.vault.zorg" "$V6"
+has "a time of day is not an IPv6" "at 10:20:30 mac aa:bb:cc:dd:ee:ff;" "$PE"
+has "file name and field path are not hosts" "see kdl-report.schema.json and spec.retention.daily and ::1" "$PE"
+eq "custom region replaced" 0 "$(jq '[.profiles.items[0].region, .profiles.items[4].region, .profiles.items[5].region | select(test("^region-[0-9]{6}$") | not)] | length' "$WORK/v6.out")"
+eq "public regions kept (AWS, GCP, Azure)" "eu-west-3 europe-west4 westeurope" \
+   "$(jq -r '[.profiles.items[1].region, .profiles.items[2].region, .profiles.items[3].region] | join(" ")' "$WORK/v6.out")"
+eq "the anonymized IPv6 report passes the post-check" "" "$(vcheck "$WORK/v6.json" "$WORK/v6.out")"
+
 echo "== degenerate inputs =="
 printf '{}' > "$WORK/e1.json"; anon "$WORK/e1.json" "$WORK/e1.out" && ok "empty object" || bad "empty object" "ok" "failed"
 printf '{"items":[],"n":0}' > "$WORK/e2.json"; anon "$WORK/e2.json" "$WORK/e2.out" && ok "empty list report" || bad "empty list report" "ok" "failed"

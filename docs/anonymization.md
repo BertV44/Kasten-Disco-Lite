@@ -88,10 +88,15 @@ An identifier is collected from three sources:
   classified by their `kind` (User, Group, ServiceAccount).
 - **By its shape, in any string** (values, error messages, notes, object keys):
   URLs (`scheme://host[:port]/path`, kept as `scheme://pseudonym[:port]`, path,
-  query and credentials dropped), IPv4 addresses, UUIDs, e-mail addresses, host
-  names under a domain learned from the host-bearing keys (`oc11.home` once a
-  route is `x.apps.oc11.home`), and dotted names ending in a common top-level
-  domain.
+  query and credentials dropped; an IPv6 host stays between brackets), IPv4 and
+  IPv6 addresses (bare or `[bracketed]`; `::1` is kept), AWS account ids inside
+  an ARN (`arn:aws:iam::123456789012:...`), UUIDs, e-mail addresses, host names
+  under a domain learned from the host-bearing keys (`oc11.home` once a route is
+  `x.apps.oc11.home`), dotted names ending in a common top-level domain, and, in
+  a sentence, any lowercase dotted name of three labels or more whatever its
+  top-level domain (`kopia.internal.acme`) unless it starts like a field path
+  (`spec.`, `status.`, ...) or ends like a file name (`.json`, `.yaml`, ...). A host
+  read at a host-bearing key is a host whatever its top-level domain.
 - **Label maps** (`labels`, `matchLabels`, `vmLabels`): custom label keys and
   values are replaced as a whole (`label-NNNN`, `lval-NNNN`); infrastructure
   keys (`kubernetes.io/...`, `*.openshift.io/...`, `k10.kasten.io/...`,
@@ -122,6 +127,8 @@ in values, in prose, and in object keys that contain a separator.
 | host name / FQDN | `host-NNNN.example.invalid` |
 | domain | `domain-NNNN.example.invalid` |
 | IPv4 address | `10.a.b.c` (`10.0.0.1`, `10.0.0.2`, ...) |
+| IPv6 address | `2001:db8::x:y` (documentation prefix) |
+| AWS account id | `acct-NNNN` |
 | UUID | `00000000-0000-4000-8000-xxxxxxxxxxxx` |
 | e-mail | `mail-NNNN@example.invalid` |
 | custom label key / value | `label-NNNN` / `lval-NNNN` |
@@ -154,7 +161,7 @@ the first role of the list above.
 | Standard namespaces | `default`, `kasten-io`, `kasten-io-mc`, `openshift`, the namespace KDL was run against (whatever its name), and every name starting with `kube-` or `openshift-` (a customer namespace created under those prefixes is kept too). Applies to **namespaces only** |
 | Standard Kasten names | Decided **by class**, never by resemblance. Prefixed or suffixed K10 names are kept where K10 owns the object: `k10-disaster-recovery-policy` and `k10-system-reports-policy` (policies), the K10 roles and bindings (`k10-admin`, `k10-ns-admin`, `k10-kasten-operator-...`, `kasten-io-k10-...`, `kasten-<service>-svc`), the `<service>-svc` service accounts, the license objects (`k10-license`, `k10-license-xxxxx`, `starter-license`, `trialstarter-license`), `k10-config`, `k10-features`, `k10-dr-secret`, `k10-k10-prometheus-config`. The bare component words (`frontend`, `gateway`, `logging`, `state`, `catalog`, `server`, `manager`, `nginx`, ...) and the K10 pod names (`<component>-<hash>-<id>`) are kept only in the K10 pods and infra volumes sections and for the K10 service accounts of the K10 namespace. A customer namespace, policy, profile, PVC, bucket or restore point named `frontend`, `openshift-vault` or `catalog-prod1` is replaced; `default` is kept in every class |
 | Provisioners and drivers | Values of `provisioner`, `driver`, `drivers`, `provisioners` (CSI drivers such as `topolvm.io`) |
-| Standard regions | AWS / GCP style (`eu-west-3`, `europe-west4`) and the common Azure regions. A custom region (`eu1`) is replaced |
+| Public regions | An explicit closed list of the AWS, Azure and GCP regions (`eu-west-3`, `europe-west4`, `westeurope`, ...). Anything else at a `region` key is a customer value and is replaced: `eu1`, `acme-prod-1`, or a name that merely looks like a region |
 | Sentinel values | `N/A`, `none`, `all`, `true`, `false`, `unknown`, `HOST`, `UUID`, `IP`, `enabled`, `disabled`, `paused`, `active`: they stand for "no identifier". Other words KDL writes (`backup`, `system`, `restore`, `state`, ...) are ordinary names when a customer uses them at an identifier position |
 | Documentation domains | `kasten.io`, `kubernetes.io`, `k8s.io`, `openshift.io`, `openshift.com`, `coreos.com`, `veeam.com`, `redhat.com`, `golang.org` and everything under them |
 | Versions, numbers, booleans, dates, statuses, scores, counts | Never touched. Keys of the report (field names) are never touched, except the keys of label maps |
@@ -193,9 +200,9 @@ what you send. In particular:
   identifiers collected elsewhere in the report and for URLs, hosts under known
   domains, IPs, UUIDs and e-mails. A bare name that appears only inside a
   message is not replaced.
-- **A host name is recognised by its shape or its domain.** A host whose domain
-  never appears at a host-bearing key and whose last label is not in the short
-  built-in list (`com`, `net`, `org`, `io`, `local`, `lan`, `home`, `internal`,
+- **A host name is recognised by its shape or its domain.** A host in a sentence
+  whose domain never appears at a host-bearing key, that has fewer than three labels
+  and whose last label is not in the short built-in list (`com`, `net`, `org`, `io`, `local`, `lan`, `home`, `internal`,
   `corp`, `intranet`, `localdomain`, `cloud`, `dev`, `info`, `biz` and a few
   country codes) can be missed. A single-label host in prose is not recognised.
 - **Common-word names read oddly.** A namespace called `app` is replaced in the

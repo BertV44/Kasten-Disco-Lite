@@ -10824,6 +10824,43 @@ set(["namespace","namespaces","ns","policy","policies","profile","profiles",
      "application","applications","app","apps","repository","repositories",
      "repo","cluster","vm","bucket","storageclass"]) as $KINDW |
 
+# Public cloud regions, an explicit closed list (AWS, Azure, GCP). Any other value
+# at a region key is a customer's (a custom S3 region, "acme-prod-1"): a pattern
+# such as word-word-N would keep it, and the shape of a name proves nothing.
+set(["us-east-1","us-east-2","us-west-1","us-west-2","af-south-1","ap-east-1","ap-south-1",
+     "ap-south-2","ap-southeast-1","ap-southeast-2","ap-southeast-3","ap-southeast-4",
+     "ap-southeast-5","ap-northeast-1","ap-northeast-2","ap-northeast-3","ca-central-1",
+     "ca-west-1","eu-central-1","eu-central-2","eu-west-1","eu-west-2","eu-west-3",
+     "eu-south-1","eu-south-2","eu-north-1","il-central-1","me-south-1","me-central-1",
+     "sa-east-1","mx-central-1","us-gov-east-1","us-gov-west-1","cn-north-1","cn-northwest-1",
+     "eastus","eastus2","westus","westus2","westus3","centralus","southcentralus",
+     "northcentralus","westcentralus","canadacentral","canadaeast","brazilsouth",
+     "northeurope","westeurope","uksouth","ukwest","francecentral","francesouth",
+     "germanywestcentral","germanynorth","switzerlandnorth","switzerlandwest",
+     "swedencentral","norwayeast","norwaywest","polandcentral","italynorth","spaincentral",
+     "eastasia","southeastasia","japaneast","japanwest","koreacentral","koreasouth",
+     "australiaeast","australiasoutheast","australiacentral","centralindia","southindia",
+     "westindia","uaenorth","uaecentral","southafricanorth","southafricawest","qatarcentral",
+     "israelcentral","mexicocentral","newzealandnorth",
+     "us-central1","us-east1","us-east4","us-east5","us-south1","us-west1","us-west2",
+     "us-west3","us-west4","northamerica-northeast1","northamerica-northeast2",
+     "southamerica-east1","southamerica-west1","europe-central2","europe-north1",
+     "europe-southwest1","europe-west1","europe-west2","europe-west3","europe-west4",
+     "europe-west6","europe-west8","europe-west9","europe-west10","europe-west12",
+     "asia-east1","asia-east2","asia-northeast1","asia-northeast2","asia-northeast3",
+     "asia-south1","asia-south2","asia-southeast1","asia-southeast2","australia-southeast1",
+     "australia-southeast2","me-central2","me-west1","africa-south1","auto"]) as $PUBREGION |
+
+# A dotted lowercase token of three labels or more is taken for a host name in a
+# sentence even under an unknown top-level domain (kopia.internal.acme), unless it
+# starts like a field path of the report (spec.retention.daily) or ends like a file
+# name (kdl-report.schema.json).
+set(["spec","status","metadata","data","items","labels","annotations","policy","policies",
+     "profile","profiles","report","kind","k10","kasten","namespace","namespaces","summary",
+     "actions","retention","selector","exports","backup","export","bestpractices"]) as $PATHROOT |
+set(["json","yaml","yml","html","htm","txt","sh","md","jq","conf","cfg","log","csv","xml",
+     "go","py","js","css","toml","ini","lock","tar","gz","zip"]) as $FILEEXT |
+
 # Maps whose KEYS are label keys chosen by the customer.
 set(["labels","matchLabels","vmLabels","annotations","nodeSelector"]) as $LABMAPS |
 
@@ -10831,7 +10868,7 @@ set(["labels","matchLabels","vmLabels","annotations","nodeSelector"]) as $LABMAP
 ["ns","policy","profile","repo","vm","vmref","pvc","pv","secret","cm","user","group",
  "sa","role","rbinding","blueprint","kbinding","transformset","preset","sc","vsc",
  "cluster","customer","license","target","bucket","region","vbrrepo","node","owner",
- "release","action","rp","obj","hosty","host","domain","email","ip","uuid",
+ "release","action","rp","obj","hosty","host","domain","email","ip","ip6","uuid","acct",
  "label","lval"] as $PRIO |
 
 def isstr: type == "string";
@@ -10907,14 +10944,23 @@ def generic_key($k):
 def std_dom($h):
   ($h | ascii_downcase) as $x
   | ([ $STDDOM | keys[] | . as $d | select($x == $d or ($x | endswith("." + $d))) ] | length) > 0;
-def std_region($r):
-  ($r | test("^[a-z]{2,}(-[a-z]+)+-[0-9]+[a-z]?$"))
-  or ($r | test("^[a-z]+-[a-z]+[0-9]+(-[a-z])?$"))
-  or ($r | test("^(westeurope|northeurope|eastus2?|westus[23]?|centralus|southcentralus|northcentralus|uksouth|ukwest|francecentral|germanywestcentral|switzerlandnorth|swedencentral|norwayeast|japaneast|japanwest|australiaeast|canadacentral|brazilsouth|southeastasia|eastasia|koreacentral|centralindia|southafricanorth|uaenorth|us-east|us-west|eu-central|auto|default)$"));
 def isip($h):
   ($h | test("^([0-9]{1,3}[.]){3}[0-9]{1,3}$"))
   and ([$h | split(".")[] | tonumber] | all(. <= 255))
   and ($h != "0.0.0.0") and ($h | test("^127[.]") | not);
+
+# An IPv6 literal, bare or without its brackets: hex groups of at most four digits,
+# "::" at most once, or exactly eight groups. A time (10:20:30) or a MAC address
+# (aa:bb:cc:dd:ee:ff) has neither and is not one. ::1 stays (loopback).
+def isip6($h):
+  ($h | test("^[0-9A-Fa-f:]{2,45}$"))
+  and ($h | test(":::") | not)
+  and ([$h | match("::"; "g")] | length) <= 1
+  and ($h | split(":") | map(length <= 4) | all)
+  and ($h != "::") and ($h != "::1")
+  and (if ($h | test("::")) then (($h | split(":") | map(select(length > 0)) | length) <= 7)
+       else (($h | split(":") | length) == 8) end);
+def IP6_RE: "(?<![0-9A-Za-z:])[0-9A-Fa-f:]{2,45}(?![0-9A-Za-z:])";
 
 # Replace every regex match of a string; f gets the match object.
 def rewrite($re; f):
@@ -10927,14 +10973,14 @@ def rewrite($re; f):
     end;
 
 # URLs, shared by the collect and apply passes.
-def URL_RE: "[A-Za-z][A-Za-z0-9+.-]*://[^\\s\"'<>(){},;|\\[\\]]+";
+def URL_RE: "[A-Za-z][A-Za-z0-9+.-]*://(\\[[0-9A-Fa-f:.]+\\])?[^\\s\"'<>(){},;|\\[\\]]*";
 def url_parts:
   . as $u
   | ($u | index("://")) as $i
   | ($u[0:$i]) as $scheme
   | ($u[($i + 3):]) as $rest
   | ($rest | sub("[/?#].*$"; "") | sub("^.*@"; "")) as $hp
-  | ($hp | sub(":[0-9]+$"; "")) as $host
+  | ($hp | sub(":[0-9]+$"; "") | sub("^\\["; "") | sub("\\]$"; "")) as $host
   | ([$hp | capture(":(?<p>[0-9]+)$")] | .[0].p) as $port
   | {scheme: $scheme, host: $host, port: $port};
 def url_keep($p):
@@ -10944,6 +10990,8 @@ def url_keep($p):
 # Host part of a value read at a host-bearing key (URL, host, host:port, IP).
 def host_of:
   if index("://") != null then url_parts.host
+  elif startswith("[") then (sub("^\\["; "") | sub("\\].*$"; ""))
+  elif isip6(.) then .
   else sub("[/?#].*$"; "") | sub(":[0-9]+$"; "") end;
 KDL_ANON_LIB_EOF
   cat > "$1/collect.jq" <<'KDL_ANON_COLLECT_EOF'
@@ -10985,7 +11033,8 @@ KDL_ANON_LIB_EOF
     if ($v | isstr | not) or ($SENT[$v] == true) then empty else
       ($v | host_of) as $h
       | if ($h | length) < 2 or ($h | test("^[<]")) or ($SENT[$h] == true)
-           or ($h | test("^[A-Za-z0-9._-]+$") | not) then empty
+           or (($h | test("^[A-Za-z0-9._-]+$") | not) and (isip6($h) | not)) then empty
+        elif isip6($h) then mk("ip6"; $h; true)
         elif isip($h) then mk("ip"; $h; true)
         elif std_dom($h) then empty
         else mk("host"; $h; true) end
@@ -11008,7 +11057,7 @@ KDL_ANON_LIB_EOF
     elif $c == "roleref" then emit_roleref($v)
     elif $c == "hosty" then emit_host($v)
     elif $c == "vmref" then emit_vmref($v)
-    elif $c == "region" then (if ($v | isstr) and (std_region($v) | not) then emit("region"; $v) else empty end)
+    elif $c == "region" then (if ($v | isstr) and ($PUBREGION[$v] != true) then emit("region"; $v) else empty end)
     else emit($c; $v) end;
   def nameclass($p):
     ($R | getpath($p[0:-1])) as $o
@@ -11074,7 +11123,10 @@ KDL_ANON_LIB_EOF
     | if ($s | length) < 5 then empty else
         ( match(URL_RE; "g") | .string | url_parts as $p
           | select(url_keep($p) | not) | $p.host
-          | if isip(.) then mk("ip"; .; true) else mk("host"; .; true) end ),
+          | if isip6(.) then mk("ip6"; .; true) elif isip(.) then mk("ip"; .; true) else mk("host"; .; true) end ),
+        ( match(IP6_RE; "g") | .string | select(isip6(.)) | mk("ip6"; .; true) ),
+        ( match("arn:[A-Za-z0-9-]+:[A-Za-z0-9-]*:[A-Za-z0-9-]*:([0-9]{12})(?![0-9])"; "g")
+          | .captures[0].string | mk("acct"; .; true) ),
         ( match("[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+([.][A-Za-z0-9-]+)+"; "g") | .string
           | mk("email"; .; true) ),
         ( match("(?<![0-9A-Za-z.])([0-9]{1,3}[.]){3}[0-9]{1,3}(?![0-9A-Za-z]|[.][0-9A-Za-z])"; "g")
@@ -11082,9 +11134,12 @@ KDL_ANON_LIB_EOF
         ( match("(?<![0-9A-Za-z])[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}(?![0-9A-Za-z])"; "g")
           | .string | mk("uuid"; .; true) )
       end;
-  def tok_seeds($DOM; $KEEPVAL):
+  # $c3: the string is a value (a sentence), where an unknown-TLD FQDN can be
+  # recognised; object keys (label keys such as olm.operatorgroup.uid) never are.
+  def tok_seeds($DOM; $KEEPVAL; $c3):
     if (test("[A-Za-z0-9][.][A-Za-z0-9]") | not) then empty else
-      ( match("[A-Za-z0-9_*.-]+"; "g") | .string
+      . as $str
+      | ( match("[A-Za-z0-9_*.-]+"; "g") as $m | $m.string
         | sub("^[*.]+"; "") | sub("[.-]+$"; "")
         | select(index(".") != null)
         | . as $t | ($t | split(".")) as $L
@@ -11094,7 +11149,12 @@ KDL_ANON_LIB_EOF
         | select(isip($t) | not)
         | select(([range(0; ($L | length) - 1) | ($L[.:] | join("."))]
                   | map(select($DOM[.] == true)) | length) > 0
-                 or ($TLD[($L | last | ascii_downcase)] == true))
+                 or ($TLD[($L | last | ascii_downcase)] == true)
+                 or ($c3 and ($L | length) >= 3
+                     and ($str[($m.offset + $m.length):($m.offset + $m.length + 1)] != "/")
+                     and ($L | all(test("^[a-z][a-z0-9-]*$")))
+                     and ($L | last | test("^[a-z]{2,24}$"))
+                     and ($PATHROOT[$L[0]] != true) and ($FILEEXT[($L | last)] != true)))
         | mk("host"; $t; true) )
     end;
 
@@ -11117,7 +11177,7 @@ KDL_ANON_LIB_EOF
         | select(std_dom(.) | not) ] | unique ) as $DOMS
   | (set($DOMS)) as $DOM
   | [ $DOMS[] | mk("domain"; .; true) ] as $S3
-  | [ ($STRS[] , $KEYS[]) | tok_seeds($DOM; $KEEPVAL) ] as $S4
+  | ([ $STRS[] | tok_seeds($DOM; $KEEPVAL; true) ] + [ $KEYS[] | tok_seeds($DOM; $KEEPVAL; false) ]) as $S4
   | ($S1 + $S2 + $S3 + $S4) as $ALL
   | ( [ $ALL[] | select(.s) ] | group_by(.o) | map(min_by(prio(.c))) ) as $A
   | (set([ $A[] | .o ])) as $AS
@@ -11141,12 +11201,14 @@ KDL_ANON_COLLECT_EOF
       . * 16 + (if $c >= 97 then $c - 87 elif $c >= 65 then $c - 55 else $c - 48 end));
   def zeros($n): if $n > 0 then ([range($n) | "0"] | join("")) else "" end;
   def pad($n; $w): ($n | tostring) as $s | zeros($w - ($s | length)) + $s;
-  def hex12($n):
+  def hx($v; $k):
     def dig: if . < 10 then ([48 + .] | implode) else ([87 + .] | implode) end;
-    def hx($v; $k): if $k == 0 then "" else hx(($v / 16 | floor); $k - 1) + (($v % 16) | dig) end;
-    hx($n; 12);
+    if $k == 0 then "" else hx(($v / 16 | floor); $k - 1) + (($v % 16) | dig) end;
+  def hex12($n): hx($n; 12);
+  def hex4($n): hx($n; 4);
   def space($c):
-    if $c == "ip" then 16777214 elif $c == "uuid" then 17592186044416 else 999999 end;
+    if $c == "ip" then 16777214 elif $c == "uuid" then 17592186044416
+    elif $c == "ip6" then 4294967295 else 999999 end;
   # first n of an entry from its hash line
   def n0($h; $c):
     ($h[0:1]) as $t
@@ -11156,6 +11218,7 @@ KDL_ANON_COLLECT_EOF
     if $c == "ip" then
       "10.\(($n / 65536 | floor) % 256).\(($n / 256 | floor) % 256).\($n % 256)"
     elif $c == "uuid" then "00000000-0000-4000-8000-" + hex12($n)
+    elif $c == "ip6" then "2001:db8::" + hex4(($n / 65536 | floor)) + ":" + hex4($n % 65536)
     elif $c == "host" then "host-" + pad($n; $w) + ".example.invalid"
     elif $c == "domain" then "domain-" + pad($n; $w) + ".example.invalid"
     elif $c == "email" then "mail-" + pad($n; $w) + "@example.invalid"
@@ -11179,7 +11242,8 @@ KDL_ANON_COLLECT_EOF
      end) as $OUT
   | { ids: (reduce ($OUT[] | select(.s)) as $e ({}; .[$e.o] = $e.p)),
       shape: (reduce ($OUT[] | select(.s and (.c == "host" or .c == "domain" or .c == "email"
-                                              or .c == "ip" or .c == "uuid"))) as $e ({}; .[$e.o] = $e.p)),
+                                              or .c == "ip" or .c == "ip6" or .c == "uuid"
+                                              or .c == "acct"))) as $e ({}; .[$e.o] = $e.p)),
       labk: (reduce ($OUT[] | select(.c == "label")) as $e ({}; .[$e.o] = $e.p)),
       labv: (reduce ($OUT[] | select(.c == "lval")) as $e ({}; .[$e.o] = $e.p)),
       counts: ($OUT | group_by(.c) | map({key: .[0].c, value: length}) | from_entries) }
@@ -11263,9 +11327,13 @@ KDL_ANON_ASSIGN_EOF
       | ($u | url_parts) as $p
       | if url_keep($p) then $u
         elif $IDS[$p.host] == null then $u
-        else $p.scheme + "://" + $IDS[$p.host]
+        else $p.scheme + "://" + (if isip6($p.host) then "[" + $IDS[$p.host] + "]" else $IDS[$p.host] end)
              + (if $p.port != null then ":" + $p.port else "" end) end);
-  def sub_all($T; $BF; $vc): if isstr then (url_sub | idscan($T; $BF; $vc)) else . end;
+  # IPv6 literals: "::"-forms end on a separator, which the run scanner cannot
+  # match, so they are replaced here
+  def ip6_sub:
+    rewrite(IP6_RE; .string as $a | if isip6($a) and ($IDS[$a] != null) then $IDS[$a] else $a end);
+  def sub_all($T; $BF; $vc): if isstr then (url_sub | ip6_sub | idscan($T; $BF; $vc)) else . end;
   # identifier position: the value is the identifier (or contains it)
   def xs: sub_all($IDS; $BYFIRST; false);
   # sentence of the report: every identifier, with the vocabulary guard
