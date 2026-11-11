@@ -570,7 +570,12 @@ if [ "$ANONYMIZE" = true ] && [ -n "$ANON_MAP" ]; then
     echo "ERROR: --anonymize-map must not be the same file as --output." >&2
     exit 2
   fi
-  if ! ( umask 077; : >> "$ANON_MAP" ) 2>/dev/null; then
+  if [ -L "$ANON_MAP" ]; then
+    echo "ERROR: the --anonymize-map file is a symbolic link: $ANON_MAP (it holds the real names; give a regular file path)." >&2
+    exit 2
+  fi
+  # The table undoes the anonymization: owner-only whatever the file was before.
+  if ! ( umask 077; : >> "$ANON_MAP" && chmod 600 "$ANON_MAP" ) 2>/dev/null; then
     echo "ERROR: cannot write the --anonymize-map file: $ANON_MAP" >&2
     exit 2
   fi
@@ -11513,8 +11518,18 @@ anonymize_report() {
   fi
   if [ -n "$ANON_MAP" ]; then
     # original -> pseudonym: the one file that can undo the anonymization.
+    # A symbolic link would send the real names wherever it points; an existing
+    # file keeps its old (possibly world-readable) mode when it is only
+    # truncated. So: refuse a link, replace the file, and fall back to chmod 600
+    # BEFORE the first byte is written when it cannot be removed.
+    if [ -L "$ANON_MAP" ]; then
+      echo "ERROR: the --anonymize-map file is a symbolic link: $ANON_MAP" >&2
+      return 1
+    fi
     ( umask 077
-      jq '. + {warning: "Maps pseudonyms back to the real names. Keep it on the customer side; never send it with the report."}' \
+      rm -f "$ANON_MAP" 2>/dev/null || chmod 600 "$ANON_MAP" || exit 1
+      jq --arg w "Maps pseudonyms back to the real names. Keep it on the customer side; never send it with the report." \
+        'del(.shape) | . + {warning: $w}' \
         "$_an_dir/map.json" > "$ANON_MAP" ) || return 1
   fi
   _an_count=$(jq -r '.anonymized.identifiers' "$2" 2>/dev/null || echo "?")

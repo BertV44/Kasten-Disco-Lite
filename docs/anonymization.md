@@ -24,7 +24,7 @@ KDL_ANON_SALT='a-long-secret' ./KDL.sh kasten-io --json --anonymize --output run
 |--------|---------|
 | `--anonymize` | Anonymize the final JSON. Requires `--json` or `--output FILE.json`. Without JSON mode KDL exits with status 2 and a message, before reading anything from the cluster: the terminal report is not anonymized |
 | `--anonymize-salt VALUE`, `KDL_ANON_SALT` | Secret salt. The environment variable is preferred (an option value is visible in `ps`). No salt: a random one per run |
-| `--anonymize-map FILE` | Write the table `original -> pseudonym` to FILE (mode 600). It is the one file that undoes the anonymization: it stays on the customer side. It is never part of the report |
+| `--anonymize-map FILE` | Write the table `original -> pseudonym` to FILE (mode 600, also when FILE already exists with another mode: the file is replaced, never merely truncated; a symbolic link is refused). It is the one file that undoes the anonymization: it stays on the customer side. It is never part of the report |
 
 The report gains a top-level `anonymized` key (`enabled`, `saltMode`, `stable`,
 `hash`, `identifiers`, `byClass`, `rules`). The salt is never written.

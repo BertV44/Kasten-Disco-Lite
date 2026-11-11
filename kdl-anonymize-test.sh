@@ -325,6 +325,19 @@ eq "public regions kept (AWS, GCP, Azure)" "eu-west-3 europe-west4 westeurope" \
    "$(jq -r '[.profiles.items[1].region, .profiles.items[2].region, .profiles.items[3].region] | join(" ")' "$WORK/v6.out")"
 eq "the anonymized IPv6 report passes the post-check" "" "$(vcheck "$WORK/v6.json" "$WORK/v6.out")"
 
+echo "== --anonymize-map: owner-only on an existing file, never through a link =="
+printf 'old content\n' > "$WORK/map644.json"; chmod 644 "$WORK/map644.json"
+anon "$WORK/fx.json" "$WORK/m9.out" "s3cret-M" "$WORK/map644.json"
+eq "existing 644 map file ends up 600" 600 "$(stat -c '%a' "$WORK/map644.json" 2>/dev/null || stat -f '%Lp' "$WORK/map644.json")"
+has "existing map file was replaced by the table" '"warning"' "$(cat "$WORK/map644.json")"
+hasnt "the internal shape table is not part of the map file" '"shape"' "$(cat "$WORK/map644.json")"
+printf 'precious\n' > "$WORK/target.txt"; ln -s "$WORK/target.txt" "$WORK/maplink.json"
+rc=0; anon "$WORK/fx.json" "$WORK/m9b.out" "s3cret-M" "$WORK/maplink.json" || rc=$?
+ne "symbolic link as --anonymize-map: the anonymization fails" 0 "$rc"
+eq "symbolic link target untouched" "precious" "$(cat "$WORK/target.txt")"
+rc=0; sh "$KDL" kasten-io --json --anonymize --anonymize-map "$WORK/maplink.json" --output "$WORK/o9.json" 2>/dev/null || rc=$?
+eq "symbolic link as --anonymize-map on the command line: exit status" 2 "$rc"
+
 echo "== degenerate inputs =="
 printf '{}' > "$WORK/e1.json"; anon "$WORK/e1.json" "$WORK/e1.out" && ok "empty object" || bad "empty object" "ok" "failed"
 printf '{"items":[],"n":0}' > "$WORK/e2.json"; anon "$WORK/e2.json" "$WORK/e2.out" && ok "empty list report" || bad "empty list report" "ok" "failed"
