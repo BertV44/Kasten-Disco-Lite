@@ -192,6 +192,7 @@ and the optional rules: **[docs/rbac.md](docs/rbac.md)**.
 | [Ransomware Readiness Score](docs/ransomware-score.md) | Pillars, weights, evidence rules, grade thresholds and known limitations |
 | [Troubleshooting](docs/troubleshooting.md) | Silent exits, unexpected values, debug mode |
 | [Architecture and portability](docs/architecture.md) | Script structure, supported platforms, POSIX measures |
+| [JSON report schema](docs/json-schema.md) | The schema contract for `--json`, `schemaVersion` rules, how to validate a report |
 | [Maintenance checks](docs/maintenance-checks.md) | Developer guide to the storage-repository maintenance checks |
 | [Release notes](docs/release-notes.md) | Per-version highlights; the full record is [CHANGELOG.md](CHANGELOG.md) |
 
@@ -243,6 +244,7 @@ The Ransomware Readiness Score is a synthesis indicator intended for executive /
 | `README.md` | This page |
 | `docs/` | Reference documentation (see [Documentation](#documentation)) |
 | `kdl-rbac.yaml` | Least-privilege RBAC manifest |
+| `kdl-report.schema.json` | JSON Schema of the `--json` report |
 | `CHANGELOG.md` | Full record of changes |
 
 ---

@@ -1,0 +1,6312 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/BertV44/Kasten-Disco-Lite/blob/main/kdl-report.schema.json",
+  "title": "Kasten Discovery Lite report",
+  "description": "Contract of the JSON written by KDL.sh --json. schemaVersion (const below) is bumped by the rules in docs/json-schema.md. additionalProperties is false at the top level and at the first level of every section: a key added to KDL.sh without updating this file fails validation, on purpose.",
+  "type": "object",
+  "properties": {
+    "kdlVersion": {
+      "description": "Version of the KDL script that produced the report.",
+      "type": "string"
+    },
+    "schemaVersion": {
+      "description": "Version of this JSON report contract (semver), independent of kdlVersion. MAJOR: a key removed or renamed, or a type changed. MINOR: a key added, or an enum value added. PATCH: description-only correction of this schema. A report without schemaVersion predates KDL 2.8.0.",
+      "type": "string",
+      "const": "1.0.0",
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+    },
+    "platform": {
+      "description": "Kubernetes or OpenShift, as detected.",
+      "type": "string",
+      "enum": [
+        "Kubernetes",
+        "OpenShift"
+      ]
+    },
+    "kastenVersion": {
+      "description": "Kasten version string, or 'unknown'.",
+      "type": "string"
+    },
+    "kastenCompatibility": {
+      "$ref": "#/$defs/kastenCompatibility"
+    },
+    "rbacLimited": {
+      "$ref": "#/$defs/rbacLimited"
+    },
+    "policyCollection": {
+      "$ref": "#/$defs/policyCollection"
+    },
+    "license": {
+      "$ref": "#/$defs/license"
+    },
+    "health": {
+      "$ref": "#/$defs/health"
+    },
+    "multiCluster": {
+      "$ref": "#/$defs/multiCluster"
+    },
+    "disasterRecovery": {
+      "$ref": "#/$defs/disasterRecovery"
+    },
+    "policyPresets": {
+      "$ref": "#/$defs/policyPresets"
+    },
+    "kanister": {
+      "$ref": "#/$defs/kanister"
+    },
+    "transformSets": {
+      "$ref": "#/$defs/transformSets"
+    },
+    "monitoring": {
+      "$ref": "#/$defs/monitoring"
+    },
+    "virtualization": {
+      "$ref": "#/$defs/virtualization"
+    },
+    "coverage": {
+      "$ref": "#/$defs/coverage"
+    },
+    "policyAnalysis": {
+      "$ref": "#/$defs/policyAnalysis"
+    },
+    "policyRunStats": {
+      "$ref": "#/$defs/policyRunStats"
+    },
+    "k10Resources": {
+      "$ref": "#/$defs/k10Resources"
+    },
+    "catalog": {
+      "$ref": "#/$defs/catalog"
+    },
+    "orphanedRestorePoints": {
+      "$ref": "#/$defs/orphanedRestorePoints"
+    },
+    "residualSnapshots": {
+      "$ref": "#/$defs/residualSnapshots"
+    },
+    "dataUsage": {
+      "$ref": "#/$defs/dataUsage"
+    },
+    "k10Configuration": {
+      "$ref": "#/$defs/k10Configuration"
+    },
+    "k10Rbac": {
+      "$ref": "#/$defs/k10Rbac"
+    },
+    "ransomwareReadiness": {
+      "$ref": "#/$defs/ransomwareReadiness"
+    },
+    "bestPractices": {
+      "$ref": "#/$defs/bestPractices"
+    },
+    "cluster": {
+      "$ref": "#/$defs/cluster"
+    },
+    "failedActionsTop5": {
+      "$ref": "#/$defs/failedActionsTop5"
+    },
+    "stuckActions": {
+      "$ref": "#/$defs/stuckActions"
+    },
+    "namespaceProtectionStatus": {
+      "$ref": "#/$defs/namespaceProtectionStatus"
+    },
+    "restorePointsByNamespace": {
+      "$ref": "#/$defs/restorePointsByNamespace"
+    },
+    "profileValidation": {
+      "$ref": "#/$defs/profileValidation"
+    },
+    "reportsPolicy": {
+      "$ref": "#/$defs/reportsPolicy"
+    },
+    "storageClasses": {
+      "$ref": "#/$defs/storageClasses"
+    },
+    "volumeSnapshotClasses": {
+      "$ref": "#/$defs/volumeSnapshotClasses"
+    },
+    "importPolicies": {
+      "$ref": "#/$defs/importPolicies"
+    },
+    "policiesWithoutExport": {
+      "$ref": "#/$defs/policiesWithoutExport"
+    },
+    "k10InfraVolumes": {
+      "$ref": "#/$defs/k10InfraVolumes"
+    },
+    "storageRepositories": {
+      "$ref": "#/$defs/storageRepositories"
+    },
+    "retentionAnalysis": {
+      "$ref": "#/$defs/retentionAnalysis"
+    },
+    "collectionFlags": {
+      "$ref": "#/$defs/collectionFlags"
+    },
+    "immutabilitySignal": {
+      "description": "True when an immutable location profile was detected.",
+      "type": "boolean"
+    },
+    "immutabilityDays": {
+      "description": "Immutability period of the profiles, in days (0 when none).",
+      "type": "number"
+    },
+    "policies": {
+      "$ref": "#/$defs/policies"
+    },
+    "profiles": {
+      "$ref": "#/$defs/profiles"
+    }
+  },
+  "required": [
+    "kdlVersion",
+    "schemaVersion",
+    "platform",
+    "kastenVersion",
+    "kastenCompatibility",
+    "rbacLimited",
+    "policyCollection",
+    "license",
+    "health",
+    "multiCluster",
+    "disasterRecovery",
+    "policyPresets",
+    "kanister",
+    "transformSets",
+    "monitoring",
+    "virtualization",
+    "coverage",
+    "policyAnalysis",
+    "policyRunStats",
+    "k10Resources",
+    "catalog",
+    "orphanedRestorePoints",
+    "residualSnapshots",
+    "dataUsage",
+    "k10Configuration",
+    "k10Rbac",
+    "ransomwareReadiness",
+    "bestPractices",
+    "cluster",
+    "failedActionsTop5",
+    "stuckActions",
+    "namespaceProtectionStatus",
+    "restorePointsByNamespace",
+    "profileValidation",
+    "reportsPolicy",
+    "storageClasses",
+    "volumeSnapshotClasses",
+    "importPolicies",
+    "policiesWithoutExport",
+    "k10InfraVolumes",
+    "storageRepositories",
+    "retentionAnalysis",
+    "collectionFlags",
+    "immutabilitySignal",
+    "immutabilityDays",
+    "policies",
+    "profiles"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "count": {
+      "description": "Whole number: a counter or a measure published as an integer.",
+      "type": "integer"
+    },
+    "nullableBoolean": {
+      "description": "Three-state: true, false, or null for unknown.",
+      "type": [
+        "boolean",
+        "null"
+      ]
+    },
+    "nullableInteger": {
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "nullableNumber": {
+      "type": [
+        "number",
+        "null"
+      ]
+    },
+    "nullableString": {
+      "description": "null means unknown or not applicable, never an empty string.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "okOrNotAssessed": {
+      "description": "NOT_ASSESSED means the computation failed or a read was refused: the counts beside it are not a verified zero.",
+      "type": "string",
+      "enum": [
+        "OK",
+        "NOT_ASSESSED"
+      ]
+    },
+    "stringList": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "kastenCompatibility": {
+      "description": "Highest Kasten release this KDL build was validated against, and whether the cluster is newer.",
+      "type": "object",
+      "properties": {
+        "detectedMajorMinor": {
+          "$ref": "#/$defs/nullableString"
+        },
+        "newerThanValidated": {
+          "type": "boolean"
+        },
+        "validatedUpTo": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "detectedMajorMinor",
+        "newerThanValidated",
+        "validatedUpTo"
+      ],
+      "additionalProperties": false
+    },
+    "rbacLimited": {
+      "description": "Cluster reads the run was denied. Anything denied makes the dependent sections partial or NOT_ASSESSED.",
+      "type": "object",
+      "properties": {
+        "any": {
+          "type": "boolean"
+        },
+        "denied": {
+          "$ref": "#/$defs/stringList"
+        }
+      },
+      "required": [
+        "any",
+        "denied"
+      ],
+      "additionalProperties": false
+    },
+    "policyCollection": {
+      "description": "Which policies the run could see (cluster-wide, per namespace, or Kasten namespace only).",
+      "type": "object",
+      "properties": {
+        "k10Namespace": {
+          "type": "string"
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "cluster",
+            "per-namespace",
+            "k10-only"
+          ]
+        },
+        "namespaceSource": {
+          "type": "string",
+          "enum": [
+            "all-namespaces",
+            "namespaces",
+            "projects",
+            "none"
+          ]
+        },
+        "namespacesAttempted": {
+          "$ref": "#/$defs/nullableNumber"
+        },
+        "namespacesDenied": {
+          "$ref": "#/$defs/stringList"
+        },
+        "namespacesNotAttempted": {
+          "type": "number"
+        },
+        "namespacesRead": {
+          "$ref": "#/$defs/nullableNumber"
+        },
+        "partial": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "k10Namespace",
+        "mode",
+        "namespaceSource",
+        "namespacesAttempted",
+        "namespacesDenied",
+        "namespacesNotAttempted",
+        "namespacesRead",
+        "partial"
+      ],
+      "additionalProperties": false
+    },
+    "license": {
+      "description": "Kasten licence secrets and node consumption.",
+      "type": "object",
+      "properties": {
+        "licenses": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "customer": {
+                "type": "string"
+              },
+              "dateEnd": {
+                "type": "string"
+              },
+              "dateStart": {
+                "type": "string"
+              },
+              "daysRemaining": {
+                "$ref": "#/$defs/nullableNumber"
+              },
+              "features": {
+                "type": "string"
+              },
+              "id": {
+                "type": "string"
+              },
+              "nodes": {
+                "type": "string"
+              },
+              "product": {
+                "type": "string"
+              },
+              "secret": {
+                "type": "string"
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "VALID",
+                  "EXPIRED",
+                  "UNKNOWN"
+                ]
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "TRIAL",
+                  "STARTER",
+                  "ENTERPRISE"
+                ]
+              }
+            }
+          }
+        },
+        "nearestExpiry": {
+          "type": [
+            "null",
+            "object"
+          ],
+          "properties": {
+            "dateEnd": {
+              "type": "string"
+            },
+            "daysRemaining": {
+              "type": "number"
+            },
+            "secret": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "dateEnd",
+            "daysRemaining",
+            "secret"
+          ]
+        },
+        "nodeConsumption": {
+          "type": "object",
+          "properties": {
+            "assessed": {
+              "type": "boolean"
+            },
+            "current": {
+              "type": "number"
+            },
+            "limit": {
+              "type": [
+                "number",
+                "string"
+              ]
+            },
+            "paidLimit": {
+              "type": [
+                "number",
+                "string"
+              ]
+            },
+            "paidStatus": {
+              "type": "string",
+              "enum": [
+                "OK",
+                "NOT_ASSESSED",
+                "NO_PAID_LICENSE",
+                "EXCEEDS_PAID"
+              ]
+            },
+            "status": {
+              "type": "string",
+              "enum": [
+                "OK",
+                "NOT_ASSESSED",
+                "EXCEEDED"
+              ]
+            },
+            "trialInflating": {
+              "type": "boolean"
+            },
+            "trialPresent": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "assessed",
+            "current",
+            "limit",
+            "paidLimit",
+            "paidStatus",
+            "status",
+            "trialInflating",
+            "trialPresent"
+          ]
+        },
+        "nodeLimitAggregate": {
+          "type": "object",
+          "properties": {
+            "fromPaidSecrets": {
+              "type": [
+                "number",
+                "string"
+              ]
+            },
+            "fromReportCR": {
+              "type": [
+                "number",
+                "null",
+                "string"
+              ]
+            },
+            "fromSecrets": {
+              "type": "number"
+            },
+            "hasUnlimited": {
+              "type": "boolean"
+            },
+            "mismatch": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "fromPaidSecrets",
+            "fromReportCR",
+            "fromSecrets",
+            "hasUnlimited",
+            "mismatch"
+          ]
+        },
+        "parseableCount": {
+          "$ref": "#/$defs/count"
+        },
+        "secretCount": {
+          "$ref": "#/$defs/count"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "NOT_FOUND",
+            "UNPARSEABLE",
+            "PRESENT",
+            "ERROR"
+          ]
+        },
+        "unparseable": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "secret": {
+                "type": "string"
+              },
+              "reason": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "secret",
+              "reason"
+            ]
+          }
+        }
+      },
+      "required": [
+        "licenses",
+        "parseableCount",
+        "secretCount",
+        "status",
+        "unparseable"
+      ],
+      "additionalProperties": false
+    },
+    "health": {
+      "description": "Pods, action totals and restore-action counters.",
+      "type": "object",
+      "properties": {
+        "backups": {
+          "type": "object",
+          "properties": {
+            "backupActions": {
+              "type": "object",
+              "properties": {
+                "completed": {
+                  "$ref": "#/$defs/count"
+                },
+                "failed": {
+                  "$ref": "#/$defs/count"
+                },
+                "total": {
+                  "$ref": "#/$defs/count"
+                }
+              },
+              "required": [
+                "completed",
+                "failed",
+                "total"
+              ]
+            },
+            "completedActions": {
+              "type": "number"
+            },
+            "exportActions": {
+              "type": "object",
+              "properties": {
+                "completed": {
+                  "$ref": "#/$defs/count"
+                },
+                "failed": {
+                  "$ref": "#/$defs/count"
+                },
+                "total": {
+                  "$ref": "#/$defs/count"
+                }
+              },
+              "required": [
+                "completed",
+                "failed",
+                "total"
+              ]
+            },
+            "failedActions": {
+              "type": "number"
+            },
+            "finishedActions": {
+              "type": "number"
+            },
+            "restoreActions": {
+              "type": "object",
+              "properties": {
+                "completed": {
+                  "$ref": "#/$defs/count"
+                },
+                "failed": {
+                  "$ref": "#/$defs/count"
+                },
+                "other": {
+                  "$ref": "#/$defs/count"
+                },
+                "recent": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "name": {
+                        "type": "string"
+                      },
+                      "state": {
+                        "type": "string"
+                      },
+                      "targetNamespace": {
+                        "type": "string"
+                      },
+                      "timestamp": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                },
+                "running": {
+                  "$ref": "#/$defs/count"
+                },
+                "total": {
+                  "$ref": "#/$defs/count"
+                }
+              },
+              "required": [
+                "completed",
+                "failed",
+                "other",
+                "recent",
+                "running",
+                "total"
+              ]
+            },
+            "restorePoints": {
+              "type": "number"
+            },
+            "successRate": {
+              "type": "string"
+            },
+            "successRateNote": {
+              "type": "string"
+            },
+            "totalActions": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "backupActions",
+            "completedActions",
+            "exportActions",
+            "failedActions",
+            "finishedActions",
+            "restoreActions",
+            "restorePoints",
+            "successRate",
+            "successRateNote",
+            "totalActions"
+          ]
+        },
+        "pods": {
+          "type": "object",
+          "properties": {
+            "ready": {
+              "$ref": "#/$defs/count"
+            },
+            "running": {
+              "$ref": "#/$defs/count"
+            },
+            "total": {
+              "$ref": "#/$defs/count"
+            }
+          },
+          "required": [
+            "ready",
+            "running",
+            "total"
+          ]
+        }
+      },
+      "required": [
+        "backups",
+        "pods"
+      ],
+      "additionalProperties": false
+    },
+    "multiCluster": {
+      "description": "Kasten multi-cluster role.",
+      "type": "object",
+      "properties": {
+        "clusterCount": {
+          "$ref": "#/$defs/nullableInteger"
+        },
+        "clusterId": {
+          "$ref": "#/$defs/nullableString"
+        },
+        "primaryName": {
+          "$ref": "#/$defs/nullableString"
+        },
+        "role": {
+          "type": "string",
+          "enum": [
+            "none",
+            "primary",
+            "secondary"
+          ]
+        }
+      },
+      "required": [
+        "clusterCount",
+        "clusterId",
+        "primaryName",
+        "role"
+      ],
+      "additionalProperties": false
+    },
+    "disasterRecovery": {
+      "description": "Kasten Disaster Recovery policy state (Kasten DR / KDR).",
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "exportCatalogSnapshot": {
+          "$ref": "#/$defs/nullableBoolean"
+        },
+        "frequency": {
+          "type": "string"
+        },
+        "lastRunState": {
+          "type": "string"
+        },
+        "lastSuccessfulRun": {
+          "$ref": "#/$defs/nullableString"
+        },
+        "localCatalogSnapshot": {
+          "$ref": "#/$defs/nullableBoolean"
+        },
+        "mode": {
+          "type": "string"
+        },
+        "profile": {
+          "type": "string"
+        },
+        "quickMode": {
+          "$ref": "#/$defs/nullableBoolean"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "ENABLED",
+            "NOT_ENABLED",
+            "CONFIGURED_INCOMPLETE",
+            "CONFIGURED_NOT_HEALTHY"
+          ]
+        }
+      },
+      "required": [
+        "enabled",
+        "exportCatalogSnapshot",
+        "frequency",
+        "lastRunState",
+        "lastSuccessfulRun",
+        "localCatalogSnapshot",
+        "mode",
+        "profile",
+        "quickMode",
+        "status"
+      ],
+      "additionalProperties": false
+    },
+    "policyPresets": {
+      "description": "Policy presets.",
+      "type": "object",
+      "properties": {
+        "count": {
+          "$ref": "#/$defs/count"
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "frequency": {
+                "$ref": "#/$defs/nullableString"
+              },
+              "retention": {
+                "type": [
+                  "object",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "name"
+            ]
+          }
+        }
+      },
+      "required": [
+        "count",
+        "items"
+      ],
+      "additionalProperties": false
+    },
+    "kanister": {
+      "description": "Kanister blueprints and bindings.",
+      "type": "object",
+      "properties": {
+        "bindings": {
+          "type": "object",
+          "properties": {
+            "count": {
+              "$ref": "#/$defs/count"
+            },
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "namespace": {
+                    "type": "string"
+                  },
+                  "blueprint": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name",
+                  "namespace",
+                  "blueprint"
+                ]
+              }
+            }
+          },
+          "required": [
+            "count",
+            "items"
+          ]
+        },
+        "blueprints": {
+          "type": "object",
+          "properties": {
+            "count": {
+              "$ref": "#/$defs/count"
+            },
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "actions": {
+                    "$ref": "#/$defs/stringList"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "namespace": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          },
+          "required": [
+            "count",
+            "items"
+          ]
+        }
+      },
+      "required": [
+        "bindings",
+        "blueprints"
+      ],
+      "additionalProperties": false
+    },
+    "transformSets": {
+      "description": "TransformSets inventory.",
+      "type": "object",
+      "properties": {
+        "count": {
+          "$ref": "#/$defs/count"
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "transformCount": {
+                "$ref": "#/$defs/count"
+              }
+            },
+            "required": [
+              "name",
+              "transformCount"
+            ]
+          }
+        }
+      },
+      "required": [
+        "count",
+        "items"
+      ],
+      "additionalProperties": false
+    },
+    "monitoring": {
+      "description": "Prometheus and remote-write signals.",
+      "type": "object",
+      "properties": {
+        "prometheus": {
+          "type": "boolean"
+        },
+        "prometheusRemoteWrite": {
+          "type": "object",
+          "properties": {
+            "configSource": {
+              "$ref": "#/$defs/nullableString"
+            },
+            "enabled": {
+              "$ref": "#/$defs/nullableBoolean"
+            }
+          },
+          "required": [
+            "configSource",
+            "enabled"
+          ]
+        }
+      },
+      "required": [
+        "prometheus",
+        "prometheusRemoteWrite"
+      ],
+      "additionalProperties": false
+    },
+    "virtualization": {
+      "description": "Virtual machine platform, VM policies and VM protection.",
+      "type": "object",
+      "properties": {
+        "freezeConfiguration": {
+          "type": "object",
+          "properties": {
+            "timeout": {
+              "type": "string"
+            },
+            "vmsWithFreezeDisabled": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "timeout",
+            "vmsWithFreezeDisabled"
+          ]
+        },
+        "platform": {
+          "type": "string",
+          "enum": [
+            "None",
+            "KubeVirt",
+            "OpenShift Virtualization",
+            "SUSE Virtualization (Harvester)"
+          ]
+        },
+        "protection": {
+          "type": "object",
+          "properties": {
+            "coveredByNamespacePolicies": {
+              "type": "number"
+            },
+            "coveredByVmPolicies": {
+              "type": "number"
+            },
+            "explicitVmRefs": {
+              "type": "number"
+            },
+            "hasWildcardPatterns": {
+              "type": "boolean"
+            },
+            "note": {
+              "type": "string"
+            },
+            "protectedVMs": {
+              "type": "number"
+            },
+            "unprotectedVMs": {
+              "type": "number"
+            },
+            "unprotectedVmList": {
+              "$ref": "#/$defs/stringList"
+            }
+          },
+          "required": [
+            "coveredByNamespacePolicies",
+            "coveredByVmPolicies",
+            "explicitVmRefs",
+            "hasWildcardPatterns",
+            "note",
+            "protectedVMs",
+            "unprotectedVMs",
+            "unprotectedVmList"
+          ]
+        },
+        "snapshotConcurrency": {
+          "type": "string"
+        },
+        "totalVMs": {
+          "type": "number"
+        },
+        "version": {
+          "type": "string"
+        },
+        "vmPolicies": {
+          "type": "object",
+          "properties": {
+            "byLabelSelector": {
+              "type": "number"
+            },
+            "byRefSelector": {
+              "type": "number"
+            },
+            "count": {
+              "$ref": "#/$defs/count"
+            },
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "frequency": {
+                    "type": "string"
+                  },
+                  "actions": {
+                    "$ref": "#/$defs/stringList"
+                  },
+                  "vmRefs": {
+                    "$ref": "#/$defs/stringList"
+                  },
+                  "vmNamespaces": {
+                    "$ref": "#/$defs/stringList"
+                  },
+                  "vmLabels": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "string"
+                    }
+                  },
+                  "selectorKind": {
+                    "type": "string",
+                    "enum": [
+                      "byRef+byLabel",
+                      "byLabel",
+                      "byRef",
+                      "unknown"
+                    ]
+                  }
+                },
+                "required": [
+                  "name",
+                  "frequency",
+                  "actions",
+                  "vmRefs",
+                  "vmNamespaces",
+                  "vmLabels",
+                  "selectorKind"
+                ]
+              }
+            }
+          },
+          "required": [
+            "byLabelSelector",
+            "byRefSelector",
+            "count",
+            "items"
+          ]
+        },
+        "vmRestorePointConsistency": {
+          "type": "object",
+          "properties": {
+            "applicationConsistent": {
+              "type": "number"
+            },
+            "crashConsistent": {
+              "type": "number"
+            },
+            "total": {
+              "$ref": "#/$defs/count"
+            },
+            "unknown": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "applicationConsistent",
+            "crashConsistent",
+            "total",
+            "unknown"
+          ]
+        },
+        "vmRestorePoints": {
+          "type": "number"
+        },
+        "vms": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "namespace": {
+                "type": "string"
+              },
+              "status": {
+                "type": "string"
+              },
+              "ready": {
+                "type": "boolean"
+              },
+              "freezeDisabled": {
+                "type": "boolean"
+              },
+              "protected": {
+                "type": "boolean"
+              },
+              "protectedBy": {
+                "$ref": "#/$defs/stringList"
+              },
+              "protectionSource": {
+                "type": "string",
+                "enum": [
+                  "vm+namespace",
+                  "vm",
+                  "namespace",
+                  "none"
+                ]
+              }
+            },
+            "required": [
+              "name",
+              "namespace",
+              "status",
+              "ready",
+              "freezeDisabled",
+              "protected",
+              "protectedBy",
+              "protectionSource"
+            ]
+          }
+        },
+        "vmsRunning": {
+          "type": "number"
+        },
+        "vmsStopped": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "freezeConfiguration",
+        "platform",
+        "protection",
+        "snapshotConcurrency",
+        "totalVMs",
+        "version",
+        "vmPolicies",
+        "vmRestorePointConsistency",
+        "vmRestorePoints",
+        "vms",
+        "vmsRunning",
+        "vmsStopped"
+      ],
+      "additionalProperties": false
+    },
+    "coverage": {
+      "description": "Selector view of namespace protection (which namespaces policies target).",
+      "type": "object",
+      "properties": {
+        "hasCatchallPolicy": {
+          "type": "boolean"
+        },
+        "namespacesInventory": {
+          "type": "object",
+          "properties": {
+            "application": {
+              "$ref": "#/$defs/count"
+            },
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "isSystem": {
+                    "type": "boolean"
+                  },
+                  "labels": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "string"
+                    }
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                }
+              }
+            },
+            "system": {
+              "$ref": "#/$defs/count"
+            },
+            "total": {
+              "$ref": "#/$defs/count"
+            }
+          },
+          "required": [
+            "application",
+            "items",
+            "system",
+            "total"
+          ]
+        },
+        "note": {
+          "type": "string"
+        },
+        "policiesTargetingAllNamespaces": {
+          "type": "number"
+        },
+        "protection": {
+          "type": "object",
+          "properties": {
+            "nonStandardPatternCount": {
+              "$ref": "#/$defs/count"
+            },
+            "nonStandardPatterns": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "policy": {
+                    "type": "string"
+                  },
+                  "patterns": {
+                    "$ref": "#/$defs/stringList"
+                  }
+                },
+                "required": [
+                  "policy",
+                  "patterns"
+                ]
+              }
+            },
+            "policySetPartial": {
+              "type": "boolean"
+            },
+            "status": {
+              "$ref": "#/$defs/okOrNotAssessed"
+            },
+            "unresolvedPolicies": {
+              "$ref": "#/$defs/stringList"
+            },
+            "unresolvedPolicyCount": {
+              "$ref": "#/$defs/count"
+            }
+          },
+          "required": [
+            "nonStandardPatternCount",
+            "nonStandardPatterns",
+            "policySetPartial",
+            "status",
+            "unresolvedPolicies",
+            "unresolvedPolicyCount"
+          ]
+        },
+        "unprotectedBreakdown": {
+          "type": "object",
+          "properties": {
+            "actionable": {
+              "$ref": "#/$defs/count"
+            },
+            "actionableNamespaces": {
+              "$ref": "#/$defs/stringList"
+            },
+            "backedUpDespiteSelector": {
+              "type": "number"
+            },
+            "backedUpDespiteSelectorNamespaces": {
+              "$ref": "#/$defs/stringList"
+            },
+            "deliberatelyExcluded": {
+              "type": "number"
+            },
+            "excludedByHelm": {
+              "type": "number"
+            },
+            "excludedByPolicy": {
+              "type": "number"
+            },
+            "total": {
+              "$ref": "#/$defs/count"
+            }
+          },
+          "required": [
+            "actionable",
+            "actionableNamespaces",
+            "backedUpDespiteSelector",
+            "backedUpDespiteSelectorNamespaces",
+            "deliberatelyExcluded",
+            "excludedByHelm",
+            "excludedByPolicy",
+            "total"
+          ]
+        },
+        "unprotectedNamespaces": {
+          "type": "object",
+          "properties": {
+            "count": {
+              "$ref": "#/$defs/count"
+            },
+            "items": {
+              "$ref": "#/$defs/stringList"
+            }
+          },
+          "required": [
+            "count",
+            "items"
+          ]
+        }
+      },
+      "required": [
+        "hasCatchallPolicy",
+        "namespacesInventory",
+        "note",
+        "policiesTargetingAllNamespaces",
+        "protection",
+        "unprotectedBreakdown",
+        "unprotectedNamespaces"
+      ],
+      "additionalProperties": false
+    },
+    "policyAnalysis": {
+      "description": "Empty, unresolvable, redundant and dangling-reference policy findings.",
+      "type": "object",
+      "properties": {
+        "emptyPolicies": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "actions": {
+                "$ref": "#/$defs/stringList"
+              },
+              "displayName": {
+                "type": "string"
+              },
+              "effectiveCount": {
+                "$ref": "#/$defs/count"
+              },
+              "frequency": {
+                "type": [
+                  "null",
+                  "string"
+                ]
+              },
+              "isEmpty": {
+                "type": "boolean"
+              },
+              "name": {
+                "type": "string"
+              },
+              "namespace": {
+                "type": [
+                  "null",
+                  "string"
+                ]
+              },
+              "nonExistingReferences": {
+                "$ref": "#/$defs/stringList"
+              },
+              "paused": {
+                "$ref": "#/$defs/nullableBoolean"
+              },
+              "pausedReason": {
+                "type": "string"
+              },
+              "pausedState": {
+                "type": "string",
+                "enum": [
+                  "enabled",
+                  "paused",
+                  "unknown"
+                ]
+              },
+              "resolvable": {
+                "type": "boolean"
+              },
+              "scope": {
+                "type": "string",
+                "enum": [
+                  "namespace",
+                  "virtualMachine"
+                ]
+              },
+              "selectorKind": {
+                "type": "string",
+                "enum": [
+                  "",
+                  "catchall",
+                  "appScoped",
+                  "unrecognised",
+                  "matchNames",
+                  "matchLabels",
+                  "matchExpressions",
+                  "matchNames+matchLabels",
+                  "matchNames+matchExpressions",
+                  "matchLabels+matchExpressions",
+                  "matchNames+matchLabels+matchExpressions"
+                ]
+              },
+              "targetedCount": {
+                "$ref": "#/$defs/count"
+              },
+              "targetedNamespaces": {
+                "$ref": "#/$defs/stringList"
+              }
+            }
+          }
+        },
+        "note": {
+          "type": "string"
+        },
+        "policiesWithNonExistingReferences": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "actions": {
+                "$ref": "#/$defs/stringList"
+              },
+              "displayName": {
+                "type": "string"
+              },
+              "effectiveCount": {
+                "$ref": "#/$defs/count"
+              },
+              "frequency": {
+                "$ref": "#/$defs/nullableString"
+              },
+              "isEmpty": {
+                "type": "boolean"
+              },
+              "name": {
+                "type": "string"
+              },
+              "namespace": {
+                "$ref": "#/$defs/nullableString"
+              },
+              "nonExistingReferences": {
+                "$ref": "#/$defs/stringList"
+              },
+              "paused": {
+                "$ref": "#/$defs/nullableBoolean"
+              },
+              "pausedReason": {
+                "$ref": "#/$defs/nullableString"
+              },
+              "pausedState": {
+                "type": "string",
+                "enum": [
+                  "enabled",
+                  "paused",
+                  "unknown"
+                ]
+              },
+              "resolvable": {
+                "type": "boolean"
+              },
+              "scope": {
+                "type": "string",
+                "enum": [
+                  "namespace",
+                  "virtualMachine"
+                ]
+              },
+              "selectorKind": {
+                "type": "string",
+                "enum": [
+                  "",
+                  "catchall",
+                  "appScoped",
+                  "unrecognised",
+                  "matchNames",
+                  "matchLabels",
+                  "matchExpressions",
+                  "matchNames+matchLabels",
+                  "matchNames+matchExpressions",
+                  "matchLabels+matchExpressions",
+                  "matchNames+matchLabels+matchExpressions"
+                ]
+              },
+              "targetedCount": {
+                "$ref": "#/$defs/count"
+              },
+              "targetedNamespaces": {
+                "$ref": "#/$defs/stringList"
+              }
+            }
+          }
+        },
+        "redundantPairs": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "involvesCatchall": {
+                "type": "boolean"
+              },
+              "policies": {
+                "$ref": "#/$defs/stringList"
+              },
+              "policyDisplayNames": {
+                "$ref": "#/$defs/stringList"
+              },
+              "policyNamespaces": {
+                "$ref": "#/$defs/stringList"
+              },
+              "sameFrequency": {
+                "type": "boolean"
+              },
+              "scope": {
+                "type": "string"
+              },
+              "sharedActions": {
+                "$ref": "#/$defs/stringList"
+              },
+              "sharedNamespaceCount": {
+                "$ref": "#/$defs/count"
+              },
+              "sharedNamespaces": {
+                "$ref": "#/$defs/stringList"
+              }
+            }
+          }
+        },
+        "resolved": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "actions": {
+                "$ref": "#/$defs/stringList"
+              },
+              "displayName": {
+                "type": "string"
+              },
+              "effectiveCount": {
+                "$ref": "#/$defs/count"
+              },
+              "frequency": {
+                "type": [
+                  "null",
+                  "string"
+                ]
+              },
+              "isEmpty": {
+                "type": "boolean"
+              },
+              "name": {
+                "type": "string"
+              },
+              "namespace": {
+                "type": [
+                  "null",
+                  "string"
+                ]
+              },
+              "nonExistingReferences": {
+                "$ref": "#/$defs/stringList"
+              },
+              "paused": {
+                "type": [
+                  "null",
+                  "boolean"
+                ]
+              },
+              "pausedReason": {
+                "type": [
+                  "null",
+                  "string"
+                ]
+              },
+              "pausedState": {
+                "type": "string",
+                "enum": [
+                  "enabled",
+                  "paused",
+                  "unknown"
+                ]
+              },
+              "resolvable": {
+                "type": "boolean"
+              },
+              "scope": {
+                "type": "string",
+                "enum": [
+                  "namespace",
+                  "virtualMachine"
+                ]
+              },
+              "selectorKind": {
+                "type": "string",
+                "enum": [
+                  "",
+                  "catchall",
+                  "appScoped",
+                  "unrecognised",
+                  "matchNames",
+                  "matchLabels",
+                  "matchExpressions",
+                  "matchNames+matchLabels",
+                  "matchNames+matchExpressions",
+                  "matchLabels+matchExpressions",
+                  "matchNames+matchLabels+matchExpressions"
+                ]
+              },
+              "targetedCount": {
+                "$ref": "#/$defs/count"
+              },
+              "targetedNamespaces": {
+                "$ref": "#/$defs/stringList"
+              }
+            }
+          }
+        },
+        "summary": {
+          "type": "object",
+          "properties": {
+            "emptyCount": {
+              "$ref": "#/$defs/count"
+            },
+            "enabledCount": {
+              "$ref": "#/$defs/count"
+            },
+            "pausedCount": {
+              "$ref": "#/$defs/count"
+            },
+            "pausedSchemaStatus": {
+              "type": "string",
+              "enum": [
+                "schema_confirmed",
+                "schema_absent"
+              ]
+            },
+            "pausedStateUnknownCount": {
+              "$ref": "#/$defs/count"
+            },
+            "redundantPairCount": {
+              "$ref": "#/$defs/count"
+            },
+            "redundantPairsGenuine": {
+              "type": "number"
+            },
+            "redundantPairsWithCatchall": {
+              "type": "number"
+            },
+            "totalPolicies": {
+              "type": "number"
+            },
+            "unresolvableCount": {
+              "$ref": "#/$defs/count"
+            },
+            "withNonExistingNsCount": {
+              "$ref": "#/$defs/count"
+            }
+          },
+          "required": [
+            "emptyCount",
+            "enabledCount",
+            "pausedCount",
+            "pausedSchemaStatus",
+            "pausedStateUnknownCount",
+            "redundantPairCount",
+            "redundantPairsGenuine",
+            "redundantPairsWithCatchall",
+            "totalPolicies",
+            "unresolvableCount",
+            "withNonExistingNsCount"
+          ]
+        },
+        "unresolvablePolicies": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "actions": {
+                "$ref": "#/$defs/stringList"
+              },
+              "displayName": {
+                "type": "string"
+              },
+              "effectiveCount": {
+                "$ref": "#/$defs/count"
+              },
+              "frequency": {
+                "type": [
+                  "null",
+                  "string"
+                ]
+              },
+              "isEmpty": {
+                "type": "boolean"
+              },
+              "name": {
+                "type": "string"
+              },
+              "namespace": {
+                "type": [
+                  "null",
+                  "string"
+                ]
+              },
+              "nonExistingReferences": {
+                "$ref": "#/$defs/stringList"
+              },
+              "paused": {
+                "type": [
+                  "null",
+                  "boolean"
+                ]
+              },
+              "pausedReason": {
+                "type": [
+                  "null",
+                  "string"
+                ]
+              },
+              "pausedState": {
+                "type": "string",
+                "enum": [
+                  "enabled",
+                  "paused",
+                  "unknown"
+                ]
+              },
+              "resolvable": {
+                "type": "boolean"
+              },
+              "scope": {
+                "type": "string",
+                "enum": [
+                  "namespace",
+                  "virtualMachine"
+                ]
+              },
+              "selectorKind": {
+                "type": "string",
+                "enum": [
+                  "",
+                  "catchall",
+                  "appScoped",
+                  "unrecognised",
+                  "matchNames",
+                  "matchLabels",
+                  "matchExpressions",
+                  "matchNames+matchLabels",
+                  "matchNames+matchExpressions",
+                  "matchLabels+matchExpressions",
+                  "matchNames+matchLabels+matchExpressions"
+                ]
+              },
+              "targetedCount": {
+                "$ref": "#/$defs/count"
+              },
+              "targetedNamespaces": {
+                "$ref": "#/$defs/stringList"
+              }
+            }
+          }
+        }
+      },
+      "required": [
+        "emptyPolicies",
+        "note",
+        "policiesWithNonExistingReferences",
+        "redundantPairs",
+        "resolved",
+        "summary",
+        "unresolvablePolicies"
+      ],
+      "additionalProperties": false
+    },
+    "policyRunStats": {
+      "description": "Last runs, durations, phase breakdown and effective RPO per policy.",
+      "type": "object",
+      "properties": {
+        "averageDuration": {
+          "type": "object",
+          "properties": {
+            "max": {
+              "type": "number"
+            },
+            "min": {
+              "type": "number"
+            },
+            "note": {
+              "type": "string"
+            },
+            "sampleCount": {
+              "$ref": "#/$defs/count"
+            },
+            "scope": {
+              "type": "string"
+            },
+            "scopedPolicyCount": {
+              "$ref": "#/$defs/count"
+            },
+            "seconds": {
+              "type": "number"
+            },
+            "systemExcludedCount": {
+              "$ref": "#/$defs/count"
+            },
+            "unknownAttributionCount": {
+              "$ref": "#/$defs/count"
+            }
+          },
+          "required": [
+            "max",
+            "min",
+            "note",
+            "sampleCount",
+            "scope",
+            "scopedPolicyCount",
+            "seconds",
+            "systemExcludedCount",
+            "unknownAttributionCount"
+          ]
+        },
+        "effectiveRpo": {
+          "type": "object",
+          "properties": {
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "displayName": {
+                    "type": "string"
+                  },
+                  "drift": {
+                    "type": [
+                      "null",
+                      "boolean"
+                    ]
+                  },
+                  "frequencyDeclared": {
+                    "type": [
+                      "null",
+                      "string"
+                    ]
+                  },
+                  "frequencyTheoreticalSeconds": {
+                    "$ref": "#/$defs/nullableNumber"
+                  },
+                  "max": {
+                    "$ref": "#/$defs/nullableNumber"
+                  },
+                  "median": {
+                    "$ref": "#/$defs/nullableNumber"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "namespace": {
+                    "type": [
+                      "null",
+                      "string"
+                    ]
+                  },
+                  "paused": {
+                    "type": [
+                      "null",
+                      "boolean"
+                    ]
+                  },
+                  "pausedReason": {
+                    "type": [
+                      "null",
+                      "string"
+                    ]
+                  },
+                  "pausedState": {
+                    "type": "string",
+                    "enum": [
+                      "enabled",
+                      "paused",
+                      "unknown"
+                    ]
+                  },
+                  "samples": {
+                    "$ref": "#/$defs/count"
+                  }
+                }
+              }
+            },
+            "summary": {
+              "type": "object",
+              "properties": {
+                "driftThreshold": {
+                  "type": "string"
+                },
+                "inDrift": {
+                  "type": "number"
+                },
+                "note": {
+                  "type": "string"
+                },
+                "paused": {
+                  "type": "number"
+                },
+                "pausedSchemaStatus": {
+                  "type": "string",
+                  "enum": [
+                    "schema_confirmed",
+                    "schema_absent"
+                  ]
+                },
+                "totalPolicies": {
+                  "type": "number"
+                },
+                "window": {
+                  "type": "string"
+                },
+                "withEnoughSamples": {
+                  "type": "number"
+                },
+                "withKnownFrequency": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "driftThreshold",
+                "inDrift",
+                "note",
+                "paused",
+                "pausedSchemaStatus",
+                "totalPolicies",
+                "window",
+                "withEnoughSamples",
+                "withKnownFrequency"
+              ]
+            }
+          },
+          "required": [
+            "items",
+            "summary"
+          ]
+        },
+        "lastRuns": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "displayName": {
+                "type": "string"
+              },
+              "lastRun": {
+                "type": [
+                  "null",
+                  "object"
+                ],
+                "properties": {
+                  "duration": {
+                    "$ref": "#/$defs/nullableNumber"
+                  },
+                  "error": {
+                    "type": [
+                      "null",
+                      "string"
+                    ]
+                  },
+                  "state": {
+                    "type": "string"
+                  },
+                  "timestamp": {
+                    "type": "string"
+                  }
+                }
+              },
+              "name": {
+                "type": "string"
+              },
+              "namespace": {
+                "type": [
+                  "null",
+                  "string"
+                ]
+              }
+            }
+          }
+        },
+        "phaseBreakdown": {
+          "type": "object",
+          "properties": {
+            "byPolicy": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "displayName": {
+                    "type": "string"
+                  },
+                  "export": {
+                    "type": "object",
+                    "properties": {
+                      "avg": {
+                        "$ref": "#/$defs/nullableNumber"
+                      },
+                      "max": {
+                        "$ref": "#/$defs/nullableNumber"
+                      },
+                      "measuredCount": {
+                        "$ref": "#/$defs/count"
+                      },
+                      "min": {
+                        "$ref": "#/$defs/nullableNumber"
+                      },
+                      "notConfiguredCount": {
+                        "$ref": "#/$defs/count"
+                      },
+                      "unknownCount": {
+                        "$ref": "#/$defs/count"
+                      }
+                    }
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "namespace": {
+                    "type": [
+                      "null",
+                      "string"
+                    ]
+                  },
+                  "runCount": {
+                    "$ref": "#/$defs/count"
+                  },
+                  "snapshot": {
+                    "type": "object",
+                    "properties": {
+                      "avg": {
+                        "$ref": "#/$defs/nullableNumber"
+                      },
+                      "max": {
+                        "$ref": "#/$defs/nullableNumber"
+                      },
+                      "measuredCount": {
+                        "$ref": "#/$defs/count"
+                      },
+                      "min": {
+                        "$ref": "#/$defs/nullableNumber"
+                      },
+                      "unknownCount": {
+                        "$ref": "#/$defs/count"
+                      }
+                    }
+                  },
+                  "total": {
+                    "type": "object",
+                    "properties": {
+                      "avg": {
+                        "$ref": "#/$defs/nullableNumber"
+                      },
+                      "count": {
+                        "$ref": "#/$defs/count"
+                      },
+                      "max": {
+                        "$ref": "#/$defs/nullableNumber"
+                      },
+                      "min": {
+                        "$ref": "#/$defs/nullableNumber"
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            "durationMethod": {
+              "type": "string"
+            },
+            "note": {
+              "type": "string"
+            },
+            "overall": {
+              "type": "object",
+              "properties": {
+                "export": {
+                  "type": "object",
+                  "properties": {
+                    "avg": {
+                      "$ref": "#/$defs/nullableNumber"
+                    },
+                    "max": {
+                      "$ref": "#/$defs/nullableNumber"
+                    },
+                    "measuredCount": {
+                      "$ref": "#/$defs/count"
+                    },
+                    "min": {
+                      "$ref": "#/$defs/nullableNumber"
+                    },
+                    "notConfiguredCount": {
+                      "$ref": "#/$defs/count"
+                    },
+                    "unknownCount": {
+                      "$ref": "#/$defs/count"
+                    }
+                  },
+                  "required": [
+                    "avg",
+                    "max",
+                    "measuredCount",
+                    "min",
+                    "notConfiguredCount",
+                    "unknownCount"
+                  ]
+                },
+                "snapshot": {
+                  "type": "object",
+                  "properties": {
+                    "avg": {
+                      "$ref": "#/$defs/nullableNumber"
+                    },
+                    "max": {
+                      "$ref": "#/$defs/nullableNumber"
+                    },
+                    "measuredCount": {
+                      "$ref": "#/$defs/count"
+                    },
+                    "min": {
+                      "$ref": "#/$defs/nullableNumber"
+                    },
+                    "unknownCount": {
+                      "$ref": "#/$defs/count"
+                    }
+                  },
+                  "required": [
+                    "avg",
+                    "max",
+                    "measuredCount",
+                    "min",
+                    "unknownCount"
+                  ]
+                },
+                "total": {
+                  "type": "object",
+                  "properties": {
+                    "avg": {
+                      "$ref": "#/$defs/nullableNumber"
+                    },
+                    "count": {
+                      "$ref": "#/$defs/count"
+                    },
+                    "max": {
+                      "$ref": "#/$defs/nullableNumber"
+                    },
+                    "min": {
+                      "$ref": "#/$defs/nullableNumber"
+                    }
+                  },
+                  "required": [
+                    "avg",
+                    "count",
+                    "max",
+                    "min"
+                  ]
+                }
+              },
+              "required": [
+                "export",
+                "snapshot",
+                "total"
+              ]
+            },
+            "scope": {
+              "type": "string"
+            },
+            "scopedPolicyCount": {
+              "$ref": "#/$defs/count"
+            },
+            "systemExcludedCount": {
+              "$ref": "#/$defs/count"
+            },
+            "unknownAttributionCount": {
+              "$ref": "#/$defs/count"
+            },
+            "window": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "byPolicy",
+            "durationMethod",
+            "note",
+            "overall",
+            "scope",
+            "scopedPolicyCount",
+            "systemExcludedCount",
+            "unknownAttributionCount",
+            "window"
+          ]
+        }
+      },
+      "required": [
+        "averageDuration",
+        "effectiveRpo",
+        "lastRuns",
+        "phaseBreakdown"
+      ],
+      "additionalProperties": false
+    },
+    "k10Resources": {
+      "description": "Kasten pods, containers and deployments.",
+      "type": "object",
+      "properties": {
+        "deployments": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "available": {
+                "$ref": "#/$defs/count"
+              },
+              "name": {
+                "type": "string"
+              },
+              "ready": {
+                "$ref": "#/$defs/count"
+              },
+              "replicas": {
+                "$ref": "#/$defs/count"
+              }
+            }
+          }
+        },
+        "pods": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "component": {
+                "type": "string"
+              },
+              "containers": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "limits_cpu": {
+                      "type": "string"
+                    },
+                    "limits_mem": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "requests_cpu": {
+                      "type": "string"
+                    },
+                    "requests_mem": {
+                      "type": "string"
+                    }
+                  }
+                }
+              },
+              "name": {
+                "type": "string"
+              },
+              "status": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "summary": {
+          "type": "object",
+          "properties": {
+            "multiReplicaDeployments": {
+              "type": "number"
+            },
+            "totalContainers": {
+              "type": "number"
+            },
+            "totalDeployments": {
+              "type": "number"
+            },
+            "totalPods": {
+              "type": "number"
+            },
+            "withLimits": {
+              "type": "number"
+            },
+            "withoutLimits": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "multiReplicaDeployments",
+            "totalContainers",
+            "totalDeployments",
+            "totalPods",
+            "withLimits",
+            "withoutLimits"
+          ]
+        }
+      },
+      "required": [
+        "deployments",
+        "pods",
+        "summary"
+      ],
+      "additionalProperties": false
+    },
+    "catalog": {
+      "description": "Catalog volume size and free space.",
+      "type": "object",
+      "properties": {
+        "freeSpacePercent": {
+          "$ref": "#/$defs/nullableNumber"
+        },
+        "pvcName": {
+          "type": "string"
+        },
+        "size": {
+          "type": "string"
+        },
+        "usedPercent": {
+          "$ref": "#/$defs/nullableNumber"
+        }
+      },
+      "required": [
+        "freeSpacePercent",
+        "pvcName",
+        "size",
+        "usedPercent"
+      ],
+      "additionalProperties": false
+    },
+    "orphanedRestorePoints": {
+      "description": "RestorePoints and ClusterRestorePoints whose policy no longer exists.",
+      "type": "object",
+      "properties": {
+        "clusterRestorePointsListed": {
+          "type": "number"
+        },
+        "clusterRestorePointsRead": {
+          "type": "boolean"
+        },
+        "count": {
+          "$ref": "#/$defs/count"
+        },
+        "importedExcluded": {
+          "type": "number"
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "actions": {
+                "$ref": "#/$defs/stringList"
+              },
+              "attributedBy": {
+                "type": "string",
+                "enum": [
+                  "label",
+                  "actionName"
+                ]
+              },
+              "created": {
+                "$ref": "#/$defs/nullableString"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "RestorePoint",
+                  "ClusterRestorePoint"
+                ]
+              },
+              "name": {
+                "type": "string"
+              },
+              "namespace": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "OK",
+            "PARTIAL",
+            "NOT_ASSESSED"
+          ]
+        },
+        "unattributable": {
+          "type": "number"
+        },
+        "unverifiable": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "clusterRestorePointsListed",
+        "clusterRestorePointsRead",
+        "count",
+        "importedExcluded",
+        "items",
+        "status",
+        "unattributable",
+        "unverifiable"
+      ],
+      "additionalProperties": false
+    },
+    "residualSnapshots": {
+      "description": "Local snapshots (RestorePointContents) kept past the threshold, and the expiry overview.",
+      "type": "object",
+      "properties": {
+        "beyondThreshold": {
+          "type": "number"
+        },
+        "breakdown": {
+          "type": "object",
+          "properties": {
+            "k10Dr": {
+              "type": "number"
+            },
+            "manualExpired": {
+              "type": "number"
+            },
+            "manualExpires": {
+              "type": "number"
+            },
+            "manualExpiryUnknown": {
+              "type": "number"
+            },
+            "manualNoExpiry": {
+              "type": "number"
+            },
+            "onDemand": {
+              "type": "number"
+            },
+            "policyDeleted": {
+              "type": "number"
+            },
+            "policyOverRetention": {
+              "type": "number"
+            },
+            "policyRetained": {
+              "type": "number"
+            },
+            "policyRetentionUnknown": {
+              "type": "number"
+            },
+            "policyUnverifiable": {
+              "type": "number"
+            },
+            "unbound": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "k10Dr",
+            "manualExpired",
+            "manualExpires",
+            "manualExpiryUnknown",
+            "manualNoExpiry",
+            "onDemand",
+            "policyDeleted",
+            "policyOverRetention",
+            "policyRetained",
+            "policyRetentionUnknown",
+            "policyUnverifiable",
+            "unbound"
+          ]
+        },
+        "clusterRestorePointsListed": {
+          "type": "number"
+        },
+        "clusterRestorePointsRead": {
+          "type": "boolean"
+        },
+        "expiry": {
+          "type": "object",
+          "properties": {
+            "drPolicy": {
+              "type": "number"
+            },
+            "graceDays": {
+              "type": "number"
+            },
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "ageDays": {
+                    "$ref": "#/$defs/nullableNumber"
+                  },
+                  "appName": {
+                    "type": "string"
+                  },
+                  "appNamespace": {
+                    "type": "string"
+                  },
+                  "exported": {
+                    "type": "boolean"
+                  },
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "RestorePointContent",
+                      "ClusterRestorePoint"
+                    ]
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "policy": {
+                    "type": "string"
+                  }
+                }
+              }
+            },
+            "manualExpiryPassed": {
+              "type": "number"
+            },
+            "manualNoExpiration": {
+              "type": "number"
+            },
+            "manualNoExpirationExported": {
+              "type": "number"
+            },
+            "manualNoExpirationLocal": {
+              "type": "number"
+            },
+            "manualWithExpiry": {
+              "type": "number"
+            },
+            "scheduledNA": {
+              "type": "number"
+            },
+            "scheduledWithExpiry": {
+              "type": "number"
+            },
+            "status": {
+              "$ref": "#/$defs/okOrNotAssessed"
+            },
+            "total": {
+              "$ref": "#/$defs/count"
+            },
+            "unparseable": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "status"
+          ]
+        },
+        "imported": {
+          "type": "number"
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "ageDays": {
+                "$ref": "#/$defs/nullableNumber"
+              },
+              "appName": {
+                "type": "string"
+              },
+              "appNamespace": {
+                "type": "string"
+              },
+              "appType": {
+                "type": "string"
+              },
+              "expiresAt": {
+                "type": [
+                  "null",
+                  "string"
+                ]
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "RestorePointContent",
+                  "ClusterRestorePoint"
+                ]
+              },
+              "name": {
+                "type": "string"
+              },
+              "physicalSizeBytes": {
+                "$ref": "#/$defs/nullableInteger"
+              },
+              "policyName": {
+                "type": "string"
+              },
+              "policyNamespace": {
+                "type": "string"
+              },
+              "rank": {
+                "$ref": "#/$defs/count"
+              },
+              "reason": {
+                "type": "string"
+              },
+              "refTime": {
+                "$ref": "#/$defs/nullableString"
+              },
+              "retentionTotal": {
+                "$ref": "#/$defs/count"
+              },
+              "state": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "listed": {
+          "type": "number"
+        },
+        "localSnapshots": {
+          "type": "number"
+        },
+        "oldestUnretainedDays": {
+          "$ref": "#/$defs/nullableNumber"
+        },
+        "physicalSizeBytes": {
+          "$ref": "#/$defs/count"
+        },
+        "sizeUnknownCount": {
+          "$ref": "#/$defs/count"
+        },
+        "status": {
+          "$ref": "#/$defs/okOrNotAssessed"
+        },
+        "thresholdDays": {
+          "$ref": "#/$defs/count"
+        },
+        "unknownAge": {
+          "type": "number"
+        },
+        "unretained": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "beyondThreshold",
+        "breakdown",
+        "clusterRestorePointsListed",
+        "clusterRestorePointsRead",
+        "expiry",
+        "imported",
+        "items",
+        "listed",
+        "localSnapshots",
+        "oldestUnretainedDays",
+        "physicalSizeBytes",
+        "sizeUnknownCount",
+        "status",
+        "thresholdDays",
+        "unknownAge",
+        "unretained"
+      ],
+      "additionalProperties": false
+    },
+    "dataUsage": {
+      "description": "PVC capacity, snapshot data, export storage and deduplication.",
+      "type": "object",
+      "properties": {
+        "deduplication": {
+          "type": "object",
+          "properties": {
+            "display": {
+              "type": "string"
+            },
+            "ratio": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "display",
+            "ratio"
+          ]
+        },
+        "exportStorage": {
+          "type": "object",
+          "properties": {
+            "dataSource": {
+              "type": "string",
+              "enum": [
+                "none",
+                "reports"
+              ]
+            },
+            "display": {
+              "type": "string"
+            },
+            "logicalBytes": {
+              "$ref": "#/$defs/count"
+            },
+            "physicalBytes": {
+              "$ref": "#/$defs/count"
+            }
+          },
+          "required": [
+            "dataSource",
+            "display",
+            "logicalBytes",
+            "physicalBytes"
+          ]
+        },
+        "snapshotDataGi": {
+          "type": "number"
+        },
+        "totalCapacityGi": {
+          "type": "number"
+        },
+        "totalPvcs": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "deduplication",
+        "exportStorage",
+        "snapshotDataGi",
+        "totalCapacityGi",
+        "totalPvcs"
+      ],
+      "additionalProperties": false
+    },
+    "k10Configuration": {
+      "description": "Helm values and settings of the Kasten install.",
+      "type": "object",
+      "properties": {
+        "clusterName": {
+          "$ref": "#/$defs/nullableString"
+        },
+        "concurrencyLimiters": {
+          "type": "object",
+          "properties": {
+            "csiSnapshotsPerCluster": {
+              "type": "string"
+            },
+            "executorReplicas": {
+              "type": "string"
+            },
+            "executorThreads": {
+              "type": "string"
+            },
+            "genericVolumeBackupsPerCluster": {
+              "type": "string"
+            },
+            "snapshotExportsPerAction": {
+              "type": "string"
+            },
+            "snapshotExportsPerCluster": {
+              "type": "string"
+            },
+            "vmSnapshotsPerCluster": {
+              "type": "string"
+            },
+            "volumeRestoresPerAction": {
+              "type": "string"
+            },
+            "volumeRestoresPerCluster": {
+              "type": "string"
+            },
+            "volumeRetiresPerCluster": {
+              "type": "string"
+            },
+            "workloadRestoresPerAction": {
+              "type": "string"
+            },
+            "workloadSnapshotsPerAction": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "csiSnapshotsPerCluster",
+            "executorReplicas",
+            "executorThreads",
+            "genericVolumeBackupsPerCluster",
+            "snapshotExportsPerAction",
+            "snapshotExportsPerCluster",
+            "vmSnapshotsPerCluster",
+            "volumeRestoresPerAction",
+            "volumeRestoresPerCluster",
+            "volumeRetiresPerCluster",
+            "workloadRestoresPerAction",
+            "workloadSnapshotsPerAction"
+          ]
+        },
+        "dashboardAccess": {
+          "type": "object",
+          "properties": {
+            "host": {
+              "$ref": "#/$defs/nullableString"
+            },
+            "method": {
+              "type": "string",
+              "enum": [
+                "ClusterIP",
+                "Ingress",
+                "Route",
+                "External Gateway"
+              ]
+            }
+          },
+          "required": [
+            "host",
+            "method"
+          ]
+        },
+        "datastore": {
+          "type": "object",
+          "properties": {
+            "contentCacheSizeMB": {
+              "$ref": "#/$defs/nullableString"
+            },
+            "metadataCacheSizeMB": {
+              "$ref": "#/$defs/nullableString"
+            },
+            "parallelBlockDownloads": {
+              "type": "string"
+            },
+            "parallelBlockUploads": {
+              "type": "string"
+            },
+            "parallelDownloads": {
+              "type": "string"
+            },
+            "parallelUploads": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "contentCacheSizeMB",
+            "metadataCacheSizeMB",
+            "parallelBlockDownloads",
+            "parallelBlockUploads",
+            "parallelDownloads",
+            "parallelUploads"
+          ]
+        },
+        "excludedApps": {
+          "type": "object",
+          "properties": {
+            "count": {
+              "$ref": "#/$defs/count"
+            },
+            "items": {
+              "$ref": "#/$defs/stringList"
+            }
+          },
+          "required": [
+            "count",
+            "items"
+          ]
+        },
+        "features": {
+          "type": "object",
+          "properties": {
+            "gvbSidecarInjection": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "gvbSidecarInjection"
+          ]
+        },
+        "garbageCollector": {
+          "type": "object",
+          "properties": {
+            "daemonPeriod": {
+              "type": "string"
+            },
+            "keepMaxActions": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "daemonPeriod",
+            "keepMaxActions"
+          ]
+        },
+        "logLevel": {
+          "type": "string"
+        },
+        "nonDefaultSettings": {
+          "type": "object",
+          "properties": {
+            "count": {
+              "$ref": "#/$defs/count"
+            },
+            "items": {
+              "$ref": "#/$defs/nullableString"
+            }
+          },
+          "required": [
+            "count",
+            "items"
+          ]
+        },
+        "persistence": {
+          "type": "object",
+          "properties": {
+            "catalogSize": {
+              "type": "string"
+            },
+            "defaultSize": {
+              "type": "string"
+            },
+            "jobsSize": {
+              "type": "string"
+            },
+            "loggingSize": {
+              "type": "string"
+            },
+            "meteringSize": {
+              "type": "string"
+            },
+            "storageClass": {
+              "$ref": "#/$defs/nullableString"
+            }
+          },
+          "required": [
+            "catalogSize",
+            "defaultSize",
+            "jobsSize",
+            "loggingSize",
+            "meteringSize",
+            "storageClass"
+          ]
+        },
+        "policyExclusions": {
+          "type": "object",
+          "properties": {
+            "byPolicy": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "matchedNamespaces": {
+                    "$ref": "#/$defs/stringList"
+                  },
+                  "namespace": {
+                    "type": "string"
+                  },
+                  "patterns": {
+                    "$ref": "#/$defs/stringList"
+                  },
+                  "policy": {
+                    "type": "string"
+                  }
+                }
+              }
+            },
+            "count": {
+              "$ref": "#/$defs/count"
+            }
+          },
+          "required": [
+            "byPolicy",
+            "count"
+          ]
+        },
+        "security": {
+          "type": "object",
+          "properties": {
+            "auditLogging": {
+              "type": "object",
+              "properties": {
+                "enabled": {
+                  "type": "boolean"
+                },
+                "targets": {
+                  "$ref": "#/$defs/nullableString"
+                }
+              },
+              "required": [
+                "enabled",
+                "targets"
+              ]
+            },
+            "authentication": {
+              "type": "object",
+              "properties": {
+                "details": {
+                  "$ref": "#/$defs/nullableString"
+                },
+                "method": {
+                  "type": "string",
+                  "enum": [
+                    "none",
+                    "OIDC",
+                    "LDAP",
+                    "OpenShift OAuth",
+                    "Basic Auth",
+                    "Token"
+                  ]
+                }
+              },
+              "required": [
+                "details",
+                "method"
+              ]
+            },
+            "customCaCertificate": {
+              "$ref": "#/$defs/nullableString"
+            },
+            "encryption": {
+              "type": "object",
+              "properties": {
+                "details": {
+                  "$ref": "#/$defs/nullableString"
+                },
+                "provider": {
+                  "type": "string",
+                  "enum": [
+                    "none",
+                    "AWS KMS",
+                    "Azure Key Vault",
+                    "HashiCorp Vault"
+                  ]
+                }
+              },
+              "required": [
+                "details",
+                "provider"
+              ]
+            },
+            "fipsMode": {
+              "type": "boolean"
+            },
+            "networkPolicies": {
+              "type": "boolean"
+            },
+            "scc": {
+              "type": "boolean"
+            },
+            "securityContext": {
+              "type": "object",
+              "properties": {
+                "fsGroup": {
+                  "type": "string"
+                },
+                "runAsUser": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "fsGroup",
+                "runAsUser"
+              ]
+            },
+            "vap": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "auditLogging",
+            "authentication",
+            "customCaCertificate",
+            "encryption",
+            "fipsMode",
+            "networkPolicies",
+            "scc",
+            "securityContext",
+            "vap"
+          ]
+        },
+        "source": {
+          "type": "string",
+          "enum": [
+            "helm-cli",
+            "helm-secret",
+            "skipped",
+            "none"
+          ]
+        },
+        "timeouts": {
+          "type": "object",
+          "properties": {
+            "blueprintBackup": {
+              "type": "string"
+            },
+            "blueprintDelete": {
+              "type": "string"
+            },
+            "blueprintHooks": {
+              "type": "string"
+            },
+            "blueprintRestore": {
+              "type": "string"
+            },
+            "csiSnapshotCreation": {
+              "type": "string"
+            },
+            "csiSnapshotReady": {
+              "type": "string"
+            },
+            "jobWait": {
+              "type": "string"
+            },
+            "workerPodReady": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "blueprintBackup",
+            "blueprintDelete",
+            "blueprintHooks",
+            "blueprintRestore",
+            "csiSnapshotCreation",
+            "csiSnapshotReady",
+            "jobWait",
+            "workerPodReady"
+          ]
+        }
+      },
+      "required": [
+        "clusterName",
+        "concurrencyLimiters",
+        "dashboardAccess",
+        "datastore",
+        "excludedApps",
+        "features",
+        "garbageCollector",
+        "logLevel",
+        "nonDefaultSettings",
+        "persistence",
+        "policyExclusions",
+        "security",
+        "source",
+        "timeouts"
+      ],
+      "additionalProperties": false
+    },
+    "k10Rbac": {
+      "description": "Kasten roles, bindings and subjects.",
+      "type": "object",
+      "properties": {
+        "accessibility": {
+          "type": "object",
+          "properties": {
+            "clusterRoleBindings": {
+              "type": "boolean"
+            },
+            "clusterRoles": {
+              "type": "boolean"
+            },
+            "fullyAccessible": {
+              "type": "boolean"
+            },
+            "note": {
+              "type": "string"
+            },
+            "roleBindings": {
+              "type": "boolean"
+            },
+            "roles": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "clusterRoleBindings",
+            "clusterRoles",
+            "fullyAccessible",
+            "note",
+            "roleBindings",
+            "roles"
+          ]
+        },
+        "clusterRoleBindings": {
+          "type": "object",
+          "properties": {
+            "count": {
+              "$ref": "#/$defs/count"
+            },
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "roleRef": {
+                    "type": "string"
+                  },
+                  "subjects": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "namespace": {
+                          "type": [
+                            "null",
+                            "string"
+                          ]
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "required": [
+            "count",
+            "items"
+          ]
+        },
+        "clusterRoles": {
+          "type": "object",
+          "properties": {
+            "count": {
+              "$ref": "#/$defs/count"
+            },
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "defaultRbacObject": {
+                    "type": "boolean"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "resourcesAll": {
+                    "type": "boolean"
+                  },
+                  "rulesCount": {
+                    "$ref": "#/$defs/count"
+                  },
+                  "verbsAll": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          },
+          "required": [
+            "count",
+            "items"
+          ]
+        },
+        "roleBindings": {
+          "type": "object",
+          "properties": {
+            "count": {
+              "$ref": "#/$defs/count"
+            },
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "namespace": {
+                    "type": "string"
+                  },
+                  "roleRef": {
+                    "type": "string"
+                  },
+                  "subjects": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "namespace": {
+                          "type": [
+                            "null",
+                            "string"
+                          ]
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "required": [
+            "count",
+            "items"
+          ]
+        },
+        "roles": {
+          "type": "object",
+          "properties": {
+            "count": {
+              "$ref": "#/$defs/count"
+            },
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "namespace": {
+                    "type": "string"
+                  },
+                  "rulesCount": {
+                    "$ref": "#/$defs/count"
+                  }
+                }
+              }
+            }
+          },
+          "required": [
+            "count",
+            "items"
+          ]
+        },
+        "subjects": {
+          "type": "object",
+          "properties": {
+            "groups": {
+              "$ref": "#/$defs/count"
+            },
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "namespace": {
+                    "type": [
+                      "null",
+                      "string"
+                    ]
+                  }
+                }
+              }
+            },
+            "serviceAccounts": {
+              "$ref": "#/$defs/count"
+            },
+            "total": {
+              "$ref": "#/$defs/count"
+            },
+            "users": {
+              "$ref": "#/$defs/count"
+            }
+          },
+          "required": [
+            "groups",
+            "items",
+            "serviceAccounts",
+            "total",
+            "users"
+          ]
+        }
+      },
+      "required": [
+        "accessibility",
+        "clusterRoleBindings",
+        "clusterRoles",
+        "roleBindings",
+        "roles",
+        "subjects"
+      ],
+      "additionalProperties": false
+    },
+    "ransomwareReadiness": {
+      "description": "Score, grade and pillars of the ransomware readiness synthesis.",
+      "type": "object",
+      "properties": {
+        "biggestGap": {
+          "type": "object",
+          "properties": {
+            "pillar": {
+              "type": "string"
+            },
+            "pointsLost": {
+              "$ref": "#/$defs/count"
+            }
+          },
+          "required": [
+            "pillar",
+            "pointsLost"
+          ]
+        },
+        "grade": {
+          "type": "string",
+          "enum": [
+            "A",
+            "B",
+            "C",
+            "D",
+            "F"
+          ]
+        },
+        "gradeThresholds": {
+          "type": "object",
+          "properties": {
+            "A": {
+              "type": "string"
+            },
+            "B": {
+              "type": "string"
+            },
+            "C": {
+              "type": "string"
+            },
+            "D": {
+              "type": "string"
+            },
+            "F": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "A",
+            "B",
+            "C",
+            "D",
+            "F"
+          ]
+        },
+        "maxScore": {
+          "type": "number"
+        },
+        "note": {
+          "type": "string"
+        },
+        "pillars": {
+          "type": "object",
+          "properties": {
+            "auditLogging": {
+              "type": "object",
+              "properties": {
+                "evidence": {
+                  "type": "boolean"
+                },
+                "max": {
+                  "$ref": "#/$defs/count"
+                },
+                "score": {
+                  "$ref": "#/$defs/count"
+                }
+              },
+              "required": [
+                "evidence",
+                "max",
+                "score"
+              ]
+            },
+            "authentication": {
+              "type": "object",
+              "properties": {
+                "evidence": {
+                  "type": "boolean"
+                },
+                "max": {
+                  "$ref": "#/$defs/count"
+                },
+                "score": {
+                  "$ref": "#/$defs/count"
+                }
+              },
+              "required": [
+                "evidence",
+                "max",
+                "score"
+              ]
+            },
+            "disasterRecovery": {
+              "type": "object",
+              "properties": {
+                "evidence": {
+                  "type": "boolean"
+                },
+                "max": {
+                  "$ref": "#/$defs/count"
+                },
+                "score": {
+                  "$ref": "#/$defs/count"
+                }
+              },
+              "required": [
+                "evidence",
+                "max",
+                "score"
+              ]
+            },
+            "immutability": {
+              "type": "object",
+              "properties": {
+                "evidence": {
+                  "type": "boolean"
+                },
+                "max": {
+                  "$ref": "#/$defs/count"
+                },
+                "score": {
+                  "$ref": "#/$defs/count"
+                }
+              },
+              "required": [
+                "evidence",
+                "max",
+                "score"
+              ]
+            },
+            "kmsEncryption": {
+              "type": "object",
+              "properties": {
+                "evidence": {
+                  "type": "boolean"
+                },
+                "max": {
+                  "$ref": "#/$defs/count"
+                },
+                "score": {
+                  "$ref": "#/$defs/count"
+                }
+              },
+              "required": [
+                "evidence",
+                "max",
+                "score"
+              ]
+            },
+            "networkPolicies": {
+              "type": "object",
+              "properties": {
+                "evidence": {
+                  "type": "boolean"
+                },
+                "max": {
+                  "$ref": "#/$defs/count"
+                },
+                "score": {
+                  "$ref": "#/$defs/count"
+                }
+              },
+              "required": [
+                "evidence",
+                "max",
+                "score"
+              ]
+            },
+            "offClusterExport": {
+              "type": "object",
+              "properties": {
+                "assessed": {
+                  "type": "boolean"
+                },
+                "evidence": {
+                  "type": "boolean"
+                },
+                "max": {
+                  "$ref": "#/$defs/count"
+                },
+                "score": {
+                  "$ref": "#/$defs/count"
+                }
+              },
+              "required": [
+                "assessed",
+                "evidence",
+                "max",
+                "score"
+              ]
+            },
+            "tlsVerification": {
+              "type": "object",
+              "properties": {
+                "evidence": {
+                  "type": "boolean"
+                },
+                "max": {
+                  "$ref": "#/$defs/count"
+                },
+                "profilesSkippingTls": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "name": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                },
+                "score": {
+                  "$ref": "#/$defs/count"
+                }
+              },
+              "required": [
+                "evidence",
+                "max",
+                "profilesSkippingTls",
+                "score"
+              ]
+            }
+          },
+          "required": [
+            "auditLogging",
+            "authentication",
+            "disasterRecovery",
+            "immutability",
+            "kmsEncryption",
+            "networkPolicies",
+            "offClusterExport",
+            "tlsVerification"
+          ]
+        },
+        "score": {
+          "$ref": "#/$defs/count"
+        },
+        "scoreIsLowerBound": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "biggestGap",
+        "grade",
+        "gradeThresholds",
+        "maxScore",
+        "note",
+        "pillars",
+        "score",
+        "scoreIsLowerBound"
+      ],
+      "additionalProperties": false
+    },
+    "bestPractices": {
+      "description": "One status string per best-practice check; the value sets are per-check enums.",
+      "type": "object",
+      "properties": {
+        "auditLogging": {
+          "type": "string",
+          "enum": [
+            "ENABLED",
+            "NOT_ENABLED"
+          ]
+        },
+        "authentication": {
+          "type": "string",
+          "enum": [
+            "CONFIGURED",
+            "NOT_CONFIGURED"
+          ]
+        },
+        "clusterScopedResources": {
+          "type": "string",
+          "enum": [
+            "CONFIGURED",
+            "NOT_CONFIGURED",
+            "NOT_ASSESSED"
+          ]
+        },
+        "disasterRecovery": {
+          "type": "string",
+          "enum": [
+            "ENABLED",
+            "NOT_ENABLED",
+            "CONFIGURED_INCOMPLETE",
+            "CONFIGURED_NOT_HEALTHY"
+          ]
+        },
+        "encryption": {
+          "type": "string",
+          "enum": [
+            "CONFIGURED",
+            "NOT_CONFIGURED"
+          ]
+        },
+        "exportRetentionExplicit": {
+          "type": "string",
+          "enum": [
+            "OK",
+            "WARN",
+            "NOT_ASSESSED"
+          ]
+        },
+        "immutability": {
+          "type": "string",
+          "enum": [
+            "ENABLED",
+            "NOT_CONFIGURED"
+          ]
+        },
+        "k10InfraVolumeAccessMode": {
+          "type": "string",
+          "enum": [
+            "OK",
+            "WARN",
+            "NOT_ASSESSED"
+          ]
+        },
+        "monitoring": {
+          "type": "string",
+          "enum": [
+            "ENABLED",
+            "NOT_ENABLED"
+          ]
+        },
+        "namespaceProtection": {
+          "type": "string",
+          "enum": [
+            "COMPLETE",
+            "GAPS_DETECTED",
+            "NOT_ASSESSED"
+          ]
+        },
+        "policiesWithoutExport": {
+          "type": "string",
+          "enum": [
+            "OK",
+            "WARN",
+            "NOT_ASSESSED"
+          ]
+        },
+        "policyPresets": {
+          "type": "string",
+          "enum": [
+            "IN_USE",
+            "NOT_USED"
+          ]
+        },
+        "residualSnapshots": {
+          "type": "string",
+          "enum": [
+            "OK",
+            "PARTIAL",
+            "NOT_ASSESSED"
+          ]
+        },
+        "resourceLimits": {
+          "type": "string",
+          "enum": [
+            "CONFIGURED",
+            "PARTIAL"
+          ]
+        },
+        "snapshotRetentionHigh": {
+          "type": "string",
+          "enum": [
+            "OK",
+            "WARN",
+            "NOT_ASSESSED"
+          ]
+        },
+        "snapshotRetentionZero": {
+          "type": "string",
+          "enum": [
+            "OK",
+            "WARN",
+            "NOT_ASSESSED"
+          ]
+        },
+        "storageRepositoryMaintenance": {
+          "type": "string",
+          "enum": [
+            "OK",
+            "PARTIAL",
+            "FAILING",
+            "FAILING_INACTIVE",
+            "BLOCKED_DR_OWNERSHIP",
+            "DISABLED_BY_CONFIG",
+            "NOT_CONFIGURED",
+            "NOT_ASSESSED"
+          ]
+        },
+        "vmProtection": {
+          "type": "string",
+          "enum": [
+            "COMPLETE",
+            "N/A",
+            "NOT_ASSESSED",
+            "NOT_CONFIGURED",
+            "PARTIAL"
+          ]
+        },
+        "vmSnapshotConsistency": {
+          "type": "string",
+          "enum": [
+            "N/A",
+            "OK",
+            "WARN"
+          ]
+        }
+      },
+      "required": [
+        "auditLogging",
+        "authentication",
+        "clusterScopedResources",
+        "disasterRecovery",
+        "encryption",
+        "exportRetentionExplicit",
+        "immutability",
+        "k10InfraVolumeAccessMode",
+        "monitoring",
+        "namespaceProtection",
+        "policiesWithoutExport",
+        "policyPresets",
+        "residualSnapshots",
+        "resourceLimits",
+        "snapshotRetentionHigh",
+        "snapshotRetentionZero",
+        "storageRepositoryMaintenance",
+        "vmProtection",
+        "vmSnapshotConsistency"
+      ],
+      "additionalProperties": false
+    },
+    "cluster": {
+      "description": "Kubernetes version and distribution.",
+      "type": "object",
+      "properties": {
+        "distribution": {
+          "type": "string",
+          "enum": [
+            "Kubernetes",
+            "OpenShift",
+            "AKS",
+            "EKS",
+            "GKE",
+            "Harvester",
+            "K3s",
+            "Rancher/RKE"
+          ]
+        },
+        "kubernetesVersion": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "distribution",
+        "kubernetesVersion"
+      ],
+      "additionalProperties": false
+    },
+    "failedActionsTop5": {
+      "description": "The five most recent failed actions.",
+      "type": "object",
+      "properties": {
+        "count": {
+          "$ref": "#/$defs/count"
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "BackupAction",
+                  "ExportAction",
+                  "RestoreAction"
+                ]
+              },
+              "message": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "namespace": {
+                "type": "string"
+              },
+              "policy": {
+                "type": "string"
+              },
+              "timestamp": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "status": {
+          "$ref": "#/$defs/okOrNotAssessed"
+        },
+        "total": {
+          "$ref": "#/$defs/count"
+        }
+      },
+      "required": [
+        "count",
+        "items",
+        "status",
+        "total"
+      ],
+      "additionalProperties": false
+    },
+    "stuckActions": {
+      "description": "Actions Running past the threshold.",
+      "type": "object",
+      "properties": {
+        "count": {
+          "$ref": "#/$defs/count"
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "BackupAction",
+                  "ExportAction",
+                  "RestoreAction"
+                ]
+              },
+              "name": {
+                "type": "string"
+              },
+              "namespace": {
+                "type": "string"
+              },
+              "policy": {
+                "type": "string"
+              },
+              "timestamp": {
+                "type": "string"
+              },
+              "ageHours": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "kind",
+              "name",
+              "namespace",
+              "policy",
+              "timestamp",
+              "ageHours"
+            ]
+          }
+        },
+        "thresholdHours": {
+          "$ref": "#/$defs/count"
+        }
+      },
+      "required": [
+        "count",
+        "items",
+        "thresholdHours"
+      ],
+      "additionalProperties": false
+    },
+    "namespaceProtectionStatus": {
+      "description": "Proof view of protection: last successful backup per namespace.",
+      "type": "object",
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "backupAgeDays": {
+                "$ref": "#/$defs/nullableNumber"
+              },
+              "lastBackup": {
+                "type": [
+                  "null",
+                  "string"
+                ]
+              },
+              "lastExport": {
+                "type": [
+                  "null",
+                  "string"
+                ]
+              },
+              "lastRestore": {
+                "type": [
+                  "null",
+                  "string"
+                ]
+              },
+              "namespace": {
+                "type": "string"
+              },
+              "neverBackedUp": {
+                "type": "boolean"
+              },
+              "stale": {
+                "type": "boolean"
+              }
+            }
+          }
+        },
+        "neverBackedUp": {
+          "type": "number"
+        },
+        "note": {
+          "type": "string"
+        },
+        "stale": {
+          "$ref": "#/$defs/count"
+        },
+        "thresholdDays": {
+          "$ref": "#/$defs/count"
+        },
+        "total": {
+          "$ref": "#/$defs/count"
+        }
+      },
+      "required": [
+        "items",
+        "neverBackedUp",
+        "note",
+        "stale",
+        "thresholdDays",
+        "total"
+      ],
+      "additionalProperties": false
+    },
+    "restorePointsByNamespace": {
+      "description": "Top namespaces by restore point count.",
+      "type": "object",
+      "properties": {
+        "top5": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "count": {
+                "$ref": "#/$defs/count"
+              },
+              "namespace": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      },
+      "required": [
+        "top5"
+      ],
+      "additionalProperties": false
+    },
+    "profileValidation": {
+      "description": "Validation state of each location profile.",
+      "type": "object",
+      "properties": {
+        "failedCount": {
+          "$ref": "#/$defs/count"
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "error": {
+                "$ref": "#/$defs/nullableString"
+              },
+              "name": {
+                "type": "string"
+              },
+              "state": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      },
+      "required": [
+        "failedCount",
+        "items"
+      ],
+      "additionalProperties": false
+    },
+    "reportsPolicy": {
+      "description": "State of the k10-system-reports-policy.",
+      "type": "object",
+      "properties": {
+        "exists": {
+          "type": "boolean"
+        },
+        "frequency": {
+          "type": "string"
+        },
+        "lastRun": {
+          "type": "object",
+          "properties": {
+            "state": {
+              "type": "string"
+            },
+            "timestamp": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "state",
+            "timestamp"
+          ]
+        },
+        "note": {
+          "type": "string"
+        },
+        "reportActionsCount": {
+          "$ref": "#/$defs/count"
+        }
+      },
+      "required": [
+        "exists",
+        "frequency",
+        "lastRun",
+        "note",
+        "reportActionsCount"
+      ],
+      "additionalProperties": false
+    },
+    "storageClasses": {
+      "description": "StorageClasses.",
+      "type": "object",
+      "properties": {
+        "count": {
+          "$ref": "#/$defs/count"
+        },
+        "defaultCount": {
+          "$ref": "#/$defs/count"
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "bindingMode": {
+                "type": "string"
+              },
+              "expandable": {
+                "type": "boolean"
+              },
+              "isDefault": {
+                "type": "boolean"
+              },
+              "name": {
+                "type": "string"
+              },
+              "provisioner": {
+                "type": "string"
+              },
+              "reclaimPolicy": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "rbacAccessible": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "count",
+        "defaultCount",
+        "items",
+        "rbacAccessible"
+      ],
+      "additionalProperties": false
+    },
+    "volumeSnapshotClasses": {
+      "description": "VolumeSnapshotClasses and the CSI / in-tree provisioner classification.",
+      "type": "object",
+      "properties": {
+        "count": {
+          "$ref": "#/$defs/count"
+        },
+        "csiDriversWithoutVsc": {
+          "type": "object",
+          "properties": {
+            "count": {
+              "$ref": "#/$defs/count"
+            },
+            "drivers": {
+              "$ref": "#/$defs/stringList"
+            }
+          },
+          "required": [
+            "count",
+            "drivers"
+          ]
+        },
+        "defaultCount": {
+          "$ref": "#/$defs/count"
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "deletionPolicy": {
+                "type": "string"
+              },
+              "driver": {
+                "type": "string"
+              },
+              "isDefault": {
+                "type": "boolean"
+              },
+              "name": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "provisionerClassification": {
+          "type": "object",
+          "properties": {
+            "classificationSource": {
+              "type": "string",
+              "enum": [
+                "csidriver-api",
+                "name-heuristic"
+              ]
+            },
+            "inTree": {
+              "type": "object",
+              "properties": {
+                "count": {
+                  "$ref": "#/$defs/count"
+                },
+                "provisioners": {
+                  "$ref": "#/$defs/stringList"
+                }
+              },
+              "required": [
+                "count",
+                "provisioners"
+              ]
+            },
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "class": {
+                    "type": "string",
+                    "enum": [
+                      "csi",
+                      "inTree",
+                      "unknown"
+                    ]
+                  },
+                  "hasVsc": {
+                    "type": "boolean"
+                  },
+                  "provisioner": {
+                    "type": "string"
+                  },
+                  "storageClasses": {
+                    "$ref": "#/$defs/stringList"
+                  }
+                }
+              }
+            },
+            "unrecognised": {
+              "type": "object",
+              "properties": {
+                "count": {
+                  "$ref": "#/$defs/count"
+                },
+                "provisioners": {
+                  "$ref": "#/$defs/stringList"
+                }
+              },
+              "required": [
+                "count",
+                "provisioners"
+              ]
+            }
+          },
+          "required": [
+            "classificationSource",
+            "inTree",
+            "items",
+            "unrecognised"
+          ]
+        },
+        "rbacAccessible": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "count",
+        "csiDriversWithoutVsc",
+        "defaultCount",
+        "items",
+        "provisionerClassification",
+        "rbacAccessible"
+      ],
+      "additionalProperties": false
+    },
+    "importPolicies": {
+      "description": "Import policies.",
+      "type": "object",
+      "properties": {
+        "count": {
+          "$ref": "#/$defs/count"
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "frequency": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "namespace": {
+                "type": "string"
+              },
+              "profile": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      },
+      "required": [
+        "count",
+        "items"
+      ],
+      "additionalProperties": false
+    },
+    "policiesWithoutExport": {
+      "description": "Application policies with no export action.",
+      "type": "object",
+      "properties": {
+        "count": {
+          "$ref": "#/$defs/count"
+        },
+        "items": {
+          "$ref": "#/$defs/stringList"
+        }
+      },
+      "required": [
+        "count",
+        "items"
+      ],
+      "additionalProperties": false
+    },
+    "k10InfraVolumes": {
+      "description": "PVCs of the Kasten services and their access-mode findings.",
+      "type": "object",
+      "properties": {
+        "backendUnrecognisedCount": {
+          "$ref": "#/$defs/count"
+        },
+        "excluded": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "accessModes": {
+                "$ref": "#/$defs/stringList"
+              },
+              "storageClass": {
+                "$ref": "#/$defs/nullableString"
+              },
+              "origin": {
+                "type": "string"
+              },
+              "reason": {
+                "$ref": "#/$defs/nullableString"
+              }
+            },
+            "required": [
+              "name"
+            ]
+          }
+        },
+        "excludedCount": {
+          "$ref": "#/$defs/count"
+        },
+        "findings": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "accessModes": {
+                "$ref": "#/$defs/stringList"
+              },
+              "storageClass": {
+                "$ref": "#/$defs/nullableString"
+              },
+              "provisioner": {
+                "$ref": "#/$defs/nullableString"
+              },
+              "rwx": {
+                "type": "boolean"
+              },
+              "sharedFilesystemBackend": {
+                "$ref": "#/$defs/nullableBoolean"
+              },
+              "reasons": {
+                "$ref": "#/$defs/stringList"
+              }
+            },
+            "required": [
+              "name",
+              "reasons"
+            ]
+          }
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "accessModes": {
+                "$ref": "#/$defs/stringList"
+              },
+              "capacity": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "origin": {
+                "type": "string",
+                "enum": [
+                  "helm",
+                  "known-name"
+                ]
+              },
+              "phase": {
+                "type": "string"
+              },
+              "provisioner": {
+                "type": "string"
+              },
+              "rwx": {
+                "type": "boolean"
+              },
+              "sharedFilesystemBackend": {
+                "type": "boolean"
+              },
+              "storageClass": {
+                "type": "string"
+              },
+              "storageClassFromDefault": {
+                "type": "boolean"
+              },
+              "volumeMode": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "namespace": {
+          "type": "string"
+        },
+        "note": {
+          "type": "string"
+        },
+        "readWriteManyCount": {
+          "$ref": "#/$defs/count"
+        },
+        "scope": {
+          "type": "string",
+          "enum": [
+            "none",
+            "helm-release",
+            "helm-release+known-name",
+            "known-name"
+          ]
+        },
+        "scopeNote": {
+          "type": "string"
+        },
+        "sharedFilesystemCount": {
+          "$ref": "#/$defs/count"
+        },
+        "source": {
+          "type": "string",
+          "enum": [
+            "cluster-wide",
+            "namespace-scoped"
+          ]
+        },
+        "storageClassUnresolvedCount": {
+          "$ref": "#/$defs/count"
+        },
+        "total": {
+          "$ref": "#/$defs/count"
+        }
+      },
+      "required": [
+        "backendUnrecognisedCount",
+        "excluded",
+        "excludedCount",
+        "findings",
+        "items",
+        "namespace",
+        "note",
+        "readWriteManyCount",
+        "scope",
+        "scopeNote",
+        "sharedFilesystemCount",
+        "source",
+        "storageClassUnresolvedCount",
+        "total"
+      ],
+      "additionalProperties": false
+    },
+    "storageRepositories": {
+      "description": "Kopia repositories and the maintenance verdict.",
+      "type": "object",
+      "properties": {
+        "activeExpiringCount": {
+          "$ref": "#/$defs/count"
+        },
+        "activeFailingCount": {
+          "$ref": "#/$defs/count"
+        },
+        "activeNeverRanCount": {
+          "$ref": "#/$defs/count"
+        },
+        "activeRetainedCount": {
+          "$ref": "#/$defs/count"
+        },
+        "activeRetainedUncountedCount": {
+          "$ref": "#/$defs/count"
+        },
+        "activeUnverifiedCount": {
+          "$ref": "#/$defs/count"
+        },
+        "activeWrittenCount": {
+          "$ref": "#/$defs/count"
+        },
+        "ageUnknownCount": {
+          "$ref": "#/$defs/count"
+        },
+        "disabledCount": {
+          "$ref": "#/$defs/count"
+        },
+        "durationNote": {
+          "type": "string"
+        },
+        "estateStoredBytes": {
+          "$ref": "#/$defs/count"
+        },
+        "expiryArtifactsRead": {
+          "type": "number"
+        },
+        "expiryArtifactsRequested": {
+          "type": "number"
+        },
+        "failingCount": {
+          "$ref": "#/$defs/count"
+        },
+        "failingStaleCount": {
+          "$ref": "#/$defs/count"
+        },
+        "fullyAssessed": {
+          "type": "boolean"
+        },
+        "idleCount": {
+          "$ref": "#/$defs/count"
+        },
+        "idleStatusNote": {
+          "type": "string"
+        },
+        "idleStrandedCount": {
+          "$ref": "#/$defs/count"
+        },
+        "inactiveCount": {
+          "$ref": "#/$defs/count"
+        },
+        "inactiveThresholdDays": {
+          "type": "number"
+        },
+        "inactivityNote": {
+          "type": "string"
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "activeReason": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "enum": [
+                  "written",
+                  "undated",
+                  "retained",
+                  "retained-uncounted",
+                  "expiring",
+                  "unverified",
+                  null
+                ]
+              },
+              "appName": {
+                "type": "string"
+              },
+              "appNamespaceState": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "enum": [
+                  "live",
+                  "recreated",
+                  "absent",
+                  null
+                ]
+              },
+              "backgroundProcessTimeout": {
+                "$ref": "#/$defs/nullableString"
+              },
+              "backgroundProcessTimeoutSeconds": {
+                "$ref": "#/$defs/nullableNumber"
+              },
+              "categories": {
+                "$ref": "#/$defs/stringList"
+              },
+              "consecutiveFailures": {
+                "$ref": "#/$defs/nullableNumber"
+              },
+              "contentType": {
+                "type": "string"
+              },
+              "countZeroAfterWrite": {
+                "type": [
+                  "null",
+                  "boolean"
+                ]
+              },
+              "creationTimestamp": {
+                "type": "string"
+              },
+              "daysSinceCreation": {
+                "type": "number"
+              },
+              "daysSinceExitZeroSuccess": {
+                "$ref": "#/$defs/nullableNumber"
+              },
+              "daysSinceLastMaintenance": {
+                "$ref": "#/$defs/nullableNumber"
+              },
+              "daysSinceLastSuccess": {
+                "$ref": "#/$defs/nullableNumber"
+              },
+              "daysSinceLastWrite": {
+                "$ref": "#/$defs/nullableNumber"
+              },
+              "daysSinceProcedure": {
+                "$ref": "#/$defs/nullableNumber"
+              },
+              "daysSinceProcedureSuccess": {
+                "$ref": "#/$defs/nullableNumber"
+              },
+              "daysSinceStorageScan": {
+                "$ref": "#/$defs/nullableNumber"
+              },
+              "detailsAvailable": {
+                "type": "boolean"
+              },
+              "disableMaintenance": {
+                "type": "boolean"
+              },
+              "effectiveProcessTimeoutSeconds": {
+                "type": "number"
+              },
+              "evidenceConflict": {
+                "type": [
+                  "null",
+                  "boolean"
+                ]
+              },
+              "evidenceConflicts": {
+                "$ref": "#/$defs/stringList"
+              },
+              "exitZeroSuccessTime": {
+                "type": [
+                  "null",
+                  "string"
+                ]
+              },
+              "exitZeroUnsupportedCount": {
+                "$ref": "#/$defs/nullableInteger"
+              },
+              "expectedTaskCount": {
+                "$ref": "#/$defs/nullableInteger"
+              },
+              "expiringRestorePoints": {
+                "$ref": "#/$defs/nullableNumber"
+              },
+              "exportProfile": {
+                "type": [
+                  "null",
+                  "string"
+                ]
+              },
+              "failureCauseNote": {
+                "type": [
+                  "null",
+                  "string"
+                ]
+              },
+              "firstRunDue": {
+                "type": "boolean"
+              },
+              "fullIntervalSeconds": {
+                "$ref": "#/$defs/nullableNumber"
+              },
+              "fullMaintenanceEnabled": {
+                "type": [
+                  "null",
+                  "boolean"
+                ]
+              },
+              "fullMaintenanceNote": {
+                "type": [
+                  "null",
+                  "string"
+                ]
+              },
+              "gateNote": {
+                "type": [
+                  "null",
+                  "string"
+                ]
+              },
+              "gateReason": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "enum": [
+                  "count-zero",
+                  "no-restore-points",
+                  "profile-unreachable",
+                  "no-retainer",
+                  null
+                ]
+              },
+              "idleNote": {
+                "type": [
+                  "null",
+                  "string"
+                ]
+              },
+              "idleStranded": {
+                "type": [
+                  "null",
+                  "boolean"
+                ]
+              },
+              "importProfile": {
+                "type": [
+                  "null",
+                  "string"
+                ]
+              },
+              "inUseBytes": {
+                "$ref": "#/$defs/nullableInteger"
+              },
+              "inactive": {
+                "type": [
+                  "null",
+                  "boolean"
+                ]
+              },
+              "k10Parked": {
+                "type": [
+                  "null",
+                  "boolean"
+                ]
+              },
+              "k10RestartWontHelp": {
+                "type": [
+                  "null",
+                  "boolean"
+                ]
+              },
+              "k10SchedulerNote": {
+                "type": [
+                  "null",
+                  "string"
+                ]
+              },
+              "k10SchedulerPodType": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "enum": [
+                  "maintenance",
+                  "upgrade",
+                  "other",
+                  "scan",
+                  null
+                ]
+              },
+              "k10SchedulerState": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "enum": [
+                  "read-only",
+                  "blocked",
+                  "running",
+                  "maintenance-off",
+                  "scheduled",
+                  "parked",
+                  "dropped",
+                  null
+                ]
+              },
+              "k10TimerOverdueSeconds": {
+                "$ref": "#/$defs/nullableNumber"
+              },
+              "lastFullMaintenanceDurationHuman": {
+                "type": [
+                  "null",
+                  "string"
+                ]
+              },
+              "lastFullMaintenanceDurationSeconds": {
+                "$ref": "#/$defs/nullableNumber"
+              },
+              "lastFullMaintenanceTime": {
+                "type": [
+                  "null",
+                  "string"
+                ]
+              },
+              "lastRunComplete": {
+                "type": [
+                  "null",
+                  "boolean"
+                ]
+              },
+              "lastRunDurationHuman": {
+                "type": [
+                  "null",
+                  "string"
+                ]
+              },
+              "lastRunDurationSeconds": {
+                "$ref": "#/$defs/nullableNumber"
+              },
+              "lastRunEndTime": {
+                "type": [
+                  "null",
+                  "string"
+                ]
+              },
+              "lastRunError": {
+                "type": [
+                  "null",
+                  "string"
+                ]
+              },
+              "lastRunExitZero": {
+                "type": [
+                  "null",
+                  "boolean"
+                ]
+              },
+              "lastRunFailedTasks": {
+                "$ref": "#/$defs/stringList"
+              },
+              "lastRunInProgress": {
+                "type": "boolean"
+              },
+              "lastRunSpanHuman": {
+                "type": [
+                  "null",
+                  "string"
+                ]
+              },
+              "lastRunSpanSeconds": {
+                "$ref": "#/$defs/nullableNumber"
+              },
+              "lastRunSucceeded": {
+                "type": [
+                  "null",
+                  "boolean"
+                ]
+              },
+              "lastRunTaskCount": {
+                "$ref": "#/$defs/nullableInteger"
+              },
+              "lastRunTime": {
+                "type": [
+                  "null",
+                  "string"
+                ]
+              },
+              "lastRunUnfinishedTasks": {
+                "type": "number"
+              },
+              "lastSuccessAgeUnknown": {
+                "type": "boolean"
+              },
+              "lastSuccessfulMaintenanceTime": {
+                "type": [
+                  "null",
+                  "string"
+                ]
+              },
+              "lastWriteTime": {
+                "type": [
+                  "null",
+                  "string"
+                ]
+              },
+              "locationType": {
+                "type": "string"
+              },
+              "maintenanceAgeUnknown": {
+                "type": "boolean"
+              },
+              "maintenanceCommandEndTime": {
+                "type": [
+                  "null",
+                  "string"
+                ]
+              },
+              "maintenanceCommandStartTime": {
+                "type": [
+                  "null",
+                  "string"
+                ]
+              },
+              "maintenanceCommandSucceeded": {
+                "type": [
+                  "null",
+                  "boolean"
+                ]
+              },
+              "maintenanceFailureCause": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "enum": [
+                  "clock-skew",
+                  null
+                ]
+              },
+              "maintenanceInfoCause": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "enum": [
+                  "never-processed",
+                  "scans-only",
+                  "attempts-evicted",
+                  null
+                ]
+              },
+              "maintenanceInfoNote": {
+                "type": [
+                  "null",
+                  "string"
+                ]
+              },
+              "maintenancePodBlockedReason": {
+                "type": [
+                  "null",
+                  "string"
+                ]
+              },
+              "maintenancePodPhase": {
+                "type": [
+                  "null",
+                  "string"
+                ]
+              },
+              "maintenancePodPresent": {
+                "type": "boolean"
+              },
+              "maintenanceRunResultCount": {
+                "$ref": "#/$defs/nullableInteger"
+              },
+              "maintenanceRunning": {
+                "type": "boolean"
+              },
+              "maintenanceRunningSeconds": {
+                "$ref": "#/$defs/nullableNumber"
+              },
+              "maintenanceRunningSince": {
+                "type": [
+                  "null",
+                  "string"
+                ]
+              },
+              "missingTasks": {
+                "type": [
+                  "null",
+                  "array"
+                ],
+                "items": {
+                  "type": "string"
+                }
+              },
+              "name": {
+                "type": "string"
+              },
+              "namespace": {
+                "type": "string"
+              },
+              "neverWritten": {
+                "type": [
+                  "null",
+                  "boolean"
+                ]
+              },
+              "nextFullMaintenanceTime": {
+                "type": [
+                  "null",
+                  "string"
+                ]
+              },
+              "nextProcessTime": {
+                "type": [
+                  "null",
+                  "string"
+                ]
+              },
+              "nonK10Maintenance": {
+                "type": [
+                  "null",
+                  "boolean"
+                ]
+              },
+              "nonK10MaintenanceCorroborated": {
+                "$ref": "#/$defs/nullableBoolean"
+              },
+              "nonK10MaintenanceNote": {
+                "type": [
+                  "null",
+                  "string"
+                ]
+              },
+              "observedRunCount": {
+                "$ref": "#/$defs/count"
+              },
+              "orphanReason": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "enum": [
+                  "profile-deleted",
+                  "policy-deleted",
+                  "policy-stopped-exporting",
+                  "namespace-recreated",
+                  "namespace-deleted",
+                  null
+                ]
+              },
+              "orphaned": {
+                "type": [
+                  "null",
+                  "boolean"
+                ]
+              },
+              "overdueIntervals": {
+                "$ref": "#/$defs/nullableNumber"
+              },
+              "overdueSeconds": {
+                "$ref": "#/$defs/nullableNumber"
+              },
+              "overrideLocationProfile": {
+                "type": [
+                  "null",
+                  "string"
+                ]
+              },
+              "ownerPodRunning": {
+                "type": "boolean"
+              },
+              "ownerPolicyPaused": {
+                "type": [
+                  "null",
+                  "boolean"
+                ]
+              },
+              "ownerStopped": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "enum": [
+                  "deleted",
+                  "no-longer-exports",
+                  null
+                ]
+              },
+              "policyMissing": {
+                "type": [
+                  "null",
+                  "boolean"
+                ]
+              },
+              "policyName": {
+                "type": [
+                  "null",
+                  "string"
+                ]
+              },
+              "policyNamespace": {
+                "type": [
+                  "null",
+                  "string"
+                ]
+              },
+              "procedureAvailable": {
+                "type": "boolean"
+              },
+              "procedureConsecutiveFailures": {
+                "$ref": "#/$defs/nullableNumber"
+              },
+              "procedureEndTime": {
+                "type": [
+                  "null",
+                  "string"
+                ]
+              },
+              "procedureError": {
+                "type": [
+                  "null",
+                  "string"
+                ]
+              },
+              "procedureHistoryTruncated": {
+                "type": "boolean"
+              },
+              "procedureStartTime": {
+                "type": [
+                  "null",
+                  "string"
+                ]
+              },
+              "procedureSucceeded": {
+                "type": [
+                  "null",
+                  "boolean"
+                ]
+              },
+              "procedureSuccessTime": {
+                "type": [
+                  "null",
+                  "string"
+                ]
+              },
+              "processTimeoutIsDefault": {
+                "type": "boolean"
+              },
+              "profile": {
+                "type": "string"
+              },
+              "profileMismatch": {
+                "type": [
+                  "null",
+                  "boolean"
+                ]
+              },
+              "profileMissing": {
+                "type": [
+                  "null",
+                  "boolean"
+                ]
+              },
+              "profileNote": {
+                "type": [
+                  "null",
+                  "string"
+                ]
+              },
+              "quickCycleRunCount": {
+                "$ref": "#/$defs/count"
+              },
+              "quickIntervalSeconds": {
+                "$ref": "#/$defs/nullableNumber"
+              },
+              "quickMaintenanceEnabled": {
+                "type": [
+                  "null",
+                  "boolean"
+                ]
+              },
+              "quietReason": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "enum": [
+                  "dr-ownership-block",
+                  "maintenance-feature-off",
+                  "never-written",
+                  "count-zero",
+                  "no-restore-points",
+                  "profile-unreachable",
+                  "no-retainer",
+                  null
+                ]
+              },
+              "readOnly": {
+                "type": [
+                  "null",
+                  "boolean"
+                ]
+              },
+              "repositoryEmpty": {
+                "type": [
+                  "null",
+                  "boolean"
+                ]
+              },
+              "repositoryPods": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "annotation": {
+                      "type": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "phase": {
+                      "type": "string"
+                    },
+                    "type": {
+                      "type": "string"
+                    }
+                  }
+                }
+              },
+              "repositoryRole": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "enum": [
+                  "import",
+                  "export",
+                  null
+                ]
+              },
+              "restorePointRefs": {
+                "$ref": "#/$defs/nullableNumber"
+              },
+              "resultCorrelated": {
+                "type": [
+                  "null",
+                  "boolean"
+                ]
+              },
+              "resultsSinceWrite": {
+                "$ref": "#/$defs/nullableNumber"
+              },
+              "retainer": {
+                "type": [
+                  "null",
+                  "boolean"
+                ]
+              },
+              "retainerOnDemandPolicies": {
+                "$ref": "#/$defs/stringList"
+              },
+              "retainerPausedPolicies": {
+                "$ref": "#/$defs/stringList"
+              },
+              "retainerPolicies": {
+                "$ref": "#/$defs/stringList"
+              },
+              "rowNotes": {
+                "$ref": "#/$defs/stringList"
+              },
+              "runFailed": {
+                "type": [
+                  "null",
+                  "boolean"
+                ]
+              },
+              "severityGate": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "enum": [
+                  "quiet",
+                  "active",
+                  null
+                ]
+              },
+              "shortRuns": {
+                "type": [
+                  "null",
+                  "boolean"
+                ]
+              },
+              "shortRunsNote": {
+                "type": [
+                  "null",
+                  "string"
+                ]
+              },
+              "snapshotCount": {
+                "$ref": "#/$defs/nullableInteger"
+              },
+              "snapshotCountTime": {
+                "type": [
+                  "null",
+                  "string"
+                ]
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "OK",
+                  "STALE",
+                  "OVERDUE",
+                  "IDLE",
+                  "UNKNOWN",
+                  "NEVER_RAN",
+                  "FAILING",
+                  "FAILING_STALE",
+                  "DISABLED",
+                  "READ_ONLY"
+                ]
+              },
+              "statusLabel": {
+                "type": "string"
+              },
+              "statusLevel": {
+                "type": "string",
+                "enum": [
+                  "error",
+                  "warn",
+                  "info",
+                  "ok"
+                ]
+              },
+              "storageUsageTime": {
+                "type": [
+                  "null",
+                  "string"
+                ]
+              },
+              "storedBytes": {
+                "$ref": "#/$defs/nullableInteger"
+              },
+              "strandedBytes": {
+                "$ref": "#/$defs/nullableInteger"
+              },
+              "strandedSignal": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "enum": [
+                  "pure-garbage",
+                  "mostly-garbage",
+                  "index-garbage",
+                  "none",
+                  null
+                ]
+              },
+              "successAgeDays": {
+                "$ref": "#/$defs/nullableNumber"
+              },
+              "successEvidence": {
+                "type": "string",
+                "enum": [
+                  "both",
+                  "procedure",
+                  "tasks",
+                  "none"
+                ]
+              },
+              "successOnRecord": {
+                "type": "boolean"
+              },
+              "target": {
+                "type": "string"
+              },
+              "taskHistoryAvailable": {
+                "type": "boolean"
+              },
+              "tenFailuresSinceWrite": {
+                "type": [
+                  "null",
+                  "boolean"
+                ]
+              },
+              "timestampParseFailures": {
+                "type": "number"
+              },
+              "unusedBytes": {
+                "$ref": "#/$defs/nullableInteger"
+              }
+            }
+          }
+        },
+        "k10MaintenancePreconditions": {
+          "type": "object",
+          "properties": {
+            "backgroundMaintenanceFeature": {
+              "type": "object",
+              "properties": {
+                "checked": {
+                  "type": "boolean"
+                },
+                "configMapFound": {
+                  "type": [
+                    "null",
+                    "boolean"
+                  ]
+                },
+                "notCheckedReason": {
+                  "type": [
+                    "null",
+                    "string"
+                  ]
+                },
+                "present": {
+                  "type": [
+                    "null",
+                    "boolean"
+                  ]
+                },
+                "value": {
+                  "type": [
+                    "null",
+                    "string"
+                  ]
+                }
+              }
+            },
+            "drOwnershipBlock": {
+              "type": "object",
+              "properties": {
+                "ageDays": {
+                  "$ref": "#/$defs/nullableNumber"
+                },
+                "checked": {
+                  "type": "boolean"
+                },
+                "createdAt": {
+                  "type": [
+                    "null",
+                    "string"
+                  ]
+                },
+                "notCheckedReason": {
+                  "type": [
+                    "null",
+                    "string"
+                  ]
+                },
+                "present": {
+                  "type": [
+                    "null",
+                    "boolean"
+                  ]
+                }
+              }
+            }
+          },
+          "required": [
+            "backgroundMaintenanceFeature",
+            "drOwnershipBlock"
+          ]
+        },
+        "labelNote": {
+          "type": "string"
+        },
+        "listed": {
+          "type": "number"
+        },
+        "maintenanceThresholdDays": {
+          "type": "number"
+        },
+        "maintenanceTypeNote": {
+          "type": "string"
+        },
+        "neverRanCount": {
+          "$ref": "#/$defs/count"
+        },
+        "neverRanDueCount": {
+          "$ref": "#/$defs/count"
+        },
+        "neverRanNotDueCount": {
+          "$ref": "#/$defs/count"
+        },
+        "note": {
+          "type": "string"
+        },
+        "okCount": {
+          "$ref": "#/$defs/count"
+        },
+        "orphanedCount": {
+          "$ref": "#/$defs/count"
+        },
+        "orphanedNamespaceDeletedCount": {
+          "$ref": "#/$defs/count"
+        },
+        "orphanedNamespaceRecreatedCount": {
+          "$ref": "#/$defs/count"
+        },
+        "orphanedOwnerDeletedCount": {
+          "$ref": "#/$defs/count"
+        },
+        "orphanedStoppedExportingCount": {
+          "$ref": "#/$defs/count"
+        },
+        "overdueCount": {
+          "$ref": "#/$defs/count"
+        },
+        "preconditionsNote": {
+          "type": "string"
+        },
+        "profileMismatchCount": {
+          "$ref": "#/$defs/count"
+        },
+        "profileMismatchNote": {
+          "type": "string"
+        },
+        "quietCountZeroCount": {
+          "$ref": "#/$defs/count"
+        },
+        "quietDrOwnershipBlockCount": {
+          "$ref": "#/$defs/count"
+        },
+        "quietFailingCount": {
+          "$ref": "#/$defs/count"
+        },
+        "quietFailingIdleCount": {
+          "$ref": "#/$defs/count"
+        },
+        "quietFailingNeverWrittenCount": {
+          "$ref": "#/$defs/count"
+        },
+        "quietFailingOrphanCount": {
+          "$ref": "#/$defs/count"
+        },
+        "quietMaintenanceFeatureOffCount": {
+          "$ref": "#/$defs/count"
+        },
+        "quietNoRestorePointsCount": {
+          "$ref": "#/$defs/count"
+        },
+        "quietNoRetainerCount": {
+          "$ref": "#/$defs/count"
+        },
+        "quietProfileUnreachableCount": {
+          "$ref": "#/$defs/count"
+        },
+        "readNote": {
+          "type": "string"
+        },
+        "readOnlyCount": {
+          "$ref": "#/$defs/count"
+        },
+        "redactionNote": {
+          "type": "string"
+        },
+        "schedulerNote": {
+          "type": "string"
+        },
+        "severityGateNote": {
+          "type": "string"
+        },
+        "staleCount": {
+          "$ref": "#/$defs/count"
+        },
+        "strandedFloorBytes": {
+          "$ref": "#/$defs/count"
+        },
+        "summary": {
+          "type": "object",
+          "properties": {
+            "context": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "count": {
+                    "$ref": "#/$defs/count"
+                  },
+                  "key": {
+                    "type": "string"
+                  },
+                  "label": {
+                    "type": "string"
+                  },
+                  "level": {
+                    "type": "string"
+                  },
+                  "note": {
+                    "type": "string"
+                  },
+                  "parts": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "count": {
+                          "$ref": "#/$defs/count"
+                        },
+                        "key": {
+                          "type": "string"
+                        },
+                        "label": {
+                          "type": "string"
+                        },
+                        "level": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            "contextNote": {
+              "type": "string"
+            },
+            "message": {
+              "$ref": "#/$defs/nullableString"
+            },
+            "preconditionNotes": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "level": {
+                    "type": "string"
+                  },
+                  "text": {
+                    "type": "string"
+                  }
+                }
+              }
+            },
+            "status": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "count": {
+                    "$ref": "#/$defs/count"
+                  },
+                  "key": {
+                    "type": "string"
+                  },
+                  "label": {
+                    "type": "string"
+                  },
+                  "level": {
+                    "type": "string"
+                  }
+                }
+              }
+            },
+            "statusNote": {
+              "type": "string"
+            },
+            "total": {
+              "type": "object",
+              "properties": {
+                "label": {
+                  "type": "string"
+                },
+                "value": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "label",
+                "value"
+              ]
+            }
+          }
+        },
+        "total": {
+          "$ref": "#/$defs/count"
+        },
+        "unusedCount": {
+          "$ref": "#/$defs/count"
+        },
+        "unusedReadOnlyCount": {
+          "$ref": "#/$defs/count"
+        },
+        "verdictDetail": {
+          "type": "string"
+        },
+        "verdictGloss": {
+          "type": "string"
+        },
+        "verdictNote": {
+          "type": "string"
+        },
+        "verdictNotes": {
+          "$ref": "#/$defs/stringList"
+        }
+      },
+      "required": [
+        "activeExpiringCount",
+        "activeFailingCount",
+        "activeNeverRanCount",
+        "activeRetainedCount",
+        "activeRetainedUncountedCount",
+        "activeUnverifiedCount",
+        "activeWrittenCount",
+        "ageUnknownCount",
+        "disabledCount",
+        "durationNote",
+        "estateStoredBytes",
+        "expiryArtifactsRead",
+        "expiryArtifactsRequested",
+        "failingCount",
+        "failingStaleCount",
+        "fullyAssessed",
+        "idleCount",
+        "idleStatusNote",
+        "idleStrandedCount",
+        "inactiveCount",
+        "inactiveThresholdDays",
+        "inactivityNote",
+        "items",
+        "k10MaintenancePreconditions",
+        "labelNote",
+        "listed",
+        "maintenanceThresholdDays",
+        "maintenanceTypeNote",
+        "neverRanCount",
+        "neverRanDueCount",
+        "neverRanNotDueCount",
+        "note",
+        "okCount",
+        "orphanedCount",
+        "orphanedNamespaceDeletedCount",
+        "orphanedNamespaceRecreatedCount",
+        "orphanedOwnerDeletedCount",
+        "orphanedStoppedExportingCount",
+        "overdueCount",
+        "preconditionsNote",
+        "profileMismatchCount",
+        "profileMismatchNote",
+        "quietCountZeroCount",
+        "quietDrOwnershipBlockCount",
+        "quietFailingCount",
+        "quietFailingIdleCount",
+        "quietFailingNeverWrittenCount",
+        "quietFailingOrphanCount",
+        "quietMaintenanceFeatureOffCount",
+        "quietNoRestorePointsCount",
+        "quietNoRetainerCount",
+        "quietProfileUnreachableCount",
+        "readNote",
+        "readOnlyCount",
+        "redactionNote",
+        "schedulerNote",
+        "severityGateNote",
+        "staleCount",
+        "strandedFloorBytes",
+        "summary",
+        "total",
+        "unusedCount",
+        "unusedReadOnlyCount",
+        "verdictDetail",
+        "verdictGloss",
+        "verdictNote",
+        "verdictNotes"
+      ],
+      "additionalProperties": false
+    },
+    "retentionAnalysis": {
+      "description": "Snapshot and export retention findings.",
+      "type": "object",
+      "properties": {
+        "exportWithoutExplicitRetention": {
+          "type": "object",
+          "properties": {
+            "count": {
+              "$ref": "#/$defs/count"
+            },
+            "items": {
+              "$ref": "#/$defs/stringList"
+            },
+            "note": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "count",
+            "items",
+            "note"
+          ]
+        },
+        "snapshotRetentionHigh": {
+          "type": "object",
+          "properties": {
+            "count": {
+              "$ref": "#/$defs/count"
+            },
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "max": {
+                    "$ref": "#/$defs/count"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                }
+              }
+            },
+            "note": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "count",
+            "items",
+            "note"
+          ]
+        },
+        "snapshotRetentionZero": {
+          "type": "object",
+          "properties": {
+            "count": {
+              "$ref": "#/$defs/count"
+            },
+            "items": {
+              "$ref": "#/$defs/stringList"
+            },
+            "note": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "count",
+            "items",
+            "note"
+          ]
+        }
+      },
+      "required": [
+        "exportWithoutExplicitRetention",
+        "snapshotRetentionHigh",
+        "snapshotRetentionZero"
+      ],
+      "additionalProperties": false
+    },
+    "collectionFlags": {
+      "description": "Collection options that change what the report can say.",
+      "type": "object",
+      "properties": {
+        "skipHelm": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "skipHelm"
+      ],
+      "additionalProperties": false
+    },
+    "policies": {
+      "description": "Every policy read, with selector, retention and export view.",
+      "type": "object",
+      "properties": {
+        "additionalExport": {
+          "type": "object",
+          "properties": {
+            "count": {
+              "$ref": "#/$defs/count"
+            },
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "exportCount": {
+                    "$ref": "#/$defs/count"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "profiles": {
+                    "$ref": "#/$defs/stringList"
+                  }
+                }
+              }
+            },
+            "sameProfileTwice": {
+              "$ref": "#/$defs/stringList"
+            }
+          },
+          "required": [
+            "count",
+            "items",
+            "sameProfileTwice"
+          ]
+        },
+        "count": {
+          "$ref": "#/$defs/count"
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "actions": {
+                "$ref": "#/$defs/stringList"
+              },
+              "exportRetention": {
+                "type": [
+                  "null",
+                  "object"
+                ],
+                "properties": {
+                  "daily": {
+                    "type": "number"
+                  },
+                  "monthly": {
+                    "type": "number"
+                  },
+                  "weekly": {
+                    "type": "number"
+                  }
+                }
+              },
+              "exports": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "blockModeProfile": {
+                      "$ref": "#/$defs/nullableString"
+                    },
+                    "exportData": {
+                      "type": [
+                        "null",
+                        "boolean"
+                      ]
+                    },
+                    "frequency": {
+                      "type": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "profile": {
+                      "$ref": "#/$defs/nullableString"
+                    },
+                    "retention": {
+                      "type": [
+                        "null",
+                        "object"
+                      ],
+                      "properties": {
+                        "daily": {
+                          "type": "number"
+                        },
+                        "monthly": {
+                          "type": "number"
+                        },
+                        "weekly": {
+                          "type": "number"
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              "frequency": {
+                "$ref": "#/$defs/nullableString"
+              },
+              "name": {
+                "type": "string"
+              },
+              "namespace": {
+                "type": [
+                  "null",
+                  "string"
+                ]
+              },
+              "paused": {
+                "type": [
+                  "null",
+                  "boolean"
+                ]
+              },
+              "pausedReason": {
+                "type": [
+                  "null",
+                  "string"
+                ]
+              },
+              "pausedState": {
+                "type": "string",
+                "enum": [
+                  "enabled",
+                  "paused",
+                  "unknown"
+                ]
+              },
+              "presetRef": {
+                "$ref": "#/$defs/nullableString"
+              },
+              "retention": {
+                "type": "object",
+                "properties": {
+                  "daily": {
+                    "type": "number"
+                  },
+                  "monthly": {
+                    "type": "number"
+                  },
+                  "weekly": {
+                    "type": "number"
+                  },
+                  "yearly": {
+                    "type": "number"
+                  }
+                }
+              },
+              "scope": {
+                "type": "string",
+                "enum": [
+                  "namespace",
+                  "virtualMachine"
+                ]
+              },
+              "selector": {
+                "type": [
+                  "string",
+                  "object"
+                ],
+                "properties": {
+                  "matchExpressions": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "key": {
+                          "type": "string"
+                        },
+                        "operator": {
+                          "type": "string"
+                        },
+                        "values": {
+                          "$ref": "#/$defs/stringList"
+                        }
+                      }
+                    }
+                  },
+                  "matchLabels": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "string"
+                    }
+                  }
+                }
+              },
+              "subFrequency": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "days": {
+                    "type": "array",
+                    "items": {
+                      "type": "number"
+                    }
+                  },
+                  "hours": {
+                    "type": "array",
+                    "items": {
+                      "type": "number"
+                    }
+                  },
+                  "minutes": {
+                    "type": "array",
+                    "items": {
+                      "type": "number"
+                    }
+                  },
+                  "months": {
+                    "type": "array",
+                    "items": {
+                      "type": "number"
+                    }
+                  },
+                  "weekdays": {
+                    "type": "array",
+                    "items": {
+                      "type": "number"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "pausedCount": {
+          "$ref": "#/$defs/count"
+        },
+        "pausedSchemaStatus": {
+          "type": "string",
+          "enum": [
+            "schema_confirmed",
+            "schema_absent"
+          ]
+        },
+        "withExport": {
+          "type": "number"
+        },
+        "withPresets": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "additionalExport",
+        "count",
+        "items",
+        "pausedCount",
+        "pausedSchemaStatus",
+        "withExport",
+        "withPresets"
+      ],
+      "additionalProperties": false
+    },
+    "profiles": {
+      "description": "Location and infrastructure profiles.",
+      "type": "object",
+      "properties": {
+        "count": {
+          "$ref": "#/$defs/count"
+        },
+        "immutableCount": {
+          "$ref": "#/$defs/count"
+        },
+        "immutableCountTotal": {
+          "$ref": "#/$defs/count"
+        },
+        "infraCount": {
+          "$ref": "#/$defs/count"
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "backend": {
+                "type": "string"
+              },
+              "endpoint": {
+                "type": "string"
+              },
+              "locationType": {
+                "$ref": "#/$defs/nullableString"
+              },
+              "name": {
+                "type": "string"
+              },
+              "profileType": {
+                "type": "string",
+                "enum": [
+                  "location",
+                  "infrastructure",
+                  "undetermined"
+                ]
+              },
+              "protectionPeriod": {
+                "type": [
+                  "null",
+                  "string"
+                ]
+              },
+              "region": {
+                "type": "string"
+              },
+              "vbrImmutable": {
+                "type": "boolean"
+              },
+              "vbrRepoName": {
+                "$ref": "#/$defs/nullableString"
+              },
+              "vbrRepoType": {
+                "$ref": "#/$defs/nullableString"
+              }
+            }
+          }
+        },
+        "locationCount": {
+          "$ref": "#/$defs/count"
+        },
+        "undeterminedCount": {
+          "$ref": "#/$defs/count"
+        },
+        "vbrCount": {
+          "$ref": "#/$defs/count"
+        },
+        "vbrHardenedCount": {
+          "$ref": "#/$defs/count"
+        },
+        "veeamVaultCount": {
+          "$ref": "#/$defs/count"
+        }
+      },
+      "required": [
+        "count",
+        "immutableCount",
+        "immutableCountTotal",
+        "infraCount",
+        "items",
+        "locationCount",
+        "undeterminedCount",
+        "vbrCount",
+        "vbrHardenedCount",
+        "veeamVaultCount"
+      ],
+      "additionalProperties": false
+    }
+  }
+}
