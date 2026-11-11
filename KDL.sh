@@ -2267,7 +2267,21 @@ PROFILE_VALIDATION=$(_ep "$PROFILES_JSON" | jq -c '
   [.items[]? | {
     name: .metadata.name,
     state: (.status.validation // .status.state // "Unknown"),
-    error: (.status.error.message // .status.error.cause // null)
+    error: ( .status.error as $e
+      # Profile.status.error is `array of string` in the served 9.0.x OpenAPI schema;
+      # older releases wrote an object {message, cause}, and a bare string is
+      # tolerated. Reading `.status.error.message` on an array or a string makes jq
+      # fail, which dropped the WHOLE summary to [] and read 0 failed profiles.
+      | ( if ($e | type) == "array" then
+            ([$e[] | if type == "string" then .
+                     elif type == "object" then ((.message // .cause // "") | tostring)
+                     elif type == "null" then ""
+                     else tostring end
+              | select(length > 0)] | join("; "))
+          elif ($e | type) == "object" then (($e.message // $e.cause // "") | tostring)
+          elif ($e | type) == "string" then $e
+          else "" end )
+      | if . == "" then null else . end )
   }]
 ' 2>/dev/null || echo '[]')
 
