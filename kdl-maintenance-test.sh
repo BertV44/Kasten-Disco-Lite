@@ -341,17 +341,21 @@ run_one() {
   # 2. Colour, checked STATICALLY. A runtime check needs stdout to be a tty
   #    (colours are empty otherwise, which is exactly why a literal
   #    "033[0;33m" shipped unnoticed), and script(1) is not dependable in
-  #    every environment. So assert the cause instead: the sed replacements
-  #    must use the pre-expanded _SR_* variables, never ${COLOR_*}, which
-  #    sed does not interpret.
-  #    The colours are markers (@SR_RED@ and so on) that sed swaps for the
-  #    pre-expanded variables. There must be replacements to check, or this
-  #    would pass on nothing.
-  if grep -E '^ *-e "s/@SR_[A-Z]+@/' "$REPO/KDL.sh" | grep -q '\${COLOR_'; then
-    printf '      [TXT-FAIL] a status sed replacement uses ${COLOR_*}; sed does not expand \\033\n'; _tfail=1
+  #    every environment. So assert the cause instead: the terminal report is
+  #    a jq render of the JSON that emits colour MARKERS (@C_RED@ and so on)
+  #    and one sed turns them into escapes. Its replacements must use the
+  #    pre-expanded _C_* variables, never ${COLOR_*}, which sed does not
+  #    interpret; and every marker the render program uses must have one.
+  if grep -E '^ *-e "s/@C_[A-Z]+@/' "$REPO/KDL.sh" | grep -q '\${COLOR_'; then
+    printf '      [TXT-FAIL] a colour sed replacement uses ${COLOR_*}; sed does not expand \\033\n'; _tfail=1
   fi
-  if [ "$(grep -cE '^ *-e "s/@SR_[A-Z]+@/\$\{_SR_[A-Z]+\}/g"' "$REPO/KDL.sh")" -lt 10 ]; then
+  _nrep=$(grep -cE '^ *-e "s/@C_[A-Z]+@/\$\{_C_[A-Z]+\}/g"' "$REPO/KDL.sh") || true
+  if [ "${_nrep:-0}" -lt 7 ]; then
     printf '      [TXT-FAIL] the colour-marker sed replacements are missing\n'; _tfail=1
+  fi
+  _used=$(grep -oE '@C_[A-Z]+@' "$REPO/KDL.sh" | sort -u | grep -vE '^@C_(RED|YELLOW|GREEN|BLUE|CYAN|BOLD|RESET)@$' | head -1)
+  if [ -n "$_used" ]; then
+    printf '      [TXT-FAIL] the render program uses a colour marker with no sed replacement: %s\n' "$_used"; _tfail=1
   fi
   # 3. every repository in the data must appear as a row in the section.
   # grep -c prints 0 AND exits 1 when nothing matches, so "|| echo 0" made it

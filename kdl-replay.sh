@@ -9,9 +9,9 @@
 #   sh kdl-replay.sh run     CORPUS REPO OUT [ns] [extra KDL args...]
 #                                               replay into OUT/{report.json,
 #                                               report.txt,report.html}; extra args
-#                                               go to KDL.sh in both runs, except
-#                                               that --anonymize skips the terminal
-#                                               run (txt.rc = skipped)
+#                                               go to KDL.sh in both runs (with
+#                                               --anonymize the terminal report is
+#                                               rendered from the anonymized JSON)
 #   sh kdl-replay.sh compare CORPUS BASE CAND OUT [ns]
 #                                               replay both checkouts side by
 #                                               side, then diff the three outputs
@@ -57,19 +57,8 @@ _run() { # corpus repo out ns [args]
   mkdir -p "$o"; b="$o/.bin"; _shims "$b" play
   KDL_CORPUS="$c" PATH="$b:$PATH" sh "$r/KDL.sh" "$n" --json --output "$o/report.json" "$@" >"$o/json.log" 2>&1
   echo $? > "$o/json.rc"
-  # --anonymize (and its salt/map options) require --json: the terminal run has no
-  # meaning for them, so it is skipped and the skip is recorded, not hidden.
-  _skip_txt=0
-  for _a in "$@"; do case "$_a" in --anonymize*) _skip_txt=1 ;; esac; done
-  if [ "$_skip_txt" = 1 ]; then
-    : > "$o/report.txt"
-    echo "skipped: --anonymize requires --json, no terminal run" > "$o/txt.log"
-    echo skipped > "$o/txt.rc"
-    echo "note: terminal run skipped ($o/txt.rc = skipped): --anonymize applies to the JSON report only" >&2
-  else
-    KDL_CORPUS="$c" PATH="$b:$PATH" sh "$r/KDL.sh" "$n" --no-color "$@" >"$o/report.txt" 2>"$o/txt.log"
-    echo $? > "$o/txt.rc"
-  fi
+  KDL_CORPUS="$c" PATH="$b:$PATH" sh "$r/KDL.sh" "$n" --no-color "$@" >"$o/report.txt" 2>"$o/txt.log"
+  echo $? > "$o/txt.rc"
   sh "$r/kdl-json-to-html.sh" "$o/report.json" "$o/report.html" >"$o/html.log" 2>&1
   echo $? > "$o/html.rc"
 }
@@ -78,7 +67,7 @@ _run() { # corpus repo out ns [args]
 MASK_JQ='walk(if type == "object" then with_entries(
   if (.key | test("^(generatedAt|timestamp|discoveryDurationSeconds|overdueSeconds|durationSeconds|ageSeconds|kdlVersion)$"))
   then .value = "<masked>" else . end) else . end)'
-_mask_txt() { sed -E -e 's/Discovery completed in [0-9]+s/Discovery completed in Ns/' \
+_mask_txt() { sed -E -e 's/Discovery completed in ([0-9]+m )?[0-9]+s/Discovery completed in Ns/' \
                      -e 's/(Generated|Date|Timestamp): .*/\1: <masked>/'; }
 
 case "$cmd" in

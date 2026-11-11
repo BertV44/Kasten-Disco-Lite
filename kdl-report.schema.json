@@ -24,6 +24,11 @@
       "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
       "format": "date-time"
     },
+    "discoveryDurationSeconds": {
+      "description": "Seconds the discovery took (collection, before the report was assembled). Time-dependent, like generatedAt: two reports of the same cluster differ on it. The terminal report prints it as 'Discovery completed in ...'.",
+      "type": "number",
+      "minimum": 0
+    },
     "platform": {
       "description": "Kubernetes or OpenShift, as detected.",
       "type": "string",
@@ -211,6 +216,10 @@
       "description": "Immutability period of the profiles, in days (0 when none).",
       "type": "number"
     },
+    "immutabilityProtectionPeriod": {
+      "description": "Raw protection period of the location profiles as Kasten writes it (for example 168h0m0s), null when no profile declares one. The terminal report shows it when immutabilityDays rounds down to 0.",
+      "$ref": "#/$defs/nullableString"
+    },
     "policies": {
       "$ref": "#/$defs/policies"
     },
@@ -225,6 +234,7 @@
     "kdlVersion",
     "schemaVersion",
     "generatedAt",
+    "discoveryDurationSeconds",
     "platform",
     "kastenVersion",
     "kastenCompatibility",
@@ -269,6 +279,7 @@
     "collectionFlags",
     "immutabilitySignal",
     "immutabilityDays",
+    "immutabilityProtectionPeriod",
     "policies",
     "profiles"
   ],
@@ -1118,6 +1129,10 @@
         "prometheus": {
           "type": "boolean"
         },
+        "prometheusPodsRunning": {
+          "description": "Running pods labelled app=prometheus in the K10 namespace.",
+          "$ref": "#/$defs/count"
+        },
         "prometheusRemoteWrite": {
           "type": "object",
           "properties": {
@@ -1136,6 +1151,7 @@
       },
       "required": [
         "prometheus",
+        "prometheusPodsRunning",
         "prometheusRemoteWrite"
       ],
       "additionalProperties": false
@@ -1144,6 +1160,10 @@
       "description": "Virtual machine platform, VM policies and VM protection.",
       "type": "object",
       "properties": {
+        "crdPresent": {
+          "description": "True when the KubeVirt VirtualMachine CRD (virtualmachines.kubevirt.io) is installed. false means no virtualization stack was detected, whatever platform says.",
+          "type": "boolean"
+        },
         "freezeConfiguration": {
           "type": "object",
           "properties": {
@@ -1365,6 +1385,7 @@
         }
       },
       "required": [
+        "crdPresent",
         "freezeConfiguration",
         "platform",
         "protection",
@@ -1384,8 +1405,16 @@
       "description": "Selector view of namespace protection (which namespaces policies target).",
       "type": "object",
       "properties": {
+        "catchallPolicies": {
+          "description": "Names of the active application policies that take a backup and have no selector (catch-all).",
+          "$ref": "#/$defs/stringList"
+        },
         "hasCatchallPolicy": {
           "type": "boolean"
+        },
+        "labelSelectorPolicies": {
+          "description": "Names of the active namespace-scoped application policies that select namespaces by label (matchLabels); their coverage depends on namespace labels.",
+          "$ref": "#/$defs/stringList"
         },
         "namespacesInventory": {
           "type": "object",
@@ -1432,6 +1461,10 @@
         },
         "policiesTargetingAllNamespaces": {
           "type": "number"
+        },
+        "protectedNamespaces": {
+          "description": "Namespaces explicitly targeted by an active application policy (resolved selectors, system namespaces excluded for catch-all policies).",
+          "$ref": "#/$defs/stringList"
         },
         "protection": {
           "type": "object",
@@ -1535,10 +1568,13 @@
         }
       },
       "required": [
+        "catchallPolicies",
         "hasCatchallPolicy",
+        "labelSelectorPolicies",
         "namespacesInventory",
         "note",
         "policiesTargetingAllNamespaces",
+        "protectedNamespaces",
         "protection",
         "unprotectedBreakdown",
         "unprotectedNamespaces"
@@ -3791,6 +3827,10 @@
             "offClusterExport": {
               "type": "object",
               "properties": {
+                "activeExportPolicies": {
+                  "description": "Active application policies that export to a remote location (the number the pillar's evidence sentence prints).",
+                  "$ref": "#/$defs/count"
+                },
                 "assessed": {
                   "type": "boolean"
                 },
@@ -3805,6 +3845,7 @@
                 }
               },
               "required": [
+                "activeExportPolicies",
                 "assessed",
                 "evidence",
                 "max",
@@ -6226,6 +6267,10 @@
             "sameProfileTwice"
           ]
         },
+        "appCount": {
+          "description": "Application policies: every policy except the K10 DR and reporting system policies. The scope of policyAnalysis, of the namespace-protection verdicts and of the run statistics.",
+          "$ref": "#/$defs/count"
+        },
         "count": {
           "$ref": "#/$defs/count"
         },
@@ -6273,6 +6318,10 @@
                         "null",
                         "string"
                       ]
+                    },
+                    "metadataOnly": {
+                      "description": "True when the export action sets exportData.enabled to false (metadata only, no data exported). exportData is null for both false and absent; this key tells them apart.",
+                      "type": "boolean"
                     },
                     "profile": {
                       "$ref": "#/$defs/nullableString"
@@ -6387,6 +6436,30 @@
                   }
                 }
               },
+              "snapshotRetentionEffective": {
+                "description": "The snapshot retention the policy declares: spec.retention when set, otherwise the first action-level snapshotRetention that is set; null when the policy declares none (retention window unknown).",
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "hourly": {
+                    "type": "number"
+                  },
+                  "daily": {
+                    "type": "number"
+                  },
+                  "weekly": {
+                    "type": "number"
+                  },
+                  "monthly": {
+                    "type": "number"
+                  },
+                  "yearly": {
+                    "type": "number"
+                  }
+                }
+              },
               "subFrequency": {
                 "type": [
                   "object",
@@ -6438,6 +6511,10 @@
             "schema_absent"
           ]
         },
+        "systemCount": {
+          "description": "System policies (K10 disaster recovery and reporting): count minus appCount.",
+          "$ref": "#/$defs/count"
+        },
         "withExport": {
           "type": "number"
         },
@@ -6447,10 +6524,12 @@
       },
       "required": [
         "additionalExport",
+        "appCount",
         "count",
         "items",
         "pausedCount",
         "pausedSchemaStatus",
+        "systemCount",
         "withExport",
         "withPresets"
       ],
