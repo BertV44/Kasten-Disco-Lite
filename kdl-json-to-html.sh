@@ -131,6 +131,40 @@ if ! jq -e . "$INPUT_JSON" >/dev/null 2>&1; then
   exit 1
 fi
 
+# Best-practices catalog (key, severity, label per check). Since 2.8.0 KDL.sh
+# publishes it in the report as `bestPracticesCatalog`; a report written
+# before that has no such key, so this embedded copy stands in. It is a copy of
+# BP_CATALOG_TABLE in KDL.sh: .github/scripts/check-bp-catalog.sh compares the
+# two by set equality, so edit them together. The render program reads the
+# result as $bpCatalog (see bpSevMap).
+BP_CATALOG_TABLE=$(cat <<'KDL_BP_CATALOG'
+disasterRecovery|crit|Disaster Recovery|best-practices.md|
+immutability|warn|Immutability|best-practices.md|
+policyPresets|info|Policy Presets|best-practices.md|
+monitoring|info|Monitoring|best-practices.md|
+resourceLimits|info|Resource Limits|best-practices.md|
+namespaceProtection|warn|Namespace Protection|best-practices.md|
+vmProtection|warn|VM Protection|best-practices.md|
+vmSnapshotConsistency|warn|VM snapshot consistency|best-practices.md|
+authentication|crit|Authentication|best-practices.md|
+encryption|info|KMS Encryption|best-practices.md|
+auditLogging|info|Audit Logging|best-practices.md|
+k10InfraVolumeAccessMode|warn|K10 infra volumes|best-practices.md|
+storageRepositoryMaintenance|value-dependent:warn|Repository maintenance|best-practices.md|crit when the rollup is FAILING; warn for FAILING_INACTIVE, BLOCKED_DR_OWNERSHIP, DISABLED_BY_CONFIG and any other non-OK value; not a finding when NOT_CONFIGURED
+residualSnapshots|warn|Residual snapshots|best-practices.md|
+clusterScopedResources|info|Cluster-scoped|best-practices.md|
+exportRetentionExplicit|warn|Export retention|best-practices.md|
+policiesWithoutExport|warn|Export coverage|best-practices.md|
+snapshotRetentionHigh|info|Snapshot retention high|best-practices.md|
+snapshotRetentionZero|warn|Fast local recovery|best-practices.md|
+KDL_BP_CATALOG
+)
+BP_CATALOG_TO_JSON='[inputs | select(length > 0) | split("|") | {key: .[0], severity: (.[1] | split(":")[0])} + (if (.[1] | startswith("value-dependent:")) then {baseSeverity: (.[1] | split(":")[1])} else {} end) + {label: .[2], doc: .[3]} + (if ((.[4] // "") != "") then {rule: .[4]} else {} end)]'
+BP_CATALOG_JSON=$(jq -c 'if ((.bestPracticesCatalog | type) == "array") and ((.bestPracticesCatalog | length) > 0) then .bestPracticesCatalog else empty end' "$INPUT_JSON")
+if [ -z "$BP_CATALOG_JSON" ]; then
+  BP_CATALOG_JSON=$(printf '%s\n' "$BP_CATALOG_TABLE" | jq -Rcn "$BP_CATALOG_TO_JSON")
+fi
+
 # The render program below is ~145 KB. Passing it as a command-line argument
 # breaks on Linux: MAX_ARG_STRLEN caps a SINGLE argument at 128 KiB regardless
 # of how large ARG_MAX is, so jq never runs and execve reports "Argument list
@@ -382,8 +416,11 @@ def tunedBadge(val; dflt):
   end;
 
 # v2.1 redesign: severity map + findings tally for the verdict hero.
+# Severity per check, from the catalog ($bpCatalog: the report's own, or the
+# embedded copy for older reports). A value-dependent check contributes its
+# base severity here; bpSeverityOf below applies the value rule.
 def bpSevMap:
-  {"disasterRecovery":"crit","authentication":"crit","immutability":"warn","namespaceProtection":"warn","vmProtection":"warn","vmSnapshotConsistency":"warn","snapshotRetentionZero":"warn","exportRetentionExplicit":"warn","policiesWithoutExport":"warn","k10InfraVolumeAccessMode":"warn","storageRepositoryMaintenance":"warn","residualSnapshots":"warn","encryption":"info","resourceLimits":"info","policyPresets":"info","monitoring":"info","auditLogging":"info","snapshotRetentionHigh":"info","clusterScopedResources":"info"};
+  $bpCatalog | map({key: .key, value: (if .severity == "value-dependent" then .baseSeverity else .severity end)}) | from_entries;
 # Severity per check AND value, not per check alone. bpSevMap gives the base;
 # this overrides it where the value carries the weight.
 #
@@ -3608,7 +3645,7 @@ else "" end) + "
 </html>"
 KDL_RENDER_JQ
 
-jq -rf "$JQ_PROGRAM" "$INPUT_JSON" > "$OUTPUT_HTML"
+jq -rf "$JQ_PROGRAM" --argjson bpCatalog "$BP_CATALOG_JSON" "$INPUT_JSON" > "$OUTPUT_HTML"
 
 echo "[OK] HTML report generated: $OUTPUT_HTML"
 echo "     Open with: open $OUTPUT_HTML (macOS) or xdg-open $OUTPUT_HTML (Linux)"
