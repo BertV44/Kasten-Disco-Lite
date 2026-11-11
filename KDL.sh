@@ -734,19 +734,32 @@ def deepest_msg: deepest_msg(5);
 # for older catalogs. A value the preset does not set is null, never a default.
 # shellcheck disable=SC2016  # jq program: $vars are jq variables, single quotes are intended
 JQ_PRESET_LIB='
+# Tolerant reads: a preset whose fields have an unexpected shape (a profile given
+# as a string, a backup block that is not an object) must not take the whole list
+# down with it.
+def pobj: if type == "object" then . else {} end;
+def pname: if type == "object" then (.name // null) elif type == "string" then . else null end;
 def preset_exports:
-  ((.spec // {}) as $s
-   | (if (($s.exports // []) | type) == "array" and (($s.exports // []) | length) > 0 then $s.exports
+  ((.spec | pobj) as $s
+   | (if (($s.exports | type) == "array") and (($s.exports | length) > 0) then $s.exports
       elif ($s.export | type) == "object" then [$s.export]
       else [] end)
-   | map({frequency: (.frequency // null), retention: (.retention // null),
-          profile: (.profile.name // null)}));
+   | map(pobj | {frequency: (.frequency // null), retention: (.retention // null),
+                 profile: (.profile | pname)}));
+def preset_norm_raw:
+  ((.spec | pobj) as $s
+   | ($s.backup | pobj) as $b
+   | {name: (.metadata | pobj | .name),
+      frequency: ($b.frequency // $s.frequency // null),
+      retention: ($b.retention // $s.retention // null),
+      exports: preset_exports,
+      unreadable: false});
+# A preset that still cannot be read stays in the list, fields null, flagged.
 def preset_norm:
-  ((.spec // {}) as $s
-   | {name: .metadata.name,
-      frequency: ($s.backup.frequency // $s.frequency // null),
-      retention: ($s.backup.retention // $s.retention // null),
-      exports: preset_exports});
+  . as $p
+  | (try preset_norm_raw
+     catch {name: (try ($p.metadata.name) catch null), frequency: null, retention: null,
+            exports: [], unreadable: true});
 def ret_str:
   if type == "object" then
     (to_entries | map(select(.value != null)
@@ -11719,7 +11732,21 @@ printf '%s' "$K10_INFRA_VOLUMES" > "$TEMP_DIR/k10InfraVolumes.json"
 printf '%s' "$K10_PVC_FINDINGS" > "$TEMP_DIR/k10InfraVolumeFindings.json"
 printf '%s' "$K10_PVC_EXCLUDED" > "$TEMP_DIR/k10InfraVolumesExcluded.json"
 printf '%s' "$STORAGE_REPO_MAINTENANCE" > "$TEMP_DIR/storageRepoMaintenance.json"
-_ep "$PRESETS_JSON" | jq -c "$JQ_PRESET_LIB"'.items | map(preset_norm)' > "$TEMP_DIR/presets.json" 2>/dev/null || echo '[]' > "$TEMP_DIR/presets.json"
+# A failing computation is NOT_ASSESSED, never a silent empty list next to a count
+# of N: presets.json is checked against the count, and per-preset failures are counted.
+PRESETS_STATUS=OK
+if ! _ep "$PRESETS_JSON" | jq -c "$JQ_PRESET_LIB"'(.items // []) | map(preset_norm)' > "$TEMP_DIR/presets.json" 2>/dev/null; then
+  echo '[]' > "$TEMP_DIR/presets.json"
+  PRESETS_STATUS=NOT_ASSESSED
+elif [ "$(jq 'length' "$TEMP_DIR/presets.json" 2>/dev/null || echo -1)" != "$PRESET_COUNT" ]; then
+  PRESETS_STATUS=NOT_ASSESSED
+fi
+PRESETS_UNREADABLE=$(jq '[.[] | select(.unreadable == true)] | length' "$TEMP_DIR/presets.json" 2>/dev/null || echo 0)
+case "$PRESETS_UNREADABLE" in ''|*[!0-9]*) PRESETS_UNREADABLE=0 ;; esac
+if [ "$PRESETS_STATUS" = OK ] && [ "$PRESETS_UNREADABLE" -gt 0 ]; then PRESETS_STATUS=PARTIAL; fi
+if [ "$PRESETS_STATUS" != OK ]; then
+  warn "Policy presets: $PRESET_COUNT listed, $PRESETS_UNREADABLE unreadable; the preset details are $PRESETS_STATUS."
+fi
 jq -c '.items | map({name: .metadata.name, namespace: .metadata.namespace, actions: ((.actions // .spec.actions // {}) | keys)})' "$BLUEPRINTS_FILE" > "$TEMP_DIR/blueprints.json" 2>/dev/null || echo '[]' > "$TEMP_DIR/blueprints.json"
 jq -c '.items | map({name: .metadata.name, namespace: .metadata.namespace, blueprint: (.spec.blueprintRef.name // "N/A")})' "$BINDINGS_FILE" > "$TEMP_DIR/bindings.json" 2>/dev/null || echo '[]' > "$TEMP_DIR/bindings.json"
 _ep "$TRANSFORMSETS_JSON" | jq -c '.items | map({name: .metadata.name, transformCount: ((.spec.transforms // []) | length)})' > "$TEMP_DIR/transformsets.json" 2>/dev/null || echo '[]' > "$TEMP_DIR/transformsets.json"
@@ -11800,6 +11827,8 @@ if [ "$MODE" = "json" ]; then
     --arg kdrQuickMode "$KDR_QUICK_MODE" \
     --argjson presetCount "$PRESET_COUNT" \
     --slurpfile presets "$TEMP_DIR/presets.json" \
+    --arg presetsStatus "$PRESETS_STATUS" \
+    --argjson presetsUnreadable "$PRESETS_UNREADABLE" \
     --argjson blueprintCount "$BLUEPRINT_COUNT" \
     --slurpfile blueprints "$TEMP_DIR/blueprints.json" \
     --argjson bindingCount "$BINDING_COUNT" \
@@ -12287,6 +12316,8 @@ if [ "$MODE" = "json" ]; then
 
       policyPresets: {
         count: $presetCount,
+        status: $presetsStatus,
+        unreadable: $presetsUnreadable,
         items: $presets
       },
 

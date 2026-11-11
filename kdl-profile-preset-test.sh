@@ -58,7 +58,9 @@ cat > "$WORK/presets.json" <<'EOF'
      {"frequency": "@daily", "retention": {"daily": 3}, "profile": {"name": "loc-a"}, "exportData": {"enabled": true}},
      {"frequency": "@weekly", "retention": {"weekly": 5}, "profile": {"name": "loc-b"}, "exportData": {"enabled": true}}]}},
  {"metadata": {"name": "pre-legacy"}, "spec": {"frequency": "@weekly", "retention": {"weekly": 2}}},
- {"metadata": {"name": "pre-empty"}, "spec": {}}
+ {"metadata": {"name": "pre-empty"}, "spec": {}},
+ {"metadata": {"name": "pre-str-profile"}, "spec": {"backup": {"frequency": "@daily"}, "exports": [{"frequency": "@weekly", "profile": "loc-str"}]}},
+ {"metadata": {"name": "pre-str-backup"}, "spec": {"backup": "oops", "frequency": "@monthly"}}
 ]}
 EOF
 
@@ -111,7 +113,11 @@ has "html: legacy message" "legacy failure message" "$H"
 
 echo "PolicyPreset (spec.backup / spec.export / spec.exports)"
 P='.policyPresets.items[]'
-eq "count" "4" "$(jq -r '.policyPresets.count' "$J")"
+eq "count" "6" "$(jq -r '.policyPresets.count' "$J")"
+eq "a malformed preset does not empty the list: all six listed" "6" "$(jq -r '.policyPresets.items | length' "$J")"
+eq "profile given as a string is read as the profile name" "loc-str" "$(jq -r "$P | select(.name==\"pre-str-profile\") | .exports[0].profile" "$J")"
+eq "backup given as a string: backup fields null, legacy field still read" "null @monthly" "$(jq -r "$P | select(.name==\"pre-str-backup\") | \"\(.retention) \(.frequency)\"" "$J")"
+eq "status OK when every preset is readable" "OK 0" "$(jq -r '"\(.policyPresets.status) \(.policyPresets.unreadable)"' "$J")"
 eq "new layout: backup frequency" "@daily" "$(jq -r "$P | select(.name==\"pre-new\") | .frequency" "$J")"
 eq "new layout: backup retention" '{"daily":7,"weekly":4}' "$(jq -c "$P | select(.name==\"pre-new\") | .retention" "$J")"
 eq "new layout: single export read from spec.export" '[{"frequency":"@weekly","retention":{"weekly":2},"profile":"p-ok"}]' "$(jq -c "$P | select(.name==\"pre-new\") | .exports" "$J")"

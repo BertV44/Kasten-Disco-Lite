@@ -1020,12 +1020,29 @@
                     }
                   }
                 }
+              },
+              "unreadable": {
+                "type": "boolean",
+                "description": "true when the preset could not be read: its fields are null."
               }
             },
             "required": [
               "name"
             ]
           }
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "OK",
+            "PARTIAL",
+            "NOT_ASSESSED"
+          ],
+          "description": "OK: every preset read. PARTIAL: some preset could not be read (kept in items with null fields and unreadable true). NOT_ASSESSED: the computation failed; items is not the list of presets."
+        },
+        "unreadable": {
+          "$ref": "#/$defs/count",
+          "description": "Presets listed by the cluster whose fields could not be read."
         }
       },
       "required": [
