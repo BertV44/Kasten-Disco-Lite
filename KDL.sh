@@ -267,6 +267,152 @@ KDL_VERSION="2.7.3"
 # Surfaced in the report so a newer cluster is flagged as "not yet validated"
 # instead of silently analysed with stale assumptions.
 KDL_KASTEN_TESTED_MAX="9.0"
+
+# ----------------------------------------------------------------------------
+# Kasten schema drift probe (kastenCompatibility.schemaDrift).
+#
+# The Kasten fields this tool reads and whose absence would change a verdict,
+# checked against the OpenAPI v3 schema the cluster itself serves
+# (/openapi/v3/apis/<group>/<version>). One line per field:
+#
+#   <group>/<version>  <Kind>  <field path>  [first Kasten version that has it]
+#
+# `[]` after a name steps into an array, `*` into a map. Method: read from the
+# jq filters of this script, resource by resource, then confirmed against the
+# 9.0.6 schema (every line below resolves there). The version column is the
+# field's own floor; without it the floor is the 9.0 baseline (a cluster older
+# than the baseline is not assessed at all, see the aggregation).
+#
+# Deliberately NOT listed, because the schema cannot answer for them:
+#   - metadata.* and every label or annotation (k10.kasten.io/appNamespace,
+#     policyName, exportProfile, ...): free-form maps, not schema fields;
+#   - free-form objects (Report.results.licensing / .storage, the whole of a
+#     Kanister Blueprint, kanister artifact values): only their parent is listed;
+#   - ConfigMaps, Secrets, Deployments, Helm values (k10-config, k10-features,
+#     the DR ownership block): not part of the Kasten API schema;
+#   - fields read defensively that 9.0.6 does not declare: Policy
+#     spec.selector.matchNames and spec.actions[].snapshotRetention, the legacy
+#     RestorePoint spec.source, Profile spec.infraSpec, StorageRepository
+#     status.location and spec.overrideLocation (served but undeclared),
+#     RestorePointContent status.physicalSizeBytes. A probe line for them would
+#     report drift on every healthy 9.0.6 cluster.
+# ----------------------------------------------------------------------------
+KDL_SCHEMA_INVENTORY=$(cat <<'KDL_SCHEMA_EOF'
+config.kio.kasten.io/v1alpha1 Policy spec.paused
+config.kio.kasten.io/v1alpha1 Policy spec.frequency
+config.kio.kasten.io/v1alpha1 Policy spec.subFrequency.minutes[]
+config.kio.kasten.io/v1alpha1 Policy spec.subFrequency.hours[]
+config.kio.kasten.io/v1alpha1 Policy spec.subFrequency.weekdays[]
+config.kio.kasten.io/v1alpha1 Policy spec.subFrequency.days[]
+config.kio.kasten.io/v1alpha1 Policy spec.subFrequency.months[]
+config.kio.kasten.io/v1alpha1 Policy spec.retention.hourly
+config.kio.kasten.io/v1alpha1 Policy spec.retention.daily
+config.kio.kasten.io/v1alpha1 Policy spec.retention.weekly
+config.kio.kasten.io/v1alpha1 Policy spec.retention.monthly
+config.kio.kasten.io/v1alpha1 Policy spec.retention.yearly
+config.kio.kasten.io/v1alpha1 Policy spec.selector.matchExpressions[].key
+config.kio.kasten.io/v1alpha1 Policy spec.selector.matchExpressions[].operator
+config.kio.kasten.io/v1alpha1 Policy spec.selector.matchExpressions[].values[]
+config.kio.kasten.io/v1alpha1 Policy spec.selector.matchLabels
+config.kio.kasten.io/v1alpha1 Policy spec.presetRef.name
+config.kio.kasten.io/v1alpha1 Policy spec.actions[].action
+config.kio.kasten.io/v1alpha1 Policy spec.actions[].retention
+config.kio.kasten.io/v1alpha1 Policy spec.actions[].backupParameters.profile.name
+config.kio.kasten.io/v1alpha1 Policy spec.actions[].exportParameters.profile.name
+config.kio.kasten.io/v1alpha1 Policy spec.actions[].exportParameters.blockModeProfile.name
+config.kio.kasten.io/v1alpha1 Policy spec.actions[].exportParameters.exportData.enabled
+config.kio.kasten.io/v1alpha1 Policy spec.actions[].exportParameters.frequency
+config.kio.kasten.io/v1alpha1 Policy spec.actions[].importParameters.profile.name
+config.kio.kasten.io/v1alpha1 Policy spec.kdrSnapshotConfiguration.takeLocalCatalogSnapshot
+config.kio.kasten.io/v1alpha1 Policy spec.kdrSnapshotConfiguration.exportCatalogSnapshot
+config.kio.kasten.io/v1alpha1 Profile spec.type
+config.kio.kasten.io/v1alpha1 Profile spec.locationSpec.type
+config.kio.kasten.io/v1alpha1 Profile spec.locationSpec.objectStore.name
+config.kio.kasten.io/v1alpha1 Profile spec.locationSpec.objectStore.objectStoreType
+config.kio.kasten.io/v1alpha1 Profile spec.locationSpec.objectStore.region
+config.kio.kasten.io/v1alpha1 Profile spec.locationSpec.objectStore.endpoint
+config.kio.kasten.io/v1alpha1 Profile spec.locationSpec.objectStore.protectionPeriod
+config.kio.kasten.io/v1alpha1 Profile spec.locationSpec.objectStore.skipSSLVerify
+config.kio.kasten.io/v1alpha1 Profile spec.locationSpec.vbr.repoName
+config.kio.kasten.io/v1alpha1 Profile spec.locationSpec.vbr.repoType
+config.kio.kasten.io/v1alpha1 Profile spec.locationSpec.vbr.skipSSLVerify
+config.kio.kasten.io/v1alpha1 Profile spec.locationSpec.imageRepo.skipSSLVerify
+config.kio.kasten.io/v1alpha1 Profile spec.locationSpec.fileStore.claimName
+config.kio.kasten.io/v1alpha1 Profile spec.locationSpec.fileStore.path
+config.kio.kasten.io/v1alpha1 Profile status.validation
+config.kio.kasten.io/v1alpha1 Profile status.error
+config.kio.kasten.io/v1alpha1 BlueprintBinding spec.blueprintRef.name
+config.kio.kasten.io/v1alpha1 TransformSet spec.transforms[]
+actions.kio.kasten.io/v1alpha1 RunAction spec.subject.name
+actions.kio.kasten.io/v1alpha1 RunAction spec.subject.namespace
+actions.kio.kasten.io/v1alpha1 RunAction status.state
+actions.kio.kasten.io/v1alpha1 RunAction status.startTime
+actions.kio.kasten.io/v1alpha1 RunAction status.endTime
+actions.kio.kasten.io/v1alpha1 RunAction status.error.message
+actions.kio.kasten.io/v1alpha1 RunAction status.error.cause
+actions.kio.kasten.io/v1alpha1 BackupAction spec.subject.namespace
+actions.kio.kasten.io/v1alpha1 BackupAction status.state
+actions.kio.kasten.io/v1alpha1 BackupAction status.startTime
+actions.kio.kasten.io/v1alpha1 BackupAction status.endTime
+actions.kio.kasten.io/v1alpha1 BackupAction status.error.message
+actions.kio.kasten.io/v1alpha1 BackupAction status.error.cause
+actions.kio.kasten.io/v1alpha1 ExportAction spec.subject.namespace
+actions.kio.kasten.io/v1alpha1 ExportAction status.state
+actions.kio.kasten.io/v1alpha1 ExportAction status.startTime
+actions.kio.kasten.io/v1alpha1 ExportAction status.endTime
+actions.kio.kasten.io/v1alpha1 ExportAction status.error.message
+actions.kio.kasten.io/v1alpha1 ExportAction status.error.cause
+actions.kio.kasten.io/v1alpha1 RestoreAction spec.subject.namespace
+actions.kio.kasten.io/v1alpha1 RestoreAction status.state
+actions.kio.kasten.io/v1alpha1 RestoreAction status.startTime
+actions.kio.kasten.io/v1alpha1 RestoreAction status.endTime
+actions.kio.kasten.io/v1alpha1 RestoreAction status.error.message
+actions.kio.kasten.io/v1alpha1 RestoreAction status.error.cause
+actions.kio.kasten.io/v1alpha1 ReportAction status.state
+apps.kio.kasten.io/v1alpha1 RestorePoint status.vmInfo.snapshotConsistency
+apps.kio.kasten.io/v1alpha1 RestorePointContent status.state
+apps.kio.kasten.io/v1alpha1 RestorePointContent status.actionTime
+apps.kio.kasten.io/v1alpha1 RestorePointContent status.scheduledTime
+apps.kio.kasten.io/v1alpha1 RestorePointContent status.restorePointRef.namespace
+apps.kio.kasten.io/v1alpha1 RestorePointContent status.restorePointContentDetails.artifacts[].meta.kanister.meta.profileRef.name
+apps.kio.kasten.io/v1alpha1 RestorePointContent status.restorePointContentDetails.artifacts[].meta.snapshot
+apps.kio.kasten.io/v1alpha1 RestorePointContent status.restorePointContentDetails.artifacts[].meta.spec
+apps.kio.kasten.io/v1alpha1 ClusterRestorePoint status.actionTime
+apps.kio.kasten.io/v1alpha1 ClusterRestorePoint status.scheduledTime
+repositories.kio.kasten.io/v1alpha1 StorageRepository spec.disableMaintenance
+repositories.kio.kasten.io/v1alpha1 StorageRepository spec.backgroundProcessTimeout
+repositories.kio.kasten.io/v1alpha1 StorageRepository status.contentType
+repositories.kio.kasten.io/v1alpha1 StorageRepository status.readOnly
+repositories.kio.kasten.io/v1alpha1 StorageRepository status.processResults.processCount
+repositories.kio.kasten.io/v1alpha1 StorageRepository status.processResults.recentResults[].procedure
+repositories.kio.kasten.io/v1alpha1 StorageRepository status.processResults.recentResults[].procedureError
+repositories.kio.kasten.io/v1alpha1 StorageRepository status.processResults.recentResults[].succeeded
+repositories.kio.kasten.io/v1alpha1 StorageRepository status.processResults.recentResults[].startTime
+repositories.kio.kasten.io/v1alpha1 StorageRepository status.processResults.recentResults[].commandResults[].desc
+repositories.kio.kasten.io/v1alpha1 StorageRepository status.processResults.recentResults[].commandResults[].succeeded
+repositories.kio.kasten.io/v1alpha1 StorageRepository status.details.modifiedTime
+repositories.kio.kasten.io/v1alpha1 StorageRepository status.details.nextProessTime 9.0.5
+repositories.kio.kasten.io/v1alpha1 StorageRepository status.details.kopiaMeta.maintenanceRun.recentResults[].completedTime
+repositories.kio.kasten.io/v1alpha1 StorageRepository status.details.kopiaMeta.maintenanceRun.recentResults[].scheduledTime
+repositories.kio.kasten.io/v1alpha1 StorageRepository status.details.kopiaMeta.maintenanceRun.recentResults[].stats.inUseContents.sizeB
+repositories.kio.kasten.io/v1alpha1 StorageRepository status.details.kopiaMeta.maintenanceRun.recentResults[].stats.inUseSysContents.sizeB
+repositories.kio.kasten.io/v1alpha1 StorageRepository status.details.kopiaMeta.maintenanceRun.recentResults[].stats.unusedContents.sizeB
+repositories.kio.kasten.io/v1alpha1 StorageRepository status.details.kopiaMeta.maintenanceInfo.nextFullMaintenanceTime
+repositories.kio.kasten.io/v1alpha1 StorageRepository status.details.kopiaMeta.maintenanceInfo.full.enabled
+repositories.kio.kasten.io/v1alpha1 StorageRepository status.details.kopiaMeta.maintenanceInfo.full.interval
+repositories.kio.kasten.io/v1alpha1 StorageRepository status.details.kopiaMeta.maintenanceInfo.quick.enabled
+repositories.kio.kasten.io/v1alpha1 StorageRepository status.details.kopiaMeta.maintenanceInfo.quick.interval
+repositories.kio.kasten.io/v1alpha1 StorageRepository status.details.kopiaMeta.maintenanceInfo.runs.*[].start
+repositories.kio.kasten.io/v1alpha1 StorageRepository status.details.kopiaMeta.maintenanceInfo.runs.*[].end
+repositories.kio.kasten.io/v1alpha1 StorageRepository status.details.kopiaMeta.maintenanceInfo.runs.*[].success
+repositories.kio.kasten.io/v1alpha1 StorageRepository status.details.kopiaMeta.maintenanceInfo.runs.*[].error
+repositories.kio.kasten.io/v1alpha1 StorageRepository status.details.kopiaMeta.storageUsage.snapshotStats.sizeStat.count
+repositories.kio.kasten.io/v1alpha1 StorageRepository status.details.kopiaMeta.storageUsage.snapshotStats.completedTime
+repositories.kio.kasten.io/v1alpha1 StorageRepository status.details.kopiaMeta.storageUsage.blobStats.sizeStat.sizeB
+repositories.kio.kasten.io/v1alpha1 StorageRepository status.details.kopiaMeta.storageUsage.blobStats.completedTime
+reporting.kio.kasten.io/v1alpha1 Report results
+KDL_SCHEMA_EOF
+)
 OUTPUT_FILE=""
 SKIP_HELM=false
 
@@ -1182,9 +1328,201 @@ $CLI -n "$NAMESPACE" get roles -o json > "$TEMP_DIR/roles_raw.json" 2>/dev/null 
 $CLI -n "$NAMESPACE" get rolebindings -o json > "$TEMP_DIR/rolebindings_raw.json" 2>/dev/null &
 # v2.4 additions: StorageRepository maintenance status (Kasten exports/imports)
 $CLI get storagerepositories.repositories.kio.kasten.io -n "$NAMESPACE" -o json > "$TEMP_DIR/storagerepositories_raw.json" 2>/dev/null &
+# Schema drift probe (kastenCompatibility.schemaDrift): the OpenAPI index, then
+# one document per group/version of the field inventory. Raw GETs of
+# /openapi/v3, covered by the default system:discovery role, so no RBAC rule of
+# its own. A marker file per call records the exit status: a refused read must
+# not look like "nothing to report" (same rule as the policy and RPC reads).
+# The group list comes from the inventory, so a new line there is collected
+# without touching this block. $SCHEMA_GROUPS holds no whitespace inside an
+# entry, hence the deliberate word splitting.
+SCHEMA_GROUPS=$(printf '%s\n' "$KDL_SCHEMA_INVENTORY" | awk '!/^#/ && NF >= 3 { print $1 }' | sort -u)
+( $CLI get --raw /openapi/v3 > "$TEMP_DIR/oa_index.json" 2>/dev/null \
+    && : > "$TEMP_DIR/oa_index.ok" ) &
+# shellcheck disable=SC2086
+for _sd_g in $SCHEMA_GROUPS; do
+  _sd_f=$(printf '%s' "$_sd_g" | tr '/' '_')
+  ( $CLI get --raw "/openapi/v3/apis/$_sd_g" > "$TEMP_DIR/oa_$_sd_f.json" 2>/dev/null \
+      && : > "$TEMP_DIR/oa_$_sd_f.ok" ) &
+done
 wait
 
 debug "Parallel fetch complete"
+
+### -------------------------
+### Kasten schema drift probe (kastenCompatibility.schemaDrift)
+### -------------------------
+# One judgement, published once: the JSON, the terminal and the HTML all read
+# SCHEMA_DRIFT_JSON (status + summary). The inventory is KDL_SCHEMA_INVENTORY,
+# near the top of this file; the documents were fetched in the parallel block.
+#
+# Three outcomes, never a clean one by default:
+#   OK            every inventoried field resolves in the served schema;
+#   DRIFT         at least one is absent (named in `missing`);
+#   NOT_ASSESSED  a document could not be read or is not an OpenAPI document, the
+#                 Kasten version is unreadable, or it predates the 9.0 baseline
+#                 of the inventory (older releases are handled by KDL's own
+#                 fallbacks, so a field that did not exist yet is not drift).
+# A path below a free-form object (x-kubernetes-preserve-unknown-fields, an
+# object with no declared properties) is "opaque": counted apart, never "ok".
+cat > "$TEMP_DIR/schema_probe.jq" <<'KDL_JQ_EOF'
+# Resolve one schema node to its effective shape: follow $ref, merge allOf.
+def eff($d):
+  if type != "object" then {}
+  elif has("$ref") then
+    (($d.components.schemas[(."$ref" | sub("^#/components/schemas/"; ""))] // {}) | eff($d))
+  elif has("allOf") then
+    (reduce (.allOf[] | eff($d)) as $m (del(.allOf);
+       .properties = ((.properties // {}) + ($m.properties // {}))
+       | .items = (.items // $m.items)
+       | .additionalProperties = (.additionalProperties // $m.additionalProperties)
+       | .type = (.type // $m.type)
+       | ."x-kubernetes-preserve-unknown-fields" =
+           ((."x-kubernetes-preserve-unknown-fields" // false)
+            or ($m."x-kubernetes-preserve-unknown-fields" // false))))
+  else . end;
+# A node that accepts keys the schema does not name: a path below it cannot be
+# checked, which is "opaque" -- never "missing", never "ok".
+def isopen:
+  (."x-kubernetes-preserve-unknown-fields" == true)
+  or (.additionalProperties == true)
+  or ((.additionalProperties | type) == "object")
+  or ((((.properties // {}) | length) == 0) and ((.type // "object") == "object"));
+def probe($d; $s; $segs):
+  if ($segs | length) == 0 then "ok"
+  else
+    ($s | eff($d)) as $e
+    | $segs[0] as $seg
+    | ($seg | endswith("[]")) as $arr
+    | ($seg | sub("\\[\\]$"; "")) as $name
+    | (if $name == "*"
+       then (if ($e.additionalProperties | type) == "object" then $e.additionalProperties else null end)
+       else ($e.properties[$name]? // null) end) as $nx
+    | if $nx == null then (if ($e | isopen) then "opaque" else "missing" end)
+      elif $arr then
+        ($nx | eff($d)) as $ne
+        | if $ne.items != null then probe($d; $ne.items; $segs[1:])
+          elif (($ne.type // "array") == "array") and ((($ne.properties // {}) | length) == 0) then "opaque"
+          else "missing" end
+      else probe($d; $nx; $segs[1:]) end
+  end;
+. as $d
+| ($g | split(".")[0]) as $gs
+| ($inv | split("\n")
+   | map(select((length > 0) and (startswith("#") | not)) | split(" ") | map(select(length > 0)))
+   | map(select((length >= 3) and (.[0] == $g)))) as $rows
+| { g: $g,
+    rows: [ $rows[] | . as $r | $r[1] as $kind
+            # The component name differs per group (io.kasten.kio.config...,
+            # io.kasten.k10.api.apis.actions...): match on the Kind suffix and
+            # prefer the component of the group itself.
+            | ([ $d.components.schemas | keys[] | select(endswith("." + $kind)) ]) as $c
+            | ((([ $c[] | select(contains("." + $gs + ".")) ] | first)) // ($c | first)) as $key
+            | { g: $g, kind: $kind, path: $r[2], since: ($r[3] // null),
+                r: (if $key == null then "kind_missing"
+                    else probe($d; {"$ref": ("#/components/schemas/" + $key)}; ($r[2] | split("."))) end) } ] }
+KDL_JQ_EOF
+cat > "$TEMP_DIR/schema_agg.jq" <<'KDL_JQ_EOF'
+# Version as one comparable number. capture() on a non-matching string emits
+# NOTHING and `try` does not catch that, so it is collected into an array.
+def vnum($s):
+  ([ ($s // "") | capture("^v?(?<a>[0-9]+)\\.(?<b>[0-9]+)(\\.(?<c>[0-9]+))?") ] | first) as $m
+  | if $m == null then null
+    else (($m.a | tonumber) * 1000000) + (($m.b | tonumber) * 1000) + (($m.c // "0") | tonumber) end;
+def plural($n; $w): ($n | tostring) + " " + $w + (if $n == 1 then "" else "s" end);
+( [ .[].rows[] ] ) as $rows
+| vnum($kver) as $kv
+| vnum($tested + ".0") as $base
+| (($kv != null) and ($kv >= $base)) as $assessable
+| ($unread | split("\n")
+   | map(select(length > 0) | split("\t") | { groupVersion: .[0], reason: (.[1] // "unknown") })) as $unreadable
+| (if $assessable
+   then [ $rows[] | select((.since == null) or ($kv >= vnum(.since))) ]
+   else [] end) as $active
+| ($active | map(select(.r == "ok")) | length) as $ok
+| ($active | map(select((.r == "missing") or (.r == "kind_missing")))) as $missRows
+| ($active | map(select(.r == "opaque")) | length) as $opaque
+| ($missRows | map(.kind + "." + .path)) as $missing
+| ($ok + ($missRows | length)) as $checked
+| (if $assessable then (($rows | length) - ($active | length)) else 0 end) as $skipped
+| (if $kv == null
+   then { s: "NOT_ASSESSED", why: ("the Kasten version is not readable (" + $kver + "), so the schema baseline cannot be chosen") }
+   elif ($assessable | not)
+   then { s: "NOT_ASSESSED", why: ("Kasten " + $kver + " predates the " + $tested + " baseline of the field inventory; older releases are not compared") }
+   elif ($missing | length) > 0 then { s: "DRIFT", why: null }
+   elif ($unreadable | length) > 0
+   then { s: "NOT_ASSESSED", why: ("the OpenAPI document could not be read for " + ($unreadable | map(.groupVersion + " (" + .reason + ")") | join("; "))) }
+   elif $checked == 0 then { s: "NOT_ASSESSED", why: "no OpenAPI document could be checked" }
+   else { s: "OK", why: null } end) as $v
+| ( if $v.s == "OK" then
+      "OK - " + plural($checked; "field") + " read by KDL present in the OpenAPI schema served by Kasten " + $kver
+      + (if $opaque > 0 then "; " + plural($opaque; "free-form field") + " not verifiable" else "" end)
+    elif $v.s == "DRIFT" then
+      "DRIFT - " + ($missing | length | tostring) + " of " + ($checked | tostring) + " fields read by KDL are absent from the OpenAPI schema served by Kasten " + $kver
+      + ": " + ($missing[0:8] | join(", ")) + (if ($missing | length) > 8 then " and " + (($missing | length) - 8 | tostring) + " more" else "" end)
+      + "; the sections that read them may be incomplete or wrong"
+      + (if ($unreadable | length) > 0 then "; not readable: " + ($unreadable | map(.groupVersion) | join(", ")) else "" end)
+    else "NOT_ASSESSED - " + $v.why end ) as $summary
+| { status: $v.s,
+    reason: $v.why,
+    summary: $summary,
+    kastenVersion: $kver,
+    validatedUpTo: $tested,
+    generatedAt: $now,
+    inventoryFields: $invTotal,
+    fieldsChecked: $checked,
+    fieldsPresent: $ok,
+    fieldsOpaque: $opaque,
+    fieldsSkippedByVersion: $skipped,
+    missing: $missing,
+    groupsRead: [ .[].g ],
+    groupsUnreadable: $unreadable,
+    indexReadable: $idxOk }
+KDL_JQ_EOF
+printf '%s\n' "$KDL_SCHEMA_INVENTORY" > "$TEMP_DIR/schema_inventory.txt"
+: > "$TEMP_DIR/oa_unreadable.txt"
+_sd_idx_ok=false
+if [ -f "$TEMP_DIR/oa_index.ok" ]; then
+  if jq -e '.paths | type == "object"' "$TEMP_DIR/oa_index.json" >/dev/null 2>&1; then
+    _sd_idx_ok=true
+  fi
+fi
+# shellcheck disable=SC2086
+for _sd_g in $SCHEMA_GROUPS; do
+  _sd_f=$(printf '%s' "$_sd_g" | tr '/' '_')
+  _sd_why=""
+  if [ ! -f "$TEMP_DIR/oa_$_sd_f.ok" ]; then
+    _sd_why="read failed or refused"
+    # The index tells "refused" from "this group/version is not served": a
+    # version bump (v1alpha1 -> v1beta1) is the most likely drift of all.
+    if [ "$_sd_idx_ok" = true ]; then
+      if ! jq -e --arg p "apis/$_sd_g" '.paths[$p] != null' "$TEMP_DIR/oa_index.json" >/dev/null 2>&1; then
+        _sd_served=$(jq -r --arg p "apis/${_sd_g%%/*}/" '[.paths | keys[] | select(startswith($p))] | join(",")' "$TEMP_DIR/oa_index.json" 2>/dev/null) || _sd_served=""
+        _sd_why="not served, the index lists ${_sd_served:-nothing for this group}"
+      fi
+    fi
+  elif ! jq -e '(.components.schemas | type == "object") and ((.components.schemas | length) > 0)' "$TEMP_DIR/oa_$_sd_f.json" >/dev/null 2>&1; then
+    _sd_why="not an OpenAPI document"
+  elif ! jq -c --arg g "$_sd_g" --rawfile inv "$TEMP_DIR/schema_inventory.txt" -f "$TEMP_DIR/schema_probe.jq" \
+         "$TEMP_DIR/oa_$_sd_f.json" > "$TEMP_DIR/oa_probe_$_sd_f.json" 2>/dev/null; then
+    rm -f "$TEMP_DIR/oa_probe_$_sd_f.json"
+    _sd_why="document could not be checked"
+  fi
+  if [ -n "$_sd_why" ]; then
+    printf '%s\t%s\n' "$_sd_g" "$_sd_why" >> "$TEMP_DIR/oa_unreadable.txt"
+  fi
+done
+_sd_total=$(printf '%s\n' "$KDL_SCHEMA_INVENTORY" | awk '!/^#/ && NF >= 3 { n++ } END { print n + 0 }')
+_sd_now=$(date -u +%Y-%m-%dT%H:%M:%SZ 2>/dev/null) || _sd_now=""
+SCHEMA_DRIFT_JSON=$(cat "$TEMP_DIR"/oa_probe_*.json 2>/dev/null | jq -s -c \
+    --arg kver "$KASTEN_VERSION" --arg tested "$KDL_KASTEN_TESTED_MAX" --arg now "$_sd_now" \
+    --argjson invTotal "${_sd_total:-0}" --argjson idxOk "$_sd_idx_ok" \
+    --rawfile unread "$TEMP_DIR/oa_unreadable.txt" -f "$TEMP_DIR/schema_agg.jq" 2>/dev/null) || SCHEMA_DRIFT_JSON=""
+if ! printf '%s\n' "$SCHEMA_DRIFT_JSON" | jq -e '.status' >/dev/null 2>&1; then
+  warn "Kasten schema drift probe could not be computed (jq error); it is reported as NOT_ASSESSED."
+  SCHEMA_DRIFT_JSON='{"status":"NOT_ASSESSED","reason":"the schema probe could not be computed","summary":"NOT_ASSESSED - the schema probe could not be computed","missing":[],"groupsRead":[],"groupsUnreadable":[],"fieldsChecked":0}'
+fi
+debug "Kasten schema drift: $(printf '%s\n' "$SCHEMA_DRIFT_JSON" | jq -r '.summary')"
 
 # One list of restore-point contents for the three sections that read it --
 # orphaned restore points, residual snapshots and the repository expiry count
@@ -10353,6 +10691,7 @@ if [ "$MODE" = "json" ]; then
     --arg kdlKastenTestedMax "$KDL_KASTEN_TESTED_MAX" \
     --arg kastenNewerThanTested "$KASTEN_NEWER_THAN_TESTED" \
     --argjson rbacLimited "$RBAC_LIMITED_JSON" \
+    --argjson schemaDrift "$SCHEMA_DRIFT_JSON" \
     --slurpfile profilesArr "$TEMP_DIR/profiles_clean.json" \
     --slurpfile policiesArr "$TEMP_DIR/policies_clean.json" \
     --arg immutability "$IMMUTABILITY" \
@@ -10821,7 +11160,10 @@ if [ "$MODE" = "json" ]; then
       kastenCompatibility: {
         detectedMajorMinor: (if $kastenMajorMinor == "" then null else $kastenMajorMinor end),
         validatedUpTo: $kdlKastenTestedMax,
-        newerThanValidated: ($kastenNewerThanTested == "true")
+        newerThanValidated: ($kastenNewerThanTested == "true"),
+        # Fields this tool reads vs the OpenAPI schema the cluster serves; one
+        # judgement, read by the terminal and the HTML (docs/report-sections.md).
+        schemaDrift: $schemaDrift
       },
       rbacLimited: $rbacLimited,
 
@@ -11773,6 +12115,14 @@ if [ "$KASTEN_NEWER_THAN_TESTED" = "true" ]; then
 fi
 printf "\n"
 printf "K8s Version: $K8S_SERVER_VERSION ($K8S_DISTRIBUTION)\n"
+# Same judgement as kastenCompatibility.schemaDrift in the JSON and the HTML.
+_sd_status=$(_ep "$SCHEMA_DRIFT_JSON" | jq -r '.status // "NOT_ASSESSED"')
+_sd_summary=$(_ep "$SCHEMA_DRIFT_JSON" | jq -r '.summary // "NOT_ASSESSED"')
+if [ "$_sd_status" = "DRIFT" ]; then
+  printf '%s[WARN] Kasten schema check: %s%s\n' "$COLOR_YELLOW" "$_sd_summary" "$COLOR_RESET"
+else
+  printf 'Kasten schema check: %s\n' "$_sd_summary"
+fi
 if [ "$SKIP_HELM" = "true" ]; then
   printf "${COLOR_CYAN}Helm extraction: SKIPPED (--no-helm)${COLOR_RESET}\n"
 fi
