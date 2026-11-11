@@ -1,0 +1,59 @@
+name: CI
+
+# Every job only calls .github/scripts/ci.sh, which can be run locally the same way:
+#   sh .github/scripts/ci.sh
+on:
+  push:
+    branches: ['**']
+  pull_request:
+    branches: ['**']
+
+permissions:
+  contents: read
+
+jobs:
+  # sh is dash here. This is also the only place where the Linux per-argument
+  # limit (MAX_ARG_STRLEN, 131072 bytes) can show up: do not move it to macOS.
+  ubuntu:
+    name: ubuntu (dash, shellcheck)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install jq and shellcheck
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y jq shellcheck
+      - name: CI gate
+        run: sh .github/scripts/ci.sh
+
+  # BusyBox sh and the jq shipped by Alpine (1.7). shellcheck is enforced by the
+  # ubuntu job, so it is not installed here.
+  alpine:
+    name: alpine (busybox sh, jq 1.7)
+    runs-on: ubuntu-latest
+    container: alpine:3.20
+    steps:
+      - name: Install dependencies
+        run: apk add --no-cache jq git
+      - uses: actions/checkout@v4
+      - name: CI gate
+        env:
+          KDL_CI_NO_SHELLCHECK: '1'
+        run: sh .github/scripts/ci.sh
+
+  # jq 1.6 (the version Ubuntu 22.04 and Debian 11 ship), the floor KDL supports.
+  jq16:
+    name: ubuntu 22.04 container (jq 1.6)
+    runs-on: ubuntu-latest
+    container: ubuntu:22.04
+    steps:
+      - name: Install dependencies
+        run: |
+          apt-get update
+          apt-get install -y jq git ca-certificates
+          jq --version
+      - uses: actions/checkout@v4
+      - name: CI gate
+        env:
+          KDL_CI_NO_SHELLCHECK: '1'
+        run: sh .github/scripts/ci.sh

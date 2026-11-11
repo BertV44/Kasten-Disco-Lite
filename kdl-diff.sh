@@ -148,7 +148,6 @@ set_diff() {
 REGRESSIONS=0
 IMPROVEMENTS=0
 NEUTRAL_CHANGES=0
-SECTIONS_WITH_CHANGES=""
 
 mark_regression() { REGRESSIONS=$((REGRESSIONS + 1)); }
 mark_improvement() { IMPROVEMENTS=$((IMPROVEMENTS + 1)); }
@@ -181,9 +180,6 @@ print_change() {
 }
 
 # Section gate (human only): when --summary, skip a section if no change was recorded
-SECTION_HAS_CHANGE=false
-section_begin() { SECTION_HAS_CHANGE=false; }
-section_mark_change() { SECTION_HAS_CHANGE=true; }
 # (Not used to skip in current impl — sections always print headers; --summary suppresses "No change" lines)
 
 ### -------------------------
@@ -213,8 +209,8 @@ if [ "$MODE" = "human" ]; then
   printf "Baseline: %s (KDL v%s, Kasten %s)\n" "$BASELINE" "$B_KDL" "$B_KASTEN"
   printf "Current:  %s (KDL v%s, Kasten %s)\n" "$CURRENT" "$C_KDL" "$C_KASTEN"
   if [ "$KDL_VERSION_MISMATCH" = "true" ]; then
-    printf "${COLOR_YELLOW}[NOTE] Reports come from different KDL versions - some deltas may be\n"
-    printf "       measurement corrections rather than cluster changes.${COLOR_RESET}\n"
+    printf "%s[NOTE] Reports come from different KDL versions - some deltas may be\n" "$COLOR_YELLOW"
+    printf "       measurement corrections rather than cluster changes.%s\n" "$COLOR_RESET"
   fi
 fi
 
@@ -239,7 +235,7 @@ C_SCORE=$(get_current '.ransomwareReadiness.score')
 
 if [ -z "$B_GRADE" ] && [ -z "$C_GRADE" ]; then
   [ "$MODE" = "human" ] && [ "$SUMMARY_ONLY" = false ] && \
-    printf "  ${COLOR_CYAN}[INFO]${COLOR_RESET} Not available in either snapshot (pre-v2.0 KDL?)\n"
+    printf "  %s[INFO]%s Not available in either snapshot (pre-v2.0 KDL?)\n" "$COLOR_CYAN" "$COLOR_RESET"
   RANSOM_JSON='{"available": false}'
 elif [ -z "$B_GRADE" ]; then
   [ "$MODE" = "human" ] && \
@@ -248,12 +244,12 @@ elif [ -z "$B_GRADE" ]; then
   RANSOM_JSON=$(jq -c -n --arg g "$C_GRADE" --arg s "$C_SCORE" '{added: true, grade: $g, score: ($s | tonumber? // 0)}')
 elif [ -z "$C_GRADE" ]; then
   [ "$MODE" = "human" ] && \
-    printf "  ${COLOR_YELLOW}[LOST]${COLOR_RESET} Score no longer in current snapshot\n"
+    printf "  %s[LOST]%s Score no longer in current snapshot\n" "$COLOR_YELLOW" "$COLOR_RESET"
   mark_neutral
   RANSOM_JSON='{"removed": true}'
 else
   # Both present — compare scores numerically
-  _delta=$(( (C_SCORE - B_SCORE) ))
+  _delta=$((C_SCORE - B_SCORE))
   _bg_pillar=$(get_baseline '.ransomwareReadiness.biggestGap.pillar')
   _cg_pillar=$(get_current '.ransomwareReadiness.biggestGap.pillar')
 
@@ -1078,9 +1074,9 @@ if [ "$EXIT_CODE" -gt 99 ]; then
 fi
 
 if [ "$MODE" = "human" ]; then
-  printf "\n${COLOR_BOLD}${COLOR_BLUE}== Summary ==${COLOR_RESET}\n"
+  printf "\n%s%s== Summary ==%s\n" "$COLOR_BOLD" "$COLOR_BLUE" "$COLOR_RESET"
   if [ "$REGRESSIONS" -eq 0 ]; then
-    printf "  ${COLOR_GREEN}[OK]${COLOR_RESET}        Regressions:  0\n"
+    printf "  %s[OK]%s        Regressions:  0\n" "$COLOR_GREEN" "$COLOR_RESET"
   else
     printf "  ${COLOR_RED}[FAIL]${COLOR_RESET}      Regressions:  %d\n" "$REGRESSIONS"
   fi
