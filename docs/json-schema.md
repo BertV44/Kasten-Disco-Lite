@@ -10,6 +10,7 @@
 |-----|---------|
 | `kdlVersion` | The version of the script that wrote the report (for example `2.8.0`). |
 | `schemaVersion` | The version of the JSON contract (semver string). It moves only when the shape of the report moves. |
+| `generatedAt` | When the run started (UTC, RFC3339 without fraction). Not a version: it dates the report, and `kdl-diff.sh --trend` orders reports by it. |
 
 `schemaVersion` is defined once, as `KDL_SCHEMA_VERSION` next to `KDL_VERSION` in `KDL.sh`. A report **without** `schemaVersion` was written by a KDL older than 2.8.0 and has no contract.
 
@@ -30,6 +31,8 @@ Reading rule for a consumer: the same MAJOR means every key it relied on is stil
 - **`null` is a state, not an omission.** A field that can be unknown says so (`["string","null"]`). `null` means "could not be determined", never "none".
 - **Finite value sets are enums.** Statuses (`bestPractices.*`, `storageRepositories.items[].status`, `statusLevel`, `k10SchedulerState`, the `NOT_ASSESSED` family, ...) list every value the script can produce, taken from the code and not from the reports seen so far. A state the lab cannot reach is still in the enum.
 - **`schemaVersion` is a `const`.** The schema describes exactly one contract version. A report written under another version is validated against the schema of that version (check out the matching tag).
+
+- **One optional top-level key: `anonymized`.** It is present only in a report written with `--anonymize` and describes the transformation (never the salt). Every other top-level key is required.
 
 Free-text fields (`note`, `verdictGloss`, `procedureError`, ...) are plain strings: their wording is not part of the contract.
 
