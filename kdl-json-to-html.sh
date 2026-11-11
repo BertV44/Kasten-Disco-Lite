@@ -368,6 +368,32 @@ def formatRetention:
 # staleCount replaced amberCount when AMBER was renamed STALE. has(), not //:
 # a legitimate 0 is truthy in jq so // would not fire, but an ABSENT key must
 # read as "not present" rather than zero for older reports.
+# A rule catalogue KDL.sh published once (severityGateRules, schedulerStateRules):
+# every entry is {code, kind, summary, detail}. Shown are the entries a
+# repository of THIS report carries ($used: codes in use) and, beside them, the
+# entries of kind principle, which state the rules no repository code stands for.
+# The summary is the visible sentence; the full rule sits in a closed details
+# element. A code with no entry is simply not listed, and a report without the
+# catalogue renders nothing here.
+def rulesCard($title; $rules; $used):
+  (if ($rules | type) == "array" then [ $rules[] | select(type == "object" and ((.code // null) | type) == "string") ] else [] end) as $r
+  | ([ $r[] | select((.kind // "") != "principle") | select(.code as $c | ($used | index($c)) != null) ]) as $hit
+  | if ($hit | length) == 0 then ""
+    else
+      def row: "<div style=\"margin:0.55rem 0 0;\"><code>" + (.code | @html) + "</code> " + ((.summary // "") | tostring | @html)
+          + (if ((.detail // "") | tostring) != "" then
+               "<details style=\"margin-top:0.15rem;\"><summary style=\"cursor:pointer;color:var(--text-muted);font-size:0.78rem;\">Detail</summary>"
+               + "<div style=\"color:var(--text-muted);font-size:0.78rem;margin-top:0.2rem;\">" + (.detail | tostring | @html) + "</div></details>"
+             else "" end)
+          + "</div>";
+      "<div class=\"card\" style=\"margin-top:1rem;\"><div class=\"stat-group\" style=\"margin-top:0;\">" + ($title | @html) + "</div>"
+      + ([ $hit[] | row ] | join(""))
+      + (([ $r[] | select((.kind // "") == "principle") ]) as $pr
+         | if ($pr | length) == 0 then ""
+           else "<div class=\"stat-group\">General rules</div>" + ([ $pr[] | row ] | join("")) end)
+      + "</div>"
+    end;
+
 def staleCountOf(sr):
   if (sr | type) != "object" then 0
   elif (sr | has("staleCount")) then (sr.staleCount // 0)
@@ -2143,6 +2169,23 @@ else "" end) + "
       "</tbody>
       </table>"
     end)
+    # The gate rules and scheduler states behind the codes in the table, from the
+    # catalogues KDL.sh published. A report from an older KDL carries the prose
+    # severityGateNote instead: shown whole, in a closed details element.
+    + ((.storageRepositories.items // []) as $it
+       | if ($it | type) != "array" then ""
+         else
+           rulesCard("Severity gate rules in this report"; .storageRepositories.severityGateRules;
+                     [ $it[]? | (.quietReason, .activeReason) | select(type == "string") ])
+           + rulesCard("K10 scheduler states in this report"; .storageRepositories.schedulerStateRules;
+                       [ $it[]? | .k10SchedulerState | select(type == "string") ])
+           + (if ((.storageRepositories | has("severityGateRules")) | not)
+                 and ((.storageRepositories.severityGateNote // null) | type) == "string"
+                 and (.storageRepositories.severityGateNote != "") and ($it | length) > 0 then
+                "<div class=\"card\" style=\"margin-top:1rem;\"><details><summary style=\"cursor:pointer;\">Severity gate rules (prose, from an older report)</summary>"
+                + "<div style=\"color:var(--text-muted);font-size:0.78rem;margin-top:0.4rem;\">" + (.storageRepositories.severityGateNote | @html) + "</div></details></div>"
+              else "" end)
+         end)
   else
     "<div class=\"info-box\">Storage Repository data not available.</div>"
   end)

@@ -516,6 +516,72 @@ In the HTML report:
 - the section heading carries `data-crit` and `data-warn`, and the sidebar
   shows those counts, not a count of badges.
 
+## Rule codes: `severityGateRules` and `schedulerStateRules`
+
+The reasoning behind a repository's level used to sit in two long prose notes,
+`severityGateNote` (about 2,500 characters) and `schedulerNote` (about 1,600).
+Neither can be tested or compared between two reports. Both are now catalogues,
+published once in the `storageRepositories` section:
+
+```json
+{ "code": "no-retainer", "kind": "quiet", "summary": "...", "detail": "..." }
+```
+
+- `code` is stable, lower-case, hyphenated. It is the value a repository
+  carries: `quietReason` and `activeReason` for the gate, `k10SchedulerState`
+  for the scheduler. Those fields did not change.
+- `summary` is one sentence of 160 characters or fewer. The HTML shows it.
+- `detail` is the full rule. The HTML shows it in a closed `Detail` element.
+- `kind` is `quiet` or `active` (gate), `state` (scheduler), or `principle`.
+  A principle states a rule no repository code stands for.
+
+Every code a repository can carry resolves to an entry of the matching kind. A
+repository carries codes only, never prose. The terminal prints nothing new:
+each repository already prints the sentence for its own reason (`gateNote`,
+`k10SchedulerNote`) under its row, and the catalogue is reference for the
+codes. The HTML lists the entries for the codes in use in the report, then the
+principles. A report from an older KDL, which still carries `severityGateNote`,
+renders that prose in a closed element.
+
+**Severity gate** (`severityGateRules`):
+
+| Code | Kind | Meaning |
+| --- | --- | --- |
+| `eligible-failure` | principle | Only `FAILING_STALE`, or `NEVER_RAN` once due, goes through the gate. |
+| `decision-fields` | principle | `severityGate`, `quietReason` and `activeReason` carry the decision; their values are these codes. |
+| `quiet-needs-proof` | principle | A quiet failure drops to a warning only when the record proves nothing more accumulates. |
+| `unknown-keeps-critical` | principle | Anything the record cannot establish keeps the critical. |
+| `cluster-wide-cause` | principle | The DR block or maintenance switched off quiets every eligible failure. |
+| `retainer-definition` | principle | What counts as a policy that can retire restore points. |
+| `expiry-artifacts` | principle | How a restore point with an expiry date is tied to a repository. |
+| `written` | active | Data written inside `inactiveThresholdDays`. |
+| `undated` | active | The last write cannot be dated, and no owner is known to be gone. |
+| `retained` | active | A live policy can retire restore points in the repository. |
+| `retained-uncounted` | active | As `retained`, but no scan has counted the snapshots. |
+| `expiring` | active | No live policy, but a restore point has an expiry date. |
+| `unverified` | active | The gate could not establish either way. |
+| `count-zero` | quiet | A scan an hour or more after the last write counted no snapshots. |
+| `no-restore-points` | quiet | `volumedata`: no RestorePointContent references the namespace. |
+| `profile-unreachable` | quiet | The profile is gone or points elsewhere. |
+| `no-retainer` | quiet | No live policy retires restore points, and none has an expiry date. |
+| `never-written` | quiet | Never written to since creation. |
+| `dr-ownership-block` | quiet | The Kasten DR ownership block is in place. |
+| `maintenance-feature-off` | quiet | Background maintenance is switched off in `k10-features`. |
+
+The `quiet` and `active` rows are the values of the two lists above. The
+`gateReason` of a repository is always one of the `quiet` codes.
+
+**Scheduler** (`schedulerStateRules`): one `state` entry for each state in the
+table of `k10SchedulerState` (`read-only`, `blocked`, `running`,
+`maintenance-off`, `scheduled`, `parked`, `dropped`), `undetermined` for a null
+state, and the principles `first-match-wins`, `timer-overdue`,
+`restart-wont-help`, `pod-fields` and `row-sentences`.
+
+The other long notes of the section (`inactivityNote`, `profileMismatchNote`,
+`note`, `idleStatusNote`, `preconditionsNote`, `durationNote`,
+`maintenanceTypeNote`, `readNote`) are field glossaries, not decision rules with
+a code to resolve, and stay as prose.
+
 ## Tests
 
 The tests live on the `dev-X.Y` branches, not on `main`. For this section:
@@ -525,6 +591,7 @@ The tests live on the `dev-X.Y` branches, not on `main`. For this section:
 | `kdl-maintenance-test.sh` | `dev-2.7.0` | 92 fixture cases: each case's ground truth, the gate, and the terminal output |
 | `kdl-v9-validate.sh` | `dev-2.7.0` | The gate: the report and its HTML agree with each other |
 | `kdl-gate-negtest.sh` | `dev-2.7.0` | Proves the gate fails on each injected defect |
+| `kdl-gate-rules-test.sh` | `dev-2.8.0` | Every code the jq can assign, and every code on a report item, resolves in the rule catalogues |
 | `kdl-repo-maint-test.sh` | `dev-2.7.1` | The published partition (#57) and the summary filters (#56) |
 
 Run them offline, from a checkout of the branch:
@@ -533,6 +600,7 @@ Run them offline, from a checkout of the branch:
     sh kdl-repo-maint-test.sh   [repo-dir] [scratch-dir]
     sh kdl-v9-validate.sh --json report.json
     sh kdl-gate-negtest.sh report.json
+    sh kdl-gate-rules-test.sh   [repo-dir] [report.json ...]
 
 Before you trust a new case, make it fail on the code before your fix. A gate
 that only checks the report against itself cannot catch a wrong verdict;
