@@ -5,6 +5,9 @@
 # MAINTAINER TOOLING, not part of the deliverable: kept off `main`, like the other
 # kdl-*-test.sh harnesses.
 #
+# A fourth case (future-selector): a non-empty selector carrying none of the known
+# forms is published as {unrecognised, keys}, never "all", and is never a catch-all.
+#
 # Three defects are covered (the reference script shows all of them):
 #   1. policies.items[].selector kept ONE form: with matchExpressions present,
 #      matchNames was dropped (and with matchNames, matchLabels), so the report,
@@ -20,7 +23,8 @@
 # Usage:  sh kdl-selector-combined-test.sh [REPO_DIR] [WORK_DIR]
 #         KDL_REF=/path/to/old/checkout to name the reference checkout (directory
 #         holding KDL.sh and kdl-json-to-html.sh). Without it the reference run is
-#         skipped.
+#         skipped. KDL_REF_LEGACY=1 adds the three assertions that only a checkout
+#         older than the combined-selector fix (v2.8.0 work) can satisfy.
 set -eu
 
 REPO=${1:-$(cd "$(dirname "$0")" && pwd)}
@@ -44,6 +48,9 @@ cat > "$WORK/policies.json" <<'EOF'
    "actions": [{"action": "backup"}]}},
  {"metadata": {"name": "names-only", "namespace": "kasten-io"}, "spec": {"frequency": "@daily", "retention": {"daily": 7},
    "selector": {"matchNames": ["ns-f"]},
+   "actions": [{"action": "backup"}]}},
+ {"metadata": {"name": "future-selector", "namespace": "kasten-io"}, "spec": {"frequency": "@daily", "retention": {"daily": 7},
+   "selector": {"futureSelector": {"mode": "x"}},
    "actions": [{"action": "backup"}]}}
 ]}
 EOF
@@ -55,7 +62,8 @@ cat > "$WORK/namespaces.json" <<'EOF'
  {"metadata": {"name": "ns-c", "labels": {}}},
  {"metadata": {"name": "ns-d", "labels": {"env": "prod"}}},
  {"metadata": {"name": "ns-e", "labels": {"env": "dev"}}},
- {"metadata": {"name": "ns-f", "labels": {}}}
+ {"metadata": {"name": "ns-f", "labels": {}}},
+ {"metadata": {"name": "ns-g", "labels": {}}}
 ]}
 EOF
 cat > "$WORK/vms.json" <<'EOF'
@@ -64,7 +72,8 @@ cat > "$WORK/vms.json" <<'EOF'
  {"metadata": {"name": "vm-b", "namespace": "ns-b", "labels": {}}},
  {"metadata": {"name": "vm-d", "namespace": "ns-d", "labels": {}}},
  {"metadata": {"name": "vm-e", "namespace": "ns-e", "labels": {}}},
- {"metadata": {"name": "vm-f", "namespace": "ns-f", "labels": {}}}
+ {"metadata": {"name": "vm-f", "namespace": "ns-f", "labels": {}}},
+ {"metadata": {"name": "vm-g", "namespace": "ns-g", "labels": {}}}
 ]}
 EOF
 for cli in kubectl oc; do
@@ -134,15 +143,37 @@ eq "vm-a (ns-a: in names, NOT in the expression) is not protected by names-and-i
 eq "vm-d (labelled prod, but the labels cannot be evaluated here) is not claimed" '[]' "$(vmp vm-d)"
 eq "vm-f protected by the names-only policy" '["names-only"]' "$(vmp vm-f)"
 
+echo "A non-empty selector with no known form is never a catch-all"
+eq "published as {unrecognised, keys}, not \"all\"" '{"unrecognised":true,"keys":["futureSelector"]}' "$(sel future-selector "$J")"
+has "terminal: selector not recognised" "selector not recognised (keys: futureSelector)" "$T"
+has "html: selector not recognised" "selector not recognised" "$H"
+FS_LINE=$(printf '%s\n' "$T" | awk '/^  - future-selector$/ {f=1; next} f && /Namespace selector:/ {print; exit}')
+if printf '%s' "$FS_LINE" | grep -q -i 'all'; then bad "terminal: the policy line never reads as all" "selector not recognised" "$FS_LINE"; else ok "terminal: the policy line never reads as all"; fi
+if printf '%s' "$H" | grep -q -F 'All Namespaces'; then bad "html: no All Namespaces badge" "no badge" "found"; else ok "html: no All Namespaces badge"; fi
+eq "coverage: unresolvable, kind unrecognised" '["unrecognised",false]' \
+  "$(jq -c '[.policyAnalysis.resolved[] | select(.name=="future-selector") | .selectorKind, .resolvable]' "$J")"
+eq "coverage: not counted as a catch-all policy" '[0,false]' \
+  "$(jq -c '[.coverage.policiesTargetingAllNamespaces, .coverage.hasCatchallPolicy]' "$J")"
+eq "coverage: ns-g is not protected by it" 'false' "$(jq -c '.coverage.protectedNamespaces | index("ns-g") != null' "$J")"
+eq "coverage: protection is NOT_ASSESSED" '"NOT_ASSESSED"' "$(jq -c '.coverage.protection.status' "$J")"
+eq "VM protection: vm-g (ns-g) is not claimed" '[]' "$(vmp vm-g)"
+
 # ---------------------------------------------------------------- reference --
 echo "Reference checkout (proves the fixtures expose the defects)"
 if [ -n "$KDL_REF" ] && [ -f "$KDL_REF/KDL.sh" ]; then
   run "$KDL_REF" ref
-  eq "ref: matchNames lost next to matchExpressions" \
-    '{"matchExpressions":[{"key":"k10.kasten.io/appNamespace","operator":"In","values":["ns-b","ns-c"]}]}' "$(sel names-and-in "$WORK/ref.json")"
-  eq "ref: matchLabels lost next to matchNames" '{"matchNames":["ns-d","ns-e"]}' "$(sel names-and-labels "$WORK/ref.json")"
-  eq "ref: vm-a wrongly protected by names-and-in" '["names-and-in"]' \
-    "$(jq -c '[.virtualization.vms[]? | select(.name=="vm-a") | .protectedBy] | first' "$WORK/ref.json")"
+  if [ "${KDL_REF_LEGACY:-0}" = 1 ]; then
+    eq "ref: matchNames lost next to matchExpressions" \
+      '{"matchExpressions":[{"key":"k10.kasten.io/appNamespace","operator":"In","values":["ns-b","ns-c"]}]}' "$(sel names-and-in "$WORK/ref.json")"
+    eq "ref: matchLabels lost next to matchNames" '{"matchNames":["ns-d","ns-e"]}' "$(sel names-and-labels "$WORK/ref.json")"
+    eq "ref: vm-a wrongly protected by names-and-in" '["names-and-in"]' \
+      "$(jq -c '[.virtualization.vms[]? | select(.name=="vm-a") | .protectedBy] | first' "$WORK/ref.json")"
+  fi
+  eq "ref: future-selector published as \"all\"" '"all"' "$(sel future-selector "$WORK/ref.json")"
+  eq "ref: future-selector counted as a catch-all" '[1,true]' \
+    "$(jq -c '[.coverage.policiesTargetingAllNamespaces, .coverage.hasCatchallPolicy]' "$WORK/ref.json")"
+  eq "ref: vm-g wrongly protected by future-selector" '["future-selector"]' \
+    "$(jq -c '[.virtualization.vms[]? | select(.name=="vm-g") | .protectedBy] | first' "$WORK/ref.json")"
 else
   printf '  [SKIP] reference checkout not given (KDL_REF)\n'
 fi

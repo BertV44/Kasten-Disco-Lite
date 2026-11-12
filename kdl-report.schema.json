@@ -6497,7 +6497,7 @@
                 ]
               },
               "selector": {
-                "description": "\"all\" for an empty selector, otherwise an object carrying every selector form the policy declares (matchNames, matchExpressions, matchLabels); Kasten ANDs them.",
+                "description": "\"all\" for an empty selector (the catch-all), otherwise an object carrying every selector form the policy declares (matchNames, matchExpressions, matchLabels); Kasten ANDs them. A non-empty selector carrying none of those forms (a key from a newer Kasten) is {unrecognised: true, keys: [...]}: the coverage cannot resolve it, it is never a catch-all.",
                 "type": [
                   "string",
                   "object"
@@ -6531,6 +6531,14 @@
                     "additionalProperties": {
                       "type": "string"
                     }
+                  },
+                  "unrecognised": {
+                    "description": "true when the selector is non-empty but carries none of matchNames, matchExpressions, matchLabels: not resolvable, never a catch-all.",
+                    "type": "boolean"
+                  },
+                  "keys": {
+                    "description": "Top-level keys of the unrecognised selector (values are not published).",
+                    "$ref": "#/$defs/stringList"
                   }
                 }
               },

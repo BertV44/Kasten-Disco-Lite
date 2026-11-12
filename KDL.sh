@@ -2469,14 +2469,12 @@ debug "App policy names: $(_ep "$APP_POLICIES_JSON" | jq -r '[.items[]?.metadata
 ALL_NS_POLICIES="$(_ep "$APP_POLICIES_JSON" | jq '[
   .items[]? |
   select(
+    # Catch-all = a genuinely EMPTY selector (absent or {}), exactly the test
+    # policy_target_ns applies. A non-empty selector carrying none of the known
+    # forms (an unknown key from a newer Kasten) is "unrecognised", never a
+    # catch-all: counting it here reads it as protecting everything.
     (
-      .spec.selector == null or
-      (.spec.selector.matchExpressions == null and
-       .spec.selector.matchNames == null and
-       .spec.selector.matchLabels == null) or
-      (.spec.selector.matchExpressions == [] and
-       .spec.selector.matchNames == [] and
-       (.spec.selector.matchLabels == {} or .spec.selector.matchLabels == null))
+      .spec.selector == null or .spec.selector == {}
     )
     and ([.spec.actions[]?.action] | index("backup"))
     # An app-scoped policy (outside the K10 namespace) is never a catch-all.
@@ -3345,9 +3343,7 @@ if [ "$APP_POLICY_COUNT" -gt 0 ]; then
     [.items[]? | select(
       (
         .spec.selector == null or
-        .spec.selector == {} or
-        (.spec.selector.matchExpressions == null and .spec.selector.matchNames == null and .spec.selector.matchLabels == null) or
-        (.spec.selector | keys | length == 0)
+        .spec.selector == {}
       )
       and ([.spec.actions[]?.action] | index("backup"))
       and (.kdlAppScoped != true)
@@ -3358,9 +3354,7 @@ if [ "$APP_POLICY_COUNT" -gt 0 ]; then
     [.items[]? | select(
       (
         .spec.selector == null or
-        .spec.selector == {} or
-        (.spec.selector.matchExpressions == null and .spec.selector.matchNames == null and .spec.selector.matchLabels == null) or
-        (.spec.selector | keys | length == 0)
+        .spec.selector == {}
       )
       and ([.spec.actions[]?.action] | index("backup"))
       and (.kdlAppScoped != true)
@@ -5379,9 +5373,11 @@ if [ "$VM_CRD_EXISTS" = "true" ]; then
       # (docs.kasten.io usage/app_scoped_policies).
       if (.kdlAppScoped == true) then ($ns == (.metadata.namespace // ""))
       elif ($ns | glob_any($excl)) then false
-      elif $sel == null or $sel == {} or
-           ($sel.matchNames == null and $sel.matchExpressions == null and $sel.matchLabels == null)
-        then true
+      elif $sel == null or $sel == {} then true
+      # A non-empty selector with none of the three known forms is
+      # unrecognised: it can never count as covering the namespace.
+      elif ($sel.matchNames == null and $sel.matchExpressions == null and $sel.matchLabels == null)
+        then false
       else
         # matchNames, matchExpressions and matchLabels are ANDed. Only the name
         # based parts can be evaluated here (no namespace labels in this view):
@@ -12817,7 +12813,17 @@ REPORT_PROGRAM="$TEMP_DIR/kdl-report.jq"
                 + (if .spec.selector.matchExpressions != null then {matchExpressions: .spec.selector.matchExpressions} else {} end)
                 + (if (.spec.selector.matchLabels // {}) | length > 0
                    then {matchLabels: .spec.selector.matchLabels} else {} end) ) as $selForms |
-              if ($selForms | length) == 0 then "all" else $selForms end
+              # "all" only for a genuinely empty selector (the catch-all
+              # policy_target_ns uses). A non-empty selector carrying none of
+              # the three known forms (an unknown key from a newer Kasten) is
+              # published as its real content with an explicit marker: "all"
+              # there would read as a catch-all protection, the dangerous
+              # direction, while the coverage already treats it as
+              # unresolvable.
+              if ($selForms | length) > 0 then $selForms
+              elif (.spec.selector == null) or (.spec.selector == {}) then "all"
+              else { unrecognised: true,
+                     keys: ((.spec.selector | if type == "object" then keys else [] end)) } end
             ),
             retention: (.spec.retention // {}),
             # The snapshot retention the policy declares: the policy-level one,
@@ -13720,6 +13726,9 @@ def ordered_retention:
 def policy_selector_text:
   ( .selector ) as $sel
   | if ($sel | type) != "object" then "all namespaces"
+    elif $sel.unrecognised == true then
+      "selector not recognised" +
+      (if (($sel.keys // []) | length) > 0 then " (keys: " + (($sel.keys // []) | join(", ")) + ")" else "" end)
     else
       ($sel.matchExpressions // []) as $ex |
       ([$ex[]? | select(.key == vm_ref_key) | (.values // [])[]?]) as $vmRefs |

@@ -359,6 +359,14 @@ def formatNamespaceSelector:
   if type == "string" then
     if . == "all" then "<span class=\"badge ok\">All Namespaces</span>"
     else . end
+  elif type == "object" and .unrecognised == true then
+    # Non-empty selector with none of the forms KDL understands (a key from a
+    # newer Kasten): the coverage cannot resolve it, so it must never read as
+    # the catch-all "All Namespaces" badge.
+    "<span class=\"badge warn\">selector not recognised</span>" +
+    (if ((.keys // []) | length) > 0
+     then "<br><small>keys: <code>" + ((.keys // []) | map(tostring) | join("</code>, <code>")) + "</code></small>"
+     else "" end)
   elif type == "object" then
     # Every form the policy carries is shown: Kasten ANDs matchNames,
     # matchExpressions and matchLabels, so printing one of them reads as a wider
