@@ -56,10 +56,19 @@ embedded in `KDL.sh`, no change to any collection section):
 2. **Assign**: give each one a pseudonym.
 3. **Apply**: rewrite the string values that sit at an identifier position, the
    sentences, and every label key (see "Where a value is rewritten").
-4. **Check**: compare the anonymized report with the raw one. Everything that is
-   not an identifier position (numbers, booleans, enumerations, statuses, codes,
-   the check keys, KDL's own texts) must be identical. Any difference is a defect
-   of the anonymizer: KDL exits with status 1 and writes **no** report.
+4. **Check**: two controls on the anonymized report, either of which makes KDL exit
+   with status 1 and write **no** report.
+   - It is compared with the raw one: everything that is not an identifier position
+     (numbers, booleans, enumerations, statuses, codes, the check keys, KDL's own
+     texts) must be identical. Any difference is a defect of the anonymizer.
+   - **Leak guard**: the replacement is applied again to the anonymized report, and
+     nothing may be left to replace. A collected identifier that is still there (exact
+     value, or as a delimited part of a sentence) sits at a key that no rule reached,
+     typically a key added to the report and not to the lists of `KDL.sh`. The message
+     names the key path (`.some.new.key[0]`), never the value. A bare word that is a
+     word of KDL itself (`primary`, `monitoring`), a field name of the report or a
+     sentinel is not a leak: `role: "primary"` next to a customer namespace called
+     `primary` is the intended result.
 
 ### Where a value is rewritten
 
@@ -97,8 +106,12 @@ An identifier is collected from three sources:
   `pvcName`, `clusterName`, `primaryName`, `clusterId`, `bucket`, `container`,
   `target`, `region`, `host`, `endpoint`, `storageClass`, ... and the arrays
   that list them (`targetedNamespaces`, `unprotectedNamespaces`, `excludedApps`,
-  `retainerPolicies`, `matchNames`, `unprotectedVmList`, `storageClasses`,
-  `vmRefs`, ...; `roleRef` is `Kind/name`, only the name is an identifier).
+  `retainerPolicies`, `retainerOnDemandPolicies`, `retainerPausedPolicies`,
+  `unresolvedPolicies`, `sameProfileTwice`, `protectedBy`, `namespacesDenied`,
+  `vmNamespaces`, `matchNames`, `unprotectedVmList`, `storageClasses`, `vmRefs`, ...;
+  `roleRef` is `Kind/name`, only the name is an identifier), the ConfigMap of a
+  custom CA (`customCaCertificate`) and the host of the authentication provider
+  (`details` under `authentication`).
   RBAC subjects are
   classified by their `kind` (User, Group, ServiceAccount).
 - **By its shape, in any string** (values, error messages, notes, object keys):
@@ -186,7 +199,9 @@ the first role of the list above.
 
 A name that is a short common word (an `app` or `test` namespace) must not corrupt
 the words around it. Matching is done on whole runs of letters and digits, never
-on raw substrings, leftmost and longest first:
+on raw substrings, leftmost and longest first (a name that begins or ends with
+punctuation, such as `Acme Inc.`, `Acme (Prod)` or `+ops`, is matched literally
+first, with a word boundary on the side that is a letter or a digit):
 
 - an identifier of **5 characters or more**, or made of several runs
   (`kdrill-demo`, `k10:admins`, a UUID, a FQDN), matches wherever its runs line
@@ -205,10 +220,13 @@ Anonymization here is **pseudonymization of the identifiers KDL knows how to
 find**. It is not a proof that the report contains nothing identifying. Check
 what you send. In particular:
 
-- **A name at a key that is not listed above is not rewritten at that key**, even
-  when the same name was collected elsewhere: a bare word at an unlisted key is
-  taken for an enumeration or a status (see "Where a value is rewritten"). Keys
-  KDL adds later must be added to the lists in `KDL.sh`.
+- **A name at a key that is not listed above is not rewritten at that key**: a bare
+  word at an unlisted key is taken for an enumeration or a status (see "Where a
+  value is rewritten"). When the same name was collected elsewhere in the report and
+  carries a separator or a digit (`acme-prod`), the leak guard refuses the report
+  and names the key; a single plain word (`acme`) at an unlisted key cannot be told
+  from an enumeration and passes. Keys KDL adds later must be added to the lists in
+  `KDL.sh`.
 - **A name that is read nowhere else and sits at a key that is not listed above
   is not collected.** Free text published by the cluster (error messages,
   `procedureError`, `lastRunError`, notes) is protected only for the
