@@ -8431,24 +8431,12 @@ STORAGE_REPO_STRANDED_FLOOR=$(jq -n --argjson e "$STORAGE_REPO_ESTATE_BYTES" \
   '[$cap, ($e * $f)] | min | floor' 2>/dev/null)
 case "$STORAGE_REPO_STRANDED_FLOOR" in ''|*[!0-9]*) STORAGE_REPO_STRANDED_FLOOR=$STORAGE_REPO_STRANDED_FLOOR_BYTES ;; esac
 
-# Now add status field based on days since last maintenance
-STORAGE_REPO_MAINTENANCE=$(_ep "$STORAGE_REPO_MAINTENANCE" | jq -c \
-  --argjson drBlocked "$SR_DRBLOCK_PRESENT" \
-  --argjson drBlockDays "$SR_DRBLOCK_AGE" \
-  --argjson featPresent "$SR_FEAT_PRESENT" \
-  --argjson profileNames "$STORAGE_REPO_PROFILE_NAMES" \
-  --argjson policyNames "$STORAGE_REPO_POLICY_NAMES" \
-  --argjson maintPods "$STORAGE_REPO_MAINT_PODS" \
-  --argjson podsReadable "$STORAGE_REPO_PODS_READABLE" \
-  --slurpfile ownersF "$TEMP_DIR/sr_policy_owners.json" \
-  --slurpfile pcScopeF "$TEMP_DIR/pc_scope.json" \
-  --slurpfile rpcIndexF "$TEMP_DIR/sr_rpc_index.json" \
-  --slurpfile rpcArtF "$TEMP_DIR/sr_rpc_art.json" \
-  --argjson expiryGrace "$RESIDUAL_EXPIRY_GRACE_DAYS" \
-  --argjson strandedFloor "$STORAGE_REPO_STRANDED_FLOOR" \
-  --arg threshold "$STORAGE_REPO_MAINTENANCE_THRESHOLD_DAYS" \
-  --arg inactiveThreshold "$STORAGE_REPO_INACTIVE_THRESHOLD_DAYS" \
-  --arg now "$STORAGE_REPO_NOW" "$JQ_POLICY_KEY_LIB"'
+# ~96 KB of jq: a heredoc file read with -f, never an argument (Linux caps one
+# argument at 131072 bytes; see REPORT_PROGRAM).
+SR_MAINT_PROGRAM="$TEMP_DIR/kdl-sr-maint.jq"
+{
+  printf '%s\n' "$JQ_POLICY_KEY_LIB"
+  cat <<'KDL_SR_MAINT_EOF'
   # Same RFC3339Nano tolerance as the per-repo filter, and wrapped in try so a
   # single unparseable timestamp degrades that one repo to "unknown age"
   # instead of erroring out and emptying the entire array.
@@ -9931,7 +9919,26 @@ STORAGE_REPO_MAINTENANCE=$(_ep "$STORAGE_REPO_MAINTENANCE" | jq -c \
       (if (.orphaned == true) and (.orphanReason == "namespace-deleted") then "orphan-namespace-deleted" else empty end),
       (if (.orphaned == true) and (.orphanReason == "namespace-recreated") then "orphan-namespace-recreated" else empty end)
     ]})
-' 2>/dev/null) || { _jq_fail "storage repository maintenance"; STORAGE_REPO_MAINTENANCE='[]'; }
+KDL_SR_MAINT_EOF
+} > "$SR_MAINT_PROGRAM"
+# Now add status field based on days since last maintenance
+STORAGE_REPO_MAINTENANCE=$(_ep "$STORAGE_REPO_MAINTENANCE" | jq -c \
+  --argjson drBlocked "$SR_DRBLOCK_PRESENT" \
+  --argjson drBlockDays "$SR_DRBLOCK_AGE" \
+  --argjson featPresent "$SR_FEAT_PRESENT" \
+  --argjson profileNames "$STORAGE_REPO_PROFILE_NAMES" \
+  --argjson policyNames "$STORAGE_REPO_POLICY_NAMES" \
+  --argjson maintPods "$STORAGE_REPO_MAINT_PODS" \
+  --argjson podsReadable "$STORAGE_REPO_PODS_READABLE" \
+  --slurpfile ownersF "$TEMP_DIR/sr_policy_owners.json" \
+  --slurpfile pcScopeF "$TEMP_DIR/pc_scope.json" \
+  --slurpfile rpcIndexF "$TEMP_DIR/sr_rpc_index.json" \
+  --slurpfile rpcArtF "$TEMP_DIR/sr_rpc_art.json" \
+  --argjson expiryGrace "$RESIDUAL_EXPIRY_GRACE_DAYS" \
+  --argjson strandedFloor "$STORAGE_REPO_STRANDED_FLOOR" \
+  --arg threshold "$STORAGE_REPO_MAINTENANCE_THRESHOLD_DAYS" \
+  --arg inactiveThreshold "$STORAGE_REPO_INACTIVE_THRESHOLD_DAYS" \
+  --arg now "$STORAGE_REPO_NOW" -f "$SR_MAINT_PROGRAM" 2>/dev/null) || { _jq_fail "storage repository maintenance"; STORAGE_REPO_MAINTENANCE='[]'; }
 
 if ! _ep "$STORAGE_REPO_MAINTENANCE" | jq -e '.' >/dev/null 2>&1; then
   STORAGE_REPO_MAINTENANCE='[]'

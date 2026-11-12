@@ -42,7 +42,7 @@ if [ "${KDL_CI_NO_SHELLCHECK:-0}" = 1 ]; then
 else
   command -v shellcheck >/dev/null 2>&1 || fail "shellcheck is not installed (set KDL_CI_NO_SHELLCHECK=1 to skip)"
   # shellcheck disable=SC2086
-  shellcheck -s sh $SCRIPTS .github/scripts/ci.sh .github/scripts/check-features.sh || fail "shellcheck reported alerts (0 expected)"
+  shellcheck -s sh $SCRIPTS .github/scripts/ci.sh .github/scripts/check-features.sh .github/scripts/check-argsize.sh || fail "shellcheck reported alerts (0 expected)"
   printf 'shellcheck: 0 alert\n'
 fi
 
