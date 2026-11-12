@@ -151,5 +151,18 @@ hasnt "terminal: the restore section is rendered, not an error" "$WORK/rt0.txt" 
 if [ "$(cat "$WORK/rt0.html.rc")" = 0 ]; then ok "html: exit 0"; else bad "html: exit status" "$(cat "$WORK/rt0.html.rc"): $(head -c 200 "$WORK/rt0.html.err")"; fi
 has "html: the restore row says 'unknown time'" "$WORK/rt0.html" "<td>unknown time</td>"
 
+#### TEST item 9: data that looks like a colour marker
+mutate col0 '.platform = "Open@C_RED@Shift @C_BOLD@x@C_RESET@ end"'
+txt col0
+has "no colour: the data prints as typed" "$WORK/col0.txt" "Platform: Open@C_RED@Shift @C_BOLD@x@C_RESET@ end"
+txt col0 color
+ESC=$(printf '\033')
+has "colour: the data still prints as typed" "$WORK/col0.txt" "Platform: Open@C_RED@Shift @C_BOLD@x@C_RESET@ end"
+# the escapes come from KDL's own markers only: the same count as the unmutated report
+render "$BASE" "$WORK/base.color.txt" color
+_nb=$(grep -c "$ESC" "$WORK/base.color.txt"); _nm=$(grep -c "$ESC" "$WORK/col0.txt")
+if [ "$_nb" = "$_nm" ]; then ok "colour: the mutated report has the same number of coloured lines as the base ($_nb)"; else bad "colour: coloured lines" "base $_nb, mutated $_nm"; fi
+hasnt "no stray SOH byte in the text" "$WORK/col0.txt" "$(printf '\001')"
+
 printf '\nPASS=%s FAIL=%s\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

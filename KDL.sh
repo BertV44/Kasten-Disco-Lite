@@ -14811,7 +14811,30 @@ _C_CYAN=$(printf '%b' "$COLOR_CYAN")
 _C_BOLD=$(printf '%b' "$COLOR_BOLD")
 _C_RESET=$(printf '%b' "$COLOR_RESET")
 
-if ! jq -r -f "$RENDER_PROGRAM" "$REPORT_JSON" > "$TEMP_DIR/kdl-render.txt"; then
+# Data is text, never markup: a value that reads like a colour marker (a policy
+# called "@C_RED@") must print as typed, not turn the rest of the line red. The
+# markers are plain text and one sed turns them into escapes over the WHOLE
+# render, so the sequence "@C_" is neutralised in the DATA first (an SOH byte
+# after the "@", which a JSON report cannot carry unescaped) and restored after
+# the sed. A report without that sequence (every real one) is rendered as is.
+_SOH=$(printf '\001')
+RENDER_INPUT="$REPORT_JSON"
+if grep -q '@C_' "$REPORT_JSON" 2>/dev/null; then
+  RENDER_INPUT="$TEMP_DIR/kdl-render-input.json"
+  # shellcheck disable=SC2016  # jq program: $vars are jq variables
+  if ! jq -c --arg soh "$_SOH" '
+      def neutral: gsub("@C_"; "@" + $soh + "C_");
+      def esc: if type == "string" then neutral
+               elif type == "array" then map(esc)
+               elif type == "object" then with_entries(.key |= neutral | .value |= esc)
+               else . end;
+      esc' "$REPORT_JSON" > "$RENDER_INPUT"; then
+    error "The terminal report could not be prepared from the JSON (jq error)."
+    exit 1
+  fi
+fi
+
+if ! jq -r -f "$RENDER_PROGRAM" "$RENDER_INPUT" > "$TEMP_DIR/kdl-render.txt"; then
   error "The terminal report could not be rendered from the JSON (jq error)."
   exit 1
 fi
@@ -14825,6 +14848,7 @@ kdl_colorize() {
     -e "s/@C_CYAN@/${_C_CYAN}/g" \
     -e "s/@C_BOLD@/${_C_BOLD}/g" \
     -e "s/@C_RESET@/${_C_RESET}/g" \
+    -e "s/@${_SOH}C_/@C_/g" \
     "$TEMP_DIR/kdl-render.txt"
 }
 
