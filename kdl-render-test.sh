@@ -184,5 +184,31 @@ has "html PARTIAL: the status and count are shown" "$WORK/pre1.html" "Policy pre
 has "html NOT_ASSESSED: the status is shown" "$WORK/pre2.html" "Policy presets: NOT_ASSESSED"
 hasnt "html OK: no presets box" "$WORK/pre3.html" "Policy presets:"
 
+#### TEST item 11: the terminal best practices are the HTML's (catalog, levels)
+mutate bp0 '.bestPractices = {disasterRecovery: "CONFIGURED_NOT_HEALTHY", immutability: "NOT_CONFIGURED", policyPresets: "NOT_USED",
+  monitoring: "NOT_ENABLED", resourceLimits: "PARTIAL", namespaceProtection: "GAPS_DETECTED", vmProtection: "N/A",
+  vmSnapshotConsistency: "WARN", authentication: "NOT_CONFIGURED", encryption: "NOT_CONFIGURED", auditLogging: "NOT_ENABLED",
+  k10InfraVolumeAccessMode: "WARN", storageRepositoryMaintenance: "FAILING_INACTIVE", residualSnapshots: "PARTIAL",
+  clusterScopedResources: "NOT_CONFIGURED", exportRetentionExplicit: "WARN", policiesWithoutExport: "WARN",
+  snapshotRetentionHigh: "WARN", snapshotRetentionZero: "WARN"}'
+txt bp0
+_n=$(grep -cE '^  \[(OK|WARN|FAIL|INFO)\] +(Disaster Recovery|Immutability|Policy Presets|Monitoring|Resource Limits|Namespace Protection|VM Protection|VM snapshot consistency|Authentication|KMS Encryption|Audit Logging|K10 infra volumes|Repository maintenance|Residual snapshots|Cluster-scoped|Export retention|Export coverage|Snapshot retention|Fast local recovery):' "$WORK/bp0.txt")
+if [ "$_n" = "$(jq '.bestPracticesCatalog | length' "$WORK/bp0.json")" ]; then ok "every check of the catalog has its line ($_n)"; else bad "best practice lines" "$_n lines for $(jq '.bestPracticesCatalog | length' "$WORK/bp0.json") catalog checks"; fi
+for pair in 'FAIL:Disaster Recovery' 'WARN:Immutability' 'INFO:Policy Presets' 'INFO:Monitoring' 'INFO:Resource Limits' \
+            'WARN:Namespace Protection' 'INFO:VM Protection' 'WARN:VM snapshot consistency' 'FAIL:Authentication' \
+            'INFO:KMS Encryption' 'INFO:Audit Logging' 'WARN:K10 infra volumes' 'WARN:Repository maintenance' \
+            'WARN:Residual snapshots' 'INFO:Cluster-scoped' 'WARN:Export retention' 'WARN:Export coverage' \
+            'INFO:Snapshot retention' 'WARN:Fast local recovery'; do
+  _lv=${pair%%:*}; _lb=${pair#*:}
+  if grep -qE "^  \\[$_lv\\] +$_lb:" "$WORK/bp0.txt"; then ok "level of '$_lb' is $_lv (the catalog's)"; else bad "level of '$_lb'" "expected [$_lv]: $(grep -E "^  \\[[A-Z]+\\] +$_lb:" "$WORK/bp0.txt")"; fi
+done
+# the value rule of the repository maintenance check, as in the HTML
+for pair in FAILING:FAIL FAILING_INACTIVE:WARN BLOCKED_DR_OWNERSHIP:WARN DISABLED_BY_CONFIG:WARN NOT_CONFIGURED:INFO NOT_ASSESSED:INFO OK:OK; do
+  _v=${pair%%:*}; _lv=${pair#*:}
+  mutate "srm-$_v" ".bestPractices.storageRepositoryMaintenance = \"$_v\""
+  txt "srm-$_v"
+  if grep -qE "^  \\[$_lv\\] +Repository maintenance:" "$WORK/srm-$_v.txt"; then ok "Repository maintenance $_v is [$_lv]"; else bad "Repository maintenance $_v" "expected [$_lv]: $(grep 'Repository maintenance:' "$WORK/srm-$_v.txt")"; fi
+done
+
 printf '\nPASS=%s FAIL=%s\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

@@ -14620,8 +14620,38 @@ def sec_ransomware:
         "  @C_RED@Profile(s) skipping TLS verification:@C_RESET@",
         ( $p.tlsVerification.profilesSkippingTls[] | "    - " + .name )
       else empty end );
+# The level of a best-practice line is the level of the HTML report, from the same
+# place: the report's own bestPracticesCatalog (key, severity) and, for
+# storageRepositoryMaintenance, the rule that follows the VALUE (kdl-json-to-html.sh:
+# bpSevMap and bpSeverityOf). A line is [OK] when the value is a passing one,
+# [INFO] when it could not be assessed or does not apply (N/A), and otherwise [FAIL]
+# (crit), [WARN] (warn) or [INFO] (info). Spacing after the tag is by level.
+def bp_ok($v):
+  (["CONFIGURED","IN_USE","ENABLED","COMPLETE","OK","VALID","COMPLIANT"] | index($v | tostring)) != null or ($v == true);
+def bp_sev($cat; $key; $v):
+  ( [ $cat[] | select(.key == $key) ] | .[0] ) as $c
+  | if $c == null then null
+    else ( if $c.severity == "value-dependent" then $c.baseSeverity else $c.severity end ) as $base
+      | if $key == "storageRepositoryMaintenance" then
+          ( if $v == "FAILING" then "crit"
+            elif ($v == "FAILING_INACTIVE") or ($v == "BLOCKED_DR_OWNERSHIP") or ($v == "DISABLED_BY_CONFIG") then "warn"
+            elif $v == "NOT_CONFIGURED" then null
+            else $base end )
+        else $base end
+    end;
+def bp_tag($cat; $key; $v):
+  if ($v == "NOT_ASSESSED") or ($v == "N/A") then "@C_CYAN@[INFO]@C_RESET@  "
+  elif bp_ok($v) then "@C_GREEN@[OK]@C_RESET@ "
+  else
+    ( bp_sev($cat; $key; $v) ) as $s
+    | if $s == "crit" then "@C_RED@[FAIL]@C_RESET@ "
+      elif $s == "warn" then "@C_YELLOW@[WARN]@C_RESET@  "
+      else "@C_CYAN@[INFO]@C_RESET@  " end
+  end;
+
 def sec_bestpractices:
   .bestPractices as $bp
+  | (.bestPracticesCatalog // []) as $cat
   | .disasterRecovery as $dr
   | .coverage as $cov
   | .virtualization as $vz
@@ -14635,149 +14665,165 @@ def sec_bestpractices:
   | "",
     "@C_BOLD@[LIST] Best Practices Compliance@C_RESET@",
     ( if $bp.disasterRecovery == "ENABLED" then
-        "  @C_GREEN@[OK]@C_RESET@ Disaster Recovery:    @C_GREEN@ENABLED@C_RESET@ (\($dr.mode))"
+        "  \(bp_tag($cat; "disasterRecovery"; $bp.disasterRecovery))Disaster Recovery:    @C_GREEN@ENABLED@C_RESET@ (\($dr.mode))"
       elif $dr.enabled == true then
-        "  @C_YELLOW@[WARN]@C_RESET@ Disaster Recovery:    @C_YELLOW@\($dr.status)@C_RESET@ (\($dr.mode))"
+        "  \(bp_tag($cat; "disasterRecovery"; $bp.disasterRecovery))Disaster Recovery:    @C_YELLOW@\($dr.status)@C_RESET@ (\($dr.mode))"
       else
-        "  @C_RED@[FAIL]@C_RESET@ Disaster Recovery:    @C_RED@NOT ENABLED@C_RESET@"
+        "  \(bp_tag($cat; "disasterRecovery"; $bp.disasterRecovery))Disaster Recovery:    @C_RED@NOT ENABLED@C_RESET@"
       end ),
     ( if $bp.immutability == "ENABLED" then
-        "  @C_GREEN@[OK]@C_RESET@ Immutability:         @C_GREEN@ENABLED@C_RESET@ (\(.profiles.immutableCount) profiles)"
+        "  \(bp_tag($cat; "immutability"; $bp.immutability))Immutability:         @C_GREEN@ENABLED@C_RESET@ (\(.profiles.immutableCount) profiles)"
       else
-        "  @C_YELLOW@[WARN]@C_RESET@  Immutability:         @C_YELLOW@NOT CONFIGURED@C_RESET@"
+        "  \(bp_tag($cat; "immutability"; $bp.immutability))Immutability:         @C_YELLOW@NOT CONFIGURED@C_RESET@"
       end ),
     ( if $bp.policyPresets == "IN_USE" then
-        "  @C_GREEN@[OK]@C_RESET@ Policy Presets:       @C_GREEN@IN USE@C_RESET@ (\(.policyPresets.count) presets)"
+        "  \(bp_tag($cat; "policyPresets"; $bp.policyPresets))Policy Presets:       @C_GREEN@IN USE@C_RESET@ (\(.policyPresets.count) presets)"
       else
-        "  @C_YELLOW@[INFO]@C_RESET@  Policy Presets:       Not used (optional - standardizes SLAs)"
+        "  \(bp_tag($cat; "policyPresets"; $bp.policyPresets))Policy Presets:       Not used (optional - standardizes SLAs)"
       end ),
     ( if $bp.monitoring == "ENABLED" then
         ( if .monitoring.prometheusRemoteWrite.enabled == true then
-            "  @C_GREEN@[OK]@C_RESET@ Monitoring:           @C_GREEN@ENABLED@C_RESET@ (Prometheus + remote write)"
+            "  \(bp_tag($cat; "monitoring"; $bp.monitoring))Monitoring:           @C_GREEN@ENABLED@C_RESET@ (Prometheus + remote write)"
           else
-            "  @C_GREEN@[OK]@C_RESET@ Monitoring:           @C_GREEN@ENABLED@C_RESET@ (Prometheus)"
+            "  \(bp_tag($cat; "monitoring"; $bp.monitoring))Monitoring:           @C_GREEN@ENABLED@C_RESET@ (Prometheus)"
           end )
       else
-        "  @C_YELLOW@[WARN]@C_RESET@  Monitoring:           @C_YELLOW@NOT ENABLED@C_RESET@"
-      end ),
-    ( if .kanister.blueprints.count > 0 then
-        "  @C_GREEN@[OK]@C_RESET@ Kanister Blueprints:  @C_GREEN@\(.kanister.blueprints.count) configured@C_RESET@"
-      else
-        "  @C_YELLOW@[INFO]@C_RESET@  Kanister Blueprints:  None (optional for app-consistent backups)"
+        "  \(bp_tag($cat; "monitoring"; $bp.monitoring))Monitoring:           @C_YELLOW@NOT ENABLED@C_RESET@"
       end ),
     ( if $bp.resourceLimits == "CONFIGURED" then
-        "  @C_GREEN@[OK]@C_RESET@ Resource Limits:      @C_GREEN@CONFIGURED@C_RESET@"
+        "  \(bp_tag($cat; "resourceLimits"; $bp.resourceLimits))Resource Limits:      @C_GREEN@CONFIGURED@C_RESET@"
       else
-        "  @C_CYAN@[INFO]@C_RESET@  Resource Limits:      @C_CYAN@PARTIAL@C_RESET@ (informational, not a warning - \($kr.withoutLimits) container(s) without limits; service-mesh/monitoring sidecars routinely lack them)"
+        "  \(bp_tag($cat; "resourceLimits"; $bp.resourceLimits))Resource Limits:      @C_CYAN@PARTIAL@C_RESET@ (informational, not a warning - \($kr.withoutLimits) container(s) without limits; service-mesh/monitoring sidecars routinely lack them)"
       end ),
     ( if $bp.namespaceProtection == "COMPLETE" then
-        "  @C_GREEN@[OK]@C_RESET@ Namespace Protection: @C_GREEN@COMPLETE@C_RESET@"
+        "  \(bp_tag($cat; "namespaceProtection"; $bp.namespaceProtection))Namespace Protection: @C_GREEN@COMPLETE@C_RESET@"
       elif $bp.namespaceProtection == "NOT_ASSESSED" then
         ( if $cov.protection.policySetPartial == true and ($nsdenied | not) then
-            "  @C_CYAN@[INFO]@C_RESET@  Namespace Protection: NOT ASSESSED (partial policy set - policies in unreadable namespaces may protect the namespaces reported unmatched)"
+            "  \(bp_tag($cat; "namespaceProtection"; $bp.namespaceProtection))Namespace Protection: NOT ASSESSED (partial policy set - policies in unreadable namespaces may protect the namespaces reported unmatched)"
           elif $nsdenied then
-            "  @C_CYAN@[INFO]@C_RESET@  Namespace Protection: NOT ASSESSED (RBAC-limited - cluster-wide namespace listing was denied)"
+            "  \(bp_tag($cat; "namespaceProtection"; $bp.namespaceProtection))Namespace Protection: NOT ASSESSED (RBAC-limited - cluster-wide namespace listing was denied)"
           else
-            "  @C_CYAN@[INFO]@C_RESET@  Namespace Protection: NOT ASSESSED (\($cov.protection.unresolvedPolicyCount) policy selector(s) use an operator KDL does not evaluate)"
+            "  \(bp_tag($cat; "namespaceProtection"; $bp.namespaceProtection))Namespace Protection: NOT ASSESSED (\($cov.protection.unresolvedPolicyCount) policy selector(s) use an operator KDL does not evaluate)"
           end )
       else
-        "  @C_YELLOW@[INFO]@C_RESET@  Namespace Protection: GAPS DETECTED (optional - \($cov.unprotectedBreakdown.actionable) actionable of \($cov.unprotectedNamespaces.count) unprotected)"
+        "  \(bp_tag($cat; "namespaceProtection"; $bp.namespaceProtection))Namespace Protection: GAPS DETECTED (optional - \($cov.unprotectedBreakdown.actionable) actionable of \($cov.unprotectedNamespaces.count) unprotected)"
       end ),
     ( if $bp.vmProtection == "COMPLETE" then
-        "  @C_GREEN@[OK]@C_RESET@ VM Protection:        @C_GREEN@COMPLETE@C_RESET@ (\($vz.totalVMs) VMs)"
+        "  \(bp_tag($cat; "vmProtection"; $bp.vmProtection))VM Protection:        @C_GREEN@COMPLETE@C_RESET@ (\($vz.totalVMs) VMs)"
       elif $bp.vmProtection == "PARTIAL" then
-        "  @C_YELLOW@[WARN]@C_RESET@  VM Protection:        @C_YELLOW@PARTIAL@C_RESET@ (\($vz.protection.protectedVMs)/\($vz.totalVMs) VMs protected)"
+        "  \(bp_tag($cat; "vmProtection"; $bp.vmProtection))VM Protection:        @C_YELLOW@PARTIAL@C_RESET@ (\($vz.protection.protectedVMs)/\($vz.totalVMs) VMs protected)"
       elif $bp.vmProtection == "NOT_CONFIGURED" then
-        "  @C_RED@[FAIL]@C_RESET@ VM Protection:        @C_RED@NOT CONFIGURED@C_RESET@ (\($vz.totalVMs) VMs unprotected)"
+        "  \(bp_tag($cat; "vmProtection"; $bp.vmProtection))VM Protection:        @C_RED@NOT CONFIGURED@C_RESET@ (\($vz.totalVMs) VMs unprotected)"
       elif $bp.vmProtection == "NOT_ASSESSED" then
-        "  @C_CYAN@[INFO]@C_RESET@  VM Protection:        NOT ASSESSED (partial policy set - a policy in an unreadable namespace may protect VMs listed as unprotected)"
-      else empty end ),
-    ( if $bp.authentication == "CONFIGURED" then
-        "  @C_GREEN@[OK]@C_RESET@ Authentication:       @C_GREEN@CONFIGURED@C_RESET@ (\($sec.authentication.method))"
+        "  \(bp_tag($cat; "vmProtection"; $bp.vmProtection))VM Protection:        NOT ASSESSED (partial policy set - a policy in an unreadable namespace may protect VMs listed as unprotected)"
       else
-        "  @C_RED@[FAIL]@C_RESET@ Authentication:       @C_RED@NOT CONFIGURED@C_RESET@"
+        "  \(bp_tag($cat; "vmProtection"; $bp.vmProtection))VM Protection:        \($bp.vmProtection // "N/A") (no VM to protect on this cluster)"
+      end ),
+    ( if $bp.vmSnapshotConsistency == "OK" then
+        "  \(bp_tag($cat; "vmSnapshotConsistency"; $bp.vmSnapshotConsistency))VM snapshot consistency: @C_GREEN@OK@C_RESET@ (no crash-consistent VM restore point)"
+      elif $bp.vmSnapshotConsistency == "WARN" then
+        "  \(bp_tag($cat; "vmSnapshotConsistency"; $bp.vmSnapshotConsistency))VM snapshot consistency: @C_YELLOW@WARN@C_RESET@ (\($vz.vmRestorePointConsistency.crashConsistent // 0) crash-consistent VM restore point(s) - the guest was not quiesced)"
+      else
+        "  \(bp_tag($cat; "vmSnapshotConsistency"; $bp.vmSnapshotConsistency))VM snapshot consistency: \($bp.vmSnapshotConsistency // "N/A") (no VM restore point to judge)"
+      end ),
+    ( if $bp.authentication == "CONFIGURED" then
+        "  \(bp_tag($cat; "authentication"; $bp.authentication))Authentication:       @C_GREEN@CONFIGURED@C_RESET@ (\($sec.authentication.method))"
+      else
+        "  \(bp_tag($cat; "authentication"; $bp.authentication))Authentication:       @C_RED@NOT CONFIGURED@C_RESET@"
       end ),
     ( if $bp.encryption == "CONFIGURED" then
-        "  @C_GREEN@[OK]@C_RESET@ KMS Encryption:       @C_GREEN@CONFIGURED@C_RESET@ (\($sec.encryption.provider))"
+        "  \(bp_tag($cat; "encryption"; $bp.encryption))KMS Encryption:       @C_GREEN@CONFIGURED@C_RESET@ (\($sec.encryption.provider))"
       else
-        "  @C_CYAN@[INFO]@C_RESET@ KMS Encryption:       @C_CYAN@NOT CONFIGURED@C_RESET@ (optional - for data-at-rest encryption)"
+        "  \(bp_tag($cat; "encryption"; $bp.encryption))KMS Encryption:       @C_CYAN@NOT CONFIGURED@C_RESET@ (optional - for data-at-rest encryption)"
       end ),
     ( if $bp.auditLogging == "ENABLED" then
-        "  @C_GREEN@[OK]@C_RESET@ Audit Logging:        @C_GREEN@ENABLED@C_RESET@ (\($sec.auditLogging.targets // ""))"
+        "  \(bp_tag($cat; "auditLogging"; $bp.auditLogging))Audit Logging:        @C_GREEN@ENABLED@C_RESET@ (\($sec.auditLogging.targets // ""))"
       else
-        "  @C_YELLOW@[INFO]@C_RESET@  Audit Logging:        Not enabled (optional - SIEM integration)"
+        "  \(bp_tag($cat; "auditLogging"; $bp.auditLogging))Audit Logging:        Not enabled (optional - SIEM integration)"
       end ),
     ( if $bp.snapshotRetentionHigh == "OK" then
-        "  @C_GREEN@[OK]@C_RESET@ Snapshot retention:   @C_GREEN@WITHIN LIMITS@C_RESET@ (no policy with snapshot retention >7)"
+        "  \(bp_tag($cat; "snapshotRetentionHigh"; $bp.snapshotRetentionHigh))Snapshot retention:   @C_GREEN@WITHIN LIMITS@C_RESET@ (no policy with snapshot retention >7)"
       elif $bp.snapshotRetentionHigh == "NOT_ASSESSED" then
-        "  @C_CYAN@[INFO]@C_RESET@  Snapshot retention:   NOT ASSESSED (partial policy set - policies in unreadable namespaces were not checked)"
+        "  \(bp_tag($cat; "snapshotRetentionHigh"; $bp.snapshotRetentionHigh))Snapshot retention:   NOT ASSESSED (partial policy set - policies in unreadable namespaces were not checked)"
       else
-        "  @C_YELLOW@[WARN]@C_RESET@  Snapshot retention:   @C_YELLOW@HIGH@C_RESET@ (\($ra.snapshotRetentionHigh.count) policy/policies with snapshot retention >7 - source SC I/O impact)",
+        "  \(bp_tag($cat; "snapshotRetentionHigh"; $bp.snapshotRetentionHigh))Snapshot retention:   @C_YELLOW@HIGH@C_RESET@ (\($ra.snapshotRetentionHigh.count) policy/policies with snapshot retention >7 - source SC I/O impact)",
         ( $ra.snapshotRetentionHigh.items[:5][] | "      - " + .name + " (max=" + (.max|tostring) + ")" )
       end ),
     ( if $bp.snapshotRetentionZero == "OK" then
-        "  @C_GREEN@[OK]@C_RESET@ Fast local recovery:  @C_GREEN@AVAILABLE@C_RESET@ (all backup policies retain at least 1 snapshot)"
+        "  \(bp_tag($cat; "snapshotRetentionZero"; $bp.snapshotRetentionZero))Fast local recovery:  @C_GREEN@AVAILABLE@C_RESET@ (all backup policies retain at least 1 snapshot)"
       elif $bp.snapshotRetentionZero == "NOT_ASSESSED" then
-        "  @C_CYAN@[INFO]@C_RESET@  Fast local recovery:  NOT ASSESSED (partial policy set - policies in unreadable namespaces were not checked)"
+        "  \(bp_tag($cat; "snapshotRetentionZero"; $bp.snapshotRetentionZero))Fast local recovery:  NOT ASSESSED (partial policy set - policies in unreadable namespaces were not checked)"
       else
-        "  @C_YELLOW@[WARN]@C_RESET@  Fast local recovery:  @C_YELLOW@LIMITED@C_RESET@ (\($ra.snapshotRetentionZero.count) policy/policies with zero snapshot retention)",
+        "  \(bp_tag($cat; "snapshotRetentionZero"; $bp.snapshotRetentionZero))Fast local recovery:  @C_YELLOW@LIMITED@C_RESET@ (\($ra.snapshotRetentionZero.count) policy/policies with zero snapshot retention)",
         ( $ra.snapshotRetentionZero.items[:5][] | "      - " + . )
       end ),
     ( if $bp.exportRetentionExplicit == "OK" then
-        "  @C_GREEN@[OK]@C_RESET@ Export retention:     @C_GREEN@EXPLICIT@C_RESET@"
+        "  \(bp_tag($cat; "exportRetentionExplicit"; $bp.exportRetentionExplicit))Export retention:     @C_GREEN@EXPLICIT@C_RESET@"
       elif $bp.exportRetentionExplicit == "NOT_ASSESSED" then
-        "  @C_CYAN@[INFO]@C_RESET@  Export retention:     NOT ASSESSED (partial policy set - policies in unreadable namespaces were not checked)"
+        "  \(bp_tag($cat; "exportRetentionExplicit"; $bp.exportRetentionExplicit))Export retention:     NOT ASSESSED (partial policy set - policies in unreadable namespaces were not checked)"
       else
-        "  @C_YELLOW@[WARN]@C_RESET@  Export retention:     @C_YELLOW@IMPLICIT@C_RESET@ (\($ra.exportWithoutExplicitRetention.count) policy/policies with export but no explicit .retention)",
+        "  \(bp_tag($cat; "exportRetentionExplicit"; $bp.exportRetentionExplicit))Export retention:     @C_YELLOW@IMPLICIT@C_RESET@ (\($ra.exportWithoutExplicitRetention.count) policy/policies with export but no explicit .retention)",
         ( $ra.exportWithoutExplicitRetention.items[:5][] | "      - " + . )
       end ),
     ( if $bp.clusterScopedResources == "CONFIGURED" then
-        "  @C_GREEN@[OK]@C_RESET@ Cluster-scoped:       @C_GREEN@CONFIGURED@C_RESET@ (CRDs/ClusterRoles backed up)"
+        "  \(bp_tag($cat; "clusterScopedResources"; $bp.clusterScopedResources))Cluster-scoped:       @C_GREEN@CONFIGURED@C_RESET@ (CRDs/ClusterRoles backed up)"
       elif $bp.clusterScopedResources == "NOT_ASSESSED" then
-        "  @C_CYAN@[INFO]@C_RESET@  Cluster-scoped:       NOT ASSESSED (partial policy set - policies in unreadable namespaces were not checked)"
+        "  \(bp_tag($cat; "clusterScopedResources"; $bp.clusterScopedResources))Cluster-scoped:       NOT ASSESSED (partial policy set - policies in unreadable namespaces were not checked)"
       else
-        "  @C_YELLOW@[INFO]@C_RESET@  Cluster-scoped:       Not configured (no policy with includeClusterResources or appType=cluster)"
+        "  \(bp_tag($cat; "clusterScopedResources"; $bp.clusterScopedResources))Cluster-scoped:       Not configured (no policy with includeClusterResources or appType=cluster)"
       end ),
     ( if $bp.k10InfraVolumeAccessMode == "OK" then
-        "  @C_GREEN@[OK]@C_RESET@ K10 infra volumes:    @C_GREEN@RWO / BLOCK-BACKED@C_RESET@ (\($iv.total) Helm-created PVC(s))"
+        "  \(bp_tag($cat; "k10InfraVolumeAccessMode"; $bp.k10InfraVolumeAccessMode))K10 infra volumes:    @C_GREEN@RWO / BLOCK-BACKED@C_RESET@ (\($iv.total) Helm-created PVC(s))"
       elif $bp.k10InfraVolumeAccessMode == "NOT_ASSESSED" and $iv.total == 0 then
-        "  @C_CYAN@[INFO]@C_RESET@  K10 infra volumes:    NOT ASSESSED (no Helm-created K10 PVC visible in \($iv.namespace))"
+        "  \(bp_tag($cat; "k10InfraVolumeAccessMode"; $bp.k10InfraVolumeAccessMode))K10 infra volumes:    NOT ASSESSED (no Helm-created K10 PVC visible in \($iv.namespace))"
       elif $bp.k10InfraVolumeAccessMode == "NOT_ASSESSED" then
-        "  @C_CYAN@[INFO]@C_RESET@  K10 infra volumes:    NOT ASSESSED (all RWO, but backend shape undetermined on \($backendUnassessed) of \($iv.total) volume(s))"
+        "  \(bp_tag($cat; "k10InfraVolumeAccessMode"; $bp.k10InfraVolumeAccessMode))K10 infra volumes:    NOT ASSESSED (all RWO, but backend shape undetermined on \($backendUnassessed) of \($iv.total) volume(s))"
       else
-        "  @C_YELLOW@[WARN]@C_RESET@  K10 infra volumes:    @C_YELLOW@REVIEW@C_RESET@ (\($iv.readWriteManyCount) RWX, \($iv.sharedFilesystemCount) on shared filesystem - RWO on block storage recommended)",
+        "  \(bp_tag($cat; "k10InfraVolumeAccessMode"; $bp.k10InfraVolumeAccessMode))K10 infra volumes:    @C_YELLOW@REVIEW@C_RESET@ (\($iv.readWriteManyCount) RWX, \($iv.sharedFilesystemCount) on shared filesystem - RWO on block storage recommended)",
         ( $iv.findings[:5][] | "      - " + .name + ": " + (.reasons | join("; ")) )
       end ),
     ( if $bp.policiesWithoutExport == "OK" then
-        "  @C_GREEN@[OK]@C_RESET@ Export coverage:      @C_GREEN@ALL POLICIES EXPORT@C_RESET@"
+        "  \(bp_tag($cat; "policiesWithoutExport"; $bp.policiesWithoutExport))Export coverage:      @C_GREEN@ALL POLICIES EXPORT@C_RESET@"
       elif $bp.policiesWithoutExport == "NOT_ASSESSED" then
-        "  @C_CYAN@[INFO]@C_RESET@  Export coverage:      NOT ASSESSED (partial policy set - policies in unreadable namespaces were not checked)"
+        "  \(bp_tag($cat; "policiesWithoutExport"; $bp.policiesWithoutExport))Export coverage:      NOT ASSESSED (partial policy set - policies in unreadable namespaces were not checked)"
       else
-        "  @C_YELLOW@[WARN]@C_RESET@  Export coverage:      @C_YELLOW@\(.policiesWithoutExport.count) policy/policies snapshot-only (no export)@C_RESET@",
+        "  \(bp_tag($cat; "policiesWithoutExport"; $bp.policiesWithoutExport))Export coverage:      @C_YELLOW@\(.policiesWithoutExport.count) policy/policies snapshot-only (no export)@C_RESET@",
         ( .policiesWithoutExport.items[:5][] | "      - " + . )
       end ),
     ( ( if ($sr.verdictDetail // "") != "" then " (" + $sr.verdictDetail + ")" else "" end ) as $tail
       | $bp.storageRepositoryMaintenance as $st
       | if $st == "OK" then
-          "  @C_GREEN@[OK]@C_RESET@ Repository maintenance: @C_GREEN@OK@C_RESET@ - \($sr.verdictGloss)\($tail)"
+          "  \(bp_tag($cat; "storageRepositoryMaintenance"; $st))Repository maintenance: @C_GREEN@OK@C_RESET@ - \($sr.verdictGloss)\($tail)"
         elif $st == "FAILING" then
-          "  @C_RED@[FAIL]@C_RESET@ Repository maintenance: @C_RED@FAILING@C_RESET@ - \($sr.verdictGloss)\($tail)"
+          "  \(bp_tag($cat; "storageRepositoryMaintenance"; $st))Repository maintenance: @C_RED@FAILING@C_RESET@ - \($sr.verdictGloss)\($tail)"
         elif $st == "FAILING_INACTIVE" then
-          "  @C_YELLOW@[WARN]@C_RESET@  Repository maintenance: @C_YELLOW@FAILING_INACTIVE@C_RESET@ - \($sr.verdictGloss)\($tail)"
+          "  \(bp_tag($cat; "storageRepositoryMaintenance"; $st))Repository maintenance: @C_YELLOW@FAILING_INACTIVE@C_RESET@ - \($sr.verdictGloss)\($tail)"
         elif $st == "PARTIAL" then
-          "  @C_YELLOW@[WARN]@C_RESET@  Repository maintenance: @C_YELLOW@PARTIAL@C_RESET@ - \($sr.verdictGloss)\($tail)"
+          "  \(bp_tag($cat; "storageRepositoryMaintenance"; $st))Repository maintenance: @C_YELLOW@PARTIAL@C_RESET@ - \($sr.verdictGloss)\($tail)"
         elif $st == "BLOCKED_DR_OWNERSHIP" then
-          "  @C_YELLOW@[WARN]@C_RESET@  Repository maintenance: @C_YELLOW@BLOCKED_DR_OWNERSHIP@C_RESET@ - \($sr.verdictGloss)\($tail)"
+          "  \(bp_tag($cat; "storageRepositoryMaintenance"; $st))Repository maintenance: @C_YELLOW@BLOCKED_DR_OWNERSHIP@C_RESET@ - \($sr.verdictGloss)\($tail)"
         elif $st == "DISABLED_BY_CONFIG" then
-          "  @C_YELLOW@[WARN]@C_RESET@  Repository maintenance: @C_YELLOW@DISABLED_BY_CONFIG@C_RESET@ - \($sr.verdictGloss)\($tail)"
+          "  \(bp_tag($cat; "storageRepositoryMaintenance"; $st))Repository maintenance: @C_YELLOW@DISABLED_BY_CONFIG@C_RESET@ - \($sr.verdictGloss)\($tail)"
         elif $st == "NOT_ASSESSED" then
-          "  @C_CYAN@[INFO]@C_RESET@  Repository maintenance: NOT_ASSESSED - \($sr.verdictGloss)\($tail)"
+          "  \(bp_tag($cat; "storageRepositoryMaintenance"; $st))Repository maintenance: NOT_ASSESSED - \($sr.verdictGloss)\($tail)"
         elif $st == "NOT_CONFIGURED" then
-          "  @C_CYAN@[INFO]@C_RESET@  Repository maintenance: NOT_CONFIGURED - \($sr.verdictGloss)\($tail)"
+          "  \(bp_tag($cat; "storageRepositoryMaintenance"; $st))Repository maintenance: NOT_CONFIGURED - \($sr.verdictGloss)\($tail)"
         else
-          "  @C_YELLOW@[WARN]@C_RESET@  Repository maintenance: \($st)"
+          "  \(bp_tag($cat; "storageRepositoryMaintenance"; $st))Repository maintenance: \($st)"
         end ),
-    ( $sr.verdictNotes[]? | select(. != "") | "          " + . );
+    ( $sr.verdictNotes[]? | select(. != "") | "          " + . ),
+    ( .residualSnapshots as $rs
+      | $bp.residualSnapshots as $v
+      | if $v == "OK" then
+          "  \(bp_tag($cat; "residualSnapshots"; $v))Residual snapshots:  @C_GREEN@OK@C_RESET@ (no local snapshot is retained by no live policy past \($rs.thresholdDays // 7)d)"
+        elif $v == "PARTIAL" then
+          "  \(bp_tag($cat; "residualSnapshots"; $v))Residual snapshots:  @C_YELLOW@PARTIAL@C_RESET@ (\($rs.unretained // 0) unretained past \($rs.thresholdDays // 7)d)"
+        elif $v == "NOT_ASSESSED" then
+          "  \(bp_tag($cat; "residualSnapshots"; $v))Residual snapshots:  NOT ASSESSED (a snapshot could not be assessed, or the ClusterRestorePoints could not be read)"
+        elif $v == null then empty
+        else
+          "  \(bp_tag($cat; "residualSnapshots"; $v))Residual snapshots:  \($v)"
+        end );
 
 def sec_footer:
   ( .discoveryDurationSeconds ) as $e
