@@ -10839,7 +10839,7 @@ set(["com","net","org","io","edu","gov","local","lan","home","internal","intrane
   "providerURL":"hosty","endpoint":"hosty","url":"hosty",
   "node":"node","nodeName":"node","user":"user","group":"group","owner":"owner",
   "release":"release","repository":"repo","repoName":"repo",
-  "configSource":"cm","configMap":"cm","presetRef":"preset",
+  "configSource":"cm","configMap":"cm","customCaCertificate":"cm","presetRef":"preset",
   "blueprint":"blueprint","blueprintName":"blueprint","runActionName":"action",
   "actionName":"action","roleRef":"roleref" } as $IDKEYS |
 
@@ -10853,7 +10853,10 @@ set(["com","net","org","io","edu","gov","local","lan","home","internal","intrane
   "policies":"policy","policyDisplayNames":"policy","retainerPolicies":"policy",
   "policiesWithoutExport":"policy","snapshotRetentionZero":"policy",
   "exportWithoutExplicitRetention":"policy","profiles":"profile",
-  "unprotectedVmList":"vmref","patterns":"ns","storageClasses":"sc","vmRefs":"vmref" } as $LISTKEYS |
+  "unprotectedVmList":"vmref","patterns":"ns","storageClasses":"sc","vmRefs":"vmref",
+  "unresolvedPolicies":"policy","unresolvablePolicies":"policy","sameProfileTwice":"policy",
+  "retainerOnDemandPolicies":"policy","retainerPausedPolicies":"policy","protectedBy":"policy",
+  "namespacesDenied":"ns","vmNamespaces":"ns" } as $LISTKEYS |
 
 # Keys whose string value is read by the report logic or is a version: left as is.
 set(["kdlVersion","kastenVersion","kubernetesVersion","version","detectedMajorMinor",
@@ -10954,6 +10957,7 @@ def role_for($k; $prole; $pk; $top):
   elif ($STRUCTKEYS[$k] == true) or ($KEEPKEYS[$k] == true) then "keep"
   elif ($IDKEYS[$k] != null) or ($LISTKEYS[$k] != null) or ($k == "name") then "id"
   elif ($k == "id") and ($top == "license") then "id"
+  elif ($k == "details") and ($pk == "authentication") then "id"
   elif ($k == "items") and ($pk | isstr) and ($LISTKEYS[$pk] != null) then "id"
   else "plain" end;
 
@@ -11173,6 +11177,7 @@ KDL_ANON_LIB_EOF
         elif $IDKEYS[$k] != null then by_class($IDKEYS[$k]; $v)
         elif $k == "name" then by_class(nameclass($p); $v)
         elif $k == "id" and $p[0] == "license" then emit("license"; $v)
+        elif $k == "details" and $pk == "authentication" then by_class("hosty"; $v)
         else empty end
       else
         if $nk == "values" then
@@ -11318,10 +11323,11 @@ KDL_ANON_COLLECT_EOF
       labv: (reduce ($OUT[] | select(.c == "lval")) as $e ({}; .[$e.o] = $e.p)),
       counts: ($OUT | group_by(.c) | map({key: .[0].c, value: length}) | from_entries) }
 KDL_ANON_ASSIGN_EOF
-  cat > "$1/apply.jq" <<'KDL_ANON_APPLY_EOF'
-# KDL --anonymize, pass 3: rewrite the report with the pseudonyms.
-# Input: the report. Args: --slurpfile map FILE (output of pass 2),
-# --arg saltmode supplied|random, --arg hashalg NAME.
+  cat > "$1/scan.jq" <<'KDL_ANON_SCAN_EOF'
+# KDL --anonymize: the replacement machinery, shared by pass 3 (rewrite) and the
+# post-check (which re-applies it to the anonymized report and must find nothing
+# left to replace). Input: the RAW report. Args: --slurpfile map FILE (output of
+# pass 2). Defines xs, xprose, xshape, xk, labv, xf; leaves the pipeline open.
 ($map[0]) as $M
 | ($M.ids) as $IDS
 | ($M.shape) as $SH
@@ -11452,6 +11458,11 @@ KDL_ANON_ASSIGN_EOF
         end
     else . end;
 
+KDL_ANON_SCAN_EOF
+  cat > "$1/apply.jq" <<'KDL_ANON_APPLY_EOF'
+# KDL --anonymize, pass 3: rewrite the report with the pseudonyms.
+# Input: the report. Args: --slurpfile map FILE (output of pass 2),
+# --arg saltmode supplied|random, --arg hashalg NAME. Concatenated after scan.jq.
   xf(null; "plain"; null)
   | .anonymized = {
       enabled: true,
@@ -11469,10 +11480,16 @@ KDL_ANON_ASSIGN_EOF
     }
 KDL_ANON_APPLY_EOF
   cat > "$1/verify.jq" <<'KDL_ANON_VERIFY_EOF'
-# KDL --anonymize, post-check: only identifier positions may differ.
-# Input: none (jq -n). Args: --slurpfile raw FILE, --slurpfile anon FILE.
-# Output: one line per violation (a position that holds an enumeration, a status,
-# a code, a number or KDL's own text and that the anonymization changed).
+# KDL --anonymize, post-check, concatenated after scan.jq (verify_head.jq makes the
+# RAW report the input of that pipeline).
+# Input: none (jq -n). Args: --slurpfile raw FILE, --slurpfile anon FILE,
+# --slurpfile map FILE (output of pass 2).
+# Output: one line per violation. Two kinds, both named by KEY PATH, never by value:
+#  - a position that holds an enumeration, a status, a code, a number or KDL's own
+#    text and that the anonymization changed;
+#  - a LEAK: a collected identifier that is still in the anonymized report, found by
+#    re-applying the replacement to it (anything left to replace is a name that no
+#    rule of pass 3 reached, typically a key that is not in the lists of lib.jq).
 ($raw[0]) as $A
 | ($anon[0] | del(.anonymized)) as $B
 | def shaped:
@@ -11506,8 +11523,56 @@ KDL_ANON_APPLY_EOF
       else "\($p): value changed" end
     elif $a == $b then empty
     else "\($p): value changed" end;
-  w($A; $B; "plain"; null; null; "")
+  # A bare word at a non-identifier key is an enumeration, a status or a code, never
+  # a name (see docs/anonymization.md). It is a leak only when it is a collected
+  # identifier that cannot be one of KDL's words: it carries a separator or a digit
+  # and is not KDL vocabulary.
+  def bare_leak($s):
+    ($IDS[$s] != null) and ($VOC[$s] != true) and ($RK[$s] != true) and ($SENT[$s] != true)
+    and ($s | test("[-./:@0-9]"));
+  def lk($b; $role; $pk; $top; $p):
+    if $role == "keep" then empty
+    elif ($b | type) == "object" then
+      ((($pk | isstr) and ($LABMAPS[$pk] == true))) as $lm
+      | ((($b | has("key")) and ($b | has("values")) and ($b.key | isstr)
+          and (($b.values | type) == "array"))) as $sel
+      | (($b.kind == "ServiceAccount") and ($b.namespace | isstr) and is_std_ns($b.namespace)) as $ksa
+      | $b | to_entries[] | .key as $k | .value as $v
+      | if $lm then
+          (if ($LABK[$k] != null) then "\($p): a label key of the customer is left" else empty end),
+          (if ($v | isstr) and (($LABV[$v] != null) or ($IDS[$v] != null))
+           then "\($p).[label]: a label value of the customer is left" else empty end)
+        elif $sel and ($k == "key" or $k == "values") then
+          (if $k == "key" and ($LABK[$v] != null) then "\($p).key: a label key of the customer is left"
+           elif $k == "values" and ($v | type) == "array"
+                and ([$v[] | select(isstr and (($LABV[.] != null) or ($IDS[.] != null)))] | length) > 0
+           then "\($p).values: a label value of the customer is left" else empty end)
+        else
+          (if ($k | test("[-./: ]")) and (($k | idscan($IDS; $BYFIRST; false)) != $k)
+           then "\($p).[key]: a collected identifier is left in an object key" else empty end),
+          (if $ksa and $k == "name" and ($v | isstr) and is_std_k10obj($v) then empty
+           else lk($v; role_for($k; $role; $pk; $top); $k; ($top // $k); "\($p).\($k)") end)
+        end
+    elif ($b | type) == "array" then
+      range(0; ($b | length)) as $i | lk($b[$i]; $role; $pk; $top; "\($p)[\($i)]")
+    elif ($b | isstr) then
+      if $role == "id" then
+        (if (($top == "k10Resources") or ($top == "k10InfraVolumes")) and is_std_k10obj($b) then empty
+         elif ($b | xs) != $b then "\($p): a collected identifier is left in the report" else empty end)
+      elif ($b | test("\\s")) then
+        (if ($b | xprose) != $b then "\($p): a collected identifier is left in the report" else empty end)
+      elif (($b | xshape) != $b) or bare_leak($b) then "\($p): a collected identifier is left in the report"
+      else empty end
+    else empty end;
+  w($A; $B; "plain"; null; null; ""), lk($B; "plain"; null; null; "")
 KDL_ANON_VERIFY_EOF
+  # verify_head.jq: the post-check runs the scan machinery over the RAW report, as pass 3 does
+  cat > "$1/verify_head.jq" <<'KDL_ANON_VHEAD_EOF'
+$raw[0] |
+KDL_ANON_VHEAD_EOF
+  cat "$1/lib.jq" "$1/collect.jq" > "$1/pass1.jq"
+  cat "$1/lib.jq" "$1/scan.jq" "$1/apply.jq" > "$1/pass3.jq"
+  cat "$1/lib.jq" "$1/verify_head.jq" "$1/scan.jq" "$1/verify.jq" > "$1/pass4.jq"
 }
 
 # Strongest hash available. sha256sum, shasum and openssl are not guaranteed on a
@@ -11545,9 +11610,6 @@ anonymize_report() {
   _an_dir="$TEMP_DIR/anon"
   mkdir -p "$_an_dir" || return 1
   _anon_write_programs "$_an_dir"
-  cat "$_an_dir/lib.jq" "$_an_dir/collect.jq" > "$_an_dir/pass1.jq"
-  cat "$_an_dir/lib.jq" "$_an_dir/apply.jq" > "$_an_dir/pass3.jq"
-  cat "$_an_dir/lib.jq" "$_an_dir/verify.jq" > "$_an_dir/pass4.jq"
   jq --arg k10ns "${NAMESPACE-}" -f "$_an_dir/pass1.jq" "$1" > "$_an_dir/ids.json" || return 1
   if [ -n "$ANON_SALT" ]; then
     _an_tool=$(_anon_hash_tool)
@@ -11576,13 +11638,13 @@ anonymize_report() {
   jq -e . "$2" >/dev/null 2>&1 || return 1
   # Post-check: nothing but identifier positions may differ from the raw report.
   # A violation is a defect of the anonymizer, never something to ship: no report.
-  if ! jq -rn --slurpfile raw "$1" --slurpfile anon "$2" --arg k10ns "${NAMESPACE-}" -f "$_an_dir/pass4.jq" \
+  if ! jq -rn --slurpfile raw "$1" --slurpfile anon "$2" --slurpfile map "$_an_dir/map.json" --arg k10ns "${NAMESPACE-}" -f "$_an_dir/pass4.jq" \
        > "$_an_dir/violations.txt" 2>"$_an_dir/verify.err"; then
     echo "ERROR: --anonymize post-check could not run; no report written." >&2
     return 1
   fi
   if [ -s "$_an_dir/violations.txt" ]; then
-    echo "ERROR: --anonymize changed a position that is not an identifier ($(wc -l < "$_an_dir/violations.txt" | tr -d ' ') position(s)); no report written. First ones:" >&2
+    echo "ERROR: --anonymize check failed ($(wc -l < "$_an_dir/violations.txt" | tr -d ' ') position(s)): a position that is not an identifier was changed, or a collected identifier is still in the report; no report written. First ones (key paths, never values):" >&2
     head -n 5 "$_an_dir/violations.txt" >&2
     return 1
   fi

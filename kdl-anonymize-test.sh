@@ -40,6 +40,7 @@ anon() {
     # shellcheck disable=SC1090
     . "$WORK/fns.sh"
     anonymize_report "$1" "$2" 2>"$TEMP_DIR/err"; rc=$?
+    cp "$TEMP_DIR/err" "$2.err" 2>/dev/null || true
     cp "$TEMP_DIR/anon/map.json" "$2.map" 2>/dev/null || true
     rm -rf "$TEMP_DIR"; exit $rc )
 }
@@ -221,9 +222,13 @@ echo "== post-check: a changed non-identifier position is refused =="
 mkdir -p "$WORK/pc"
 ( TEMP_DIR="$WORK/pc"; mkdir -p "$TEMP_DIR/anon"; warn() { :; }
   # shellcheck disable=SC1090
-  . "$WORK/fns.sh"; _anon_write_programs "$TEMP_DIR/anon"
-  cat "$TEMP_DIR/anon/lib.jq" "$TEMP_DIR/anon/verify.jq" > "$TEMP_DIR/anon/pass4.jq" ) 2>/dev/null || true
-vcheck() { jq -rn --slurpfile raw "$1" --slurpfile anon "$2" --arg k10ns "" -f "$WORK/pc/anon/pass4.jq" 2>&1; }
+  . "$WORK/fns.sh"; _anon_write_programs "$TEMP_DIR/anon" ) 2>/dev/null || true
+# vcheck RAW ANON [MAP]: the post-check (pass4.jq, written by _anon_write_programs) on a pair;
+# MAP defaults to ANON.map, then to the map of st.out (the .bad files are mutations of it)
+vcheck() {
+  _vm=${3-"$2.map"}; [ -f "$_vm" ] || _vm="$WORK/st.out.map"
+  jq -rn --slurpfile raw "$1" --slurpfile anon "$2" --slurpfile map "$_vm" --arg k10ns "" -f "$WORK/pc/anon/pass4.jq" 2>&1
+}
 eq "post-check: a faithful anonymization has no violation" "" "$(vcheck "$WORK/st.json" "$WORK/st.out")"
 jq '.multiCluster.role = "ns-000001"' "$WORK/st.out" > "$WORK/st.bad1"
 has "post-check: enumeration rewritten -> violation" ".multiCluster.role" "$(vcheck "$WORK/st.json" "$WORK/st.bad1")"
@@ -342,6 +347,58 @@ echo "== degenerate inputs =="
 printf '{}' > "$WORK/e1.json"; anon "$WORK/e1.json" "$WORK/e1.out" && ok "empty object" || bad "empty object" "ok" "failed"
 printf '{"items":[],"n":0}' > "$WORK/e2.json"; anon "$WORK/e2.json" "$WORK/e2.out" && ok "empty list report" || bad "empty list report" "ok" "failed"
 eq "no identifier on an empty report" 0 "$(jq -r '.anonymized.identifiers' "$WORK/e2.out")"
+
+echo "== keys that carry a name and were not listed (2.8.0 audit) =="
+# Every key below holds a customer name. None of them was in the key lists of lib.jq.
+cat > "$WORK/unl.json" <<'EOF'
+{
+  "kdlVersion": "2.8.0",
+  "coverage": {"protection": {"status": "NOT_ASSESSED", "unresolvedPolicies": ["leakpol-unres"],
+                              "nonStandardPatterns": [{"policy": "leakpol-wild", "patterns": ["*-leakns-wild"]}]}},
+  "policyAnalysis": {"unresolvablePolicies": [{"name": "leakpol-unresolvable", "displayName": "leakpol-unresolvable", "namespace": "kasten-io", "actions": ["backup"], "targetedNamespaces": ["leakns-unres"]}]},
+  "policies": {"items": [{"name": "leakpol-main", "namespace": "kasten-io"}],
+               "additionalExport": {"items": [{"name": "leakpol-twice", "profiles": ["leakprof-a", "leakprof-a"]}], "sameProfileTwice": ["leakpol-twice"]}},
+  "storageRepositories": {"items": [{"name": "kopia-leakrepo", "retainerPolicies": ["leakpol-ret"], "retainerOnDemandPolicies": ["leakpol-od"], "retainerPausedPolicies": ["leakpol-paused"]}]},
+  "policyCollection": {"namespacesDenied": ["leakns-denied"]},
+  "virtualization": {"vmPolicies": {"items": [{"name": "leakpol-vm", "vmNamespaces": ["leakns-vm", "leakpfx-*"]}]},
+                     "vms": [{"name": "leakvm", "namespace": "leakns-vm", "protectedBy": ["leakpol-vm"]}]},
+  "k10Configuration": {"security": {"customCaCertificate": "leak-ca-configmap",
+                                    "authentication": {"method": "LDAP", "details": "ldap-leakhost"}}}
+}
+EOF
+anon "$WORK/unl.json" "$WORK/unl.out" "salt-unl"
+eq "no 'leak' string survives in a report whose unlisted keys carry names" 0 "$(grep -c 'leak' "$WORK/unl.out")"
+for k in '.coverage.protection.unresolvedPolicies[0]' '.policyAnalysis.unresolvablePolicies[0].name' \
+         '.policies.additionalExport.sameProfileTwice[0]' '.storageRepositories.items[0].retainerOnDemandPolicies[0]' \
+         '.storageRepositories.items[0].retainerPausedPolicies[0]' '.policyCollection.namespacesDenied[0]' \
+         '.virtualization.vmPolicies.items[0].vmNamespaces[0]' '.virtualization.vms[0].protectedBy[0]' \
+         '.k10Configuration.security.customCaCertificate' '.k10Configuration.security.authentication.details'; do
+  if jq -e "$k | test(\"-[0-9]{6}\")" "$WORK/unl.out" >/dev/null 2>&1; then ok "pseudonymized: $k"; else bad "pseudonymized: $k" "a class-NNNNNN pseudonym" "$(jq -r "$k" "$WORK/unl.out")"; fi
+done
+eq "the same policy gets the same pseudonym in every key (leakpol-twice)" \
+   "$(jq -r '.policies.additionalExport.items[0].name' "$WORK/unl.out")" "$(jq -r '.policies.additionalExport.sameProfileTwice[0]' "$WORK/unl.out")"
+eq "a namespace pattern keeps its wildcard (leakpfx-*)" 1 "$(jq '[.virtualization.vmPolicies.items[0].vmNamespaces[1] | select(test("^ns-[0-9]{6}-[*]$"))] | length' "$WORK/unl.out")"
+
+echo "== leak guard: a collected name left in the report is refused =="
+cat > "$WORK/lg.json" <<'EOF'
+{"kdlVersion": "2.8.0",
+ "policies": {"items": [{"name": "leakguard-policy-main", "namespace": "kasten-io"}]},
+ "somethingAddedLater": {"tracked": ["leakguard-policy-main"], "owner": "leakguard-policy-main"},
+ "note": "leakguard-policy-main is paused"}
+EOF
+rc=0; anon "$WORK/lg.json" "$WORK/lg.out" "salt-lg" || rc=$?
+eq "a collected name at a key nobody listed: exit status 1" 1 "$rc"
+has "the message names the key" "somethingAddedLater" "$(cat "$WORK/lg.out.err")"
+hasnt "the message never names the value" "leakguard-policy-main" "$(cat "$WORK/lg.out.err")"
+has "the message says no report is written" "no report written" "$(cat "$WORK/lg.out.err")"
+# a name inside prose at an unlisted key is a leak too, and so is a name used as an object key
+cat > "$WORK/lg2.json" <<'EOF'
+{"kdlVersion": "2.8.0", "policies": {"items": [{"name": "leakguard-policy-main", "namespace": "kasten-io"}]},
+ "byName": {"leakguard-policy-main": 3}}
+EOF
+rc=0; anon "$WORK/lg2.json" "$WORK/lg2.out" "salt-lg" || rc=$?
+eq "a collected name used as an object key is replaced (no refusal)" 0 "$rc"
+eq "the object key is pseudonymized" 0 "$(jq -r '.byName | keys[]' "$WORK/lg2.out" | grep -c leakguard)"
 
 echo "== command line =="
 D="$WORK/clitmp"; mkdir -p "$D"
