@@ -11346,6 +11346,14 @@ KDL_ANON_ASSIGN_EOF
     | map_values(unique | reverse);
   bfirst($IDS) as $BYFIRST
 | bfirst($SH) as $BFSH
+# Identifiers that begin or end with a character that is not a letter or a digit
+# ("Acme Inc.", "Acme (Prod)", "+ops"): the run scanner indexes an identifier by
+# its first run and requires it to start and end on one, so these are replaced
+# first, by literal match, longest first. The side that is a letter or a digit
+# must sit on a word boundary.
+| ( [ $IDS | keys[] | . as $o | ($o | lex) as $L
+      | select(($L | length) > 0 and (($L[0][0] | not) or ($L[($L | length) - 1][0] | not))) | $o ]
+    | sort_by(-length) ) as $EDGE
 
 # Replace identifiers inside a string with the table $T (original -> pseudonym,
 # $BF = bfirst($T)): leftmost-longest match over whole runs of letters and digits.
@@ -11409,14 +11417,26 @@ KDL_ANON_ASSIGN_EOF
   # match, so they are replaced here
   def ip6_sub:
     rewrite(IP6_RE; .string as $a | if isip6($a) and ($IDS[$a] != null) then $IDS[$a] else $a end);
-  def sub_all($T; $BF; $vc): if isstr then (url_sub | ip6_sub | idscan($T; $BF; $vc)) else . end;
-  # identifier position: the value is the identifier (or contains it)
-  def xs: sub_all($IDS; $BYFIRST; false);
+  def reesc: gsub("(?<c>[\\[\\]\\\\.^$|?*+(){}-])"; "\\" + .c);
+  def edge_sub($E; $T):
+    reduce $E[] as $o (.;
+      if index($o) == null then .
+      else ($o | explode) as $cp
+           | (if ($cp[0] >= 48 and $cp[0] <= 57) or ($cp[0] >= 65 and $cp[0] <= 90) or ($cp[0] >= 97 and $cp[0] <= 122)
+              then "(?<![A-Za-z0-9])" else "" end) as $pre
+           | (if ($cp[-1] >= 48 and $cp[-1] <= 57) or ($cp[-1] >= 65 and $cp[-1] <= 90) or ($cp[-1] >= 97 and $cp[-1] <= 122)
+              then "(?![A-Za-z0-9])" else "" end) as $post
+           | rewrite($pre + ($o | reesc) + $post; $T[$o]) end);
+  def sub_all($T; $BF; $vc; $E):
+    if isstr then (url_sub | ip6_sub | edge_sub($E; $T) | idscan($T; $BF; $vc)) else . end;
+  # identifier position: the value is the identifier (or contains it). The exact
+  # value is tried first: it is the identifier whatever its first and last character.
+  def xs: if isstr and ($IDS[.] != null) then $IDS[.] else sub_all($IDS; $BYFIRST; false; $EDGE) end;
   # sentence of the report: every identifier, with the vocabulary guard
-  def xprose: sub_all($IDS; $BYFIRST; true);
+  def xprose: sub_all($IDS; $BYFIRST; true; $EDGE);
   # one bare word at a non-identifier key (a status, a code): only what is
   # recognised by its SHAPE (URL, host, IP, UUID, e-mail), never a name
-  def xshape: sub_all($SH; $BFSH; false);
+  def xshape: sub_all($SH; $BFSH; false; []);
   def xplain: if test("\\s") then xprose else xshape end;
   def xk: if test("[-./: ]") then idscan($IDS; $BYFIRST; false) else . end;
   def lkey($k):

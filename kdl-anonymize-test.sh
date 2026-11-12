@@ -400,6 +400,30 @@ rc=0; anon "$WORK/lg2.json" "$WORK/lg2.out" "salt-lg" || rc=$?
 eq "a collected name used as an object key is replaced (no refusal)" 0 "$rc"
 eq "the object key is pseudonymized" 0 "$(jq -r '.byName | keys[]' "$WORK/lg2.out" | grep -c leakguard)"
 
+echo "== names that begin or end with punctuation =="
+cat > "$WORK/edge.json" <<'EOF'
+{
+  "kdlVersion": "2.8.0",
+  "license": {"licenses": [{"customer": "Acme Inc.", "id": "lic-1", "secret": "s1"},
+                           {"customer": "Acme Corp.", "id": "lic-2", "secret": "s2"},
+                           {"customer": "Acme S.A.", "id": "lic-3", "secret": "s3"},
+                           {"customer": "Acme (Prod)", "id": "lic-4", "secret": "s4"}]},
+  "profiles": {"items": [{"name": "p1", "vbrRepoName": "Veeam Repo 1 (Prod)"}]},
+  "k10Rbac": {"subjects": {"items": [{"kind": "User", "name": "+ops", "namespace": null},
+                                     {"kind": "User", "name": "user (temp)", "namespace": null}]}},
+  "coverage": {"note": "customer Acme Inc. has no backup; Acme (Prod) too, and Acme Corp., Acme S.A. said so. Veeam Repo 1 (Prod) is full. +ops asked; user (temp) left. Acme Incorporated is another name."}
+}
+EOF
+anon "$WORK/edge.json" "$WORK/edge.out" "salt-edge"
+EO=$(cat "$WORK/edge.out")
+for n in 'Acme Inc.' 'Acme Corp.' 'Acme S.A.' 'Acme (Prod)' 'Veeam Repo 1 (Prod)' '+ops' 'user (temp)'; do
+  eq "no '$n' left anywhere" 0 "$(printf '%s' "$EO" | grep -c -F -- "$n")"
+done
+eq "license customers are customer-NNNNNN" 4 "$(jq '[.license.licenses[].customer | select(test("^customer-[0-9]{6}$"))] | length' "$WORK/edge.out")"
+has "in prose, the pseudonym replaces the name and the sentence goes on" "customer customer-" "$(jq -r '.coverage.note' "$WORK/edge.out")"
+has "a longer unrelated word is left alone (Acme Incorporated)" "Acme Incorporated" "$(jq -r '.coverage.note' "$WORK/edge.out")"
+eq "the vbr repository name is replaced" 1 "$(jq '[.profiles.items[0].vbrRepoName | select(test("^vbrrepo-[0-9]{6}$"))] | length' "$WORK/edge.out")"
+
 echo "== command line =="
 D="$WORK/clitmp"; mkdir -p "$D"
 # --anonymize without --json: the terminal report is rendered from the anonymized
