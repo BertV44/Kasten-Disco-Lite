@@ -41,3 +41,4 @@ kdl-anonymize-test.sh
 kdl-profile-preset-test.sh
 kdl-schema-tools/
 kdl-gate-rules-test.sh
+kdl-selector-combined-test.sh
