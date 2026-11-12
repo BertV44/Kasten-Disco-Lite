@@ -164,5 +164,12 @@ _nb=$(grep -c "$ESC" "$WORK/base.color.txt"); _nm=$(grep -c "$ESC" "$WORK/col0.t
 if [ "$_nb" = "$_nm" ]; then ok "colour: the mutated report has the same number of coloured lines as the base ($_nb)"; else bad "colour: coloured lines" "base $_nb, mutated $_nm"; fi
 hasnt "no stray SOH byte in the text" "$WORK/col0.txt" "$(printf '\001')"
 
+#### TEST item 7: license ERROR in the HTML
+mutate lic0 '.license = {status: "ERROR", secretCount: 0, parseableCount: 0, unparseable: [], licenses: []}'
+txt lic0; html lic0
+has "terminal: license ERROR is not 'no license'" "$WORK/lic0.txt" "License information could not be computed"
+has "html: license ERROR says it could not be computed" "$WORK/lic0.html" "License information could not be computed"
+hasnt "html: no 'Secrets found' zero for a failed computation" "$WORK/lic0.html" "Secrets found"
+
 printf '\nPASS=%s FAIL=%s\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

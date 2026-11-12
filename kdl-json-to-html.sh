@@ -2463,6 +2463,8 @@ else "" end) + "
     "<div class=\"info-box\">License data not available.</div>"
   elif .license.status == "NOT_FOUND" then
     "<div class=\"warning-box\">\u26a0 <strong>No license secret detected</strong></div>"
+  elif .license.status == "ERROR" then
+    "<div class=\"warning-box\">\u26a0 <strong>License information could not be computed</strong> (jq error); this is NOT 'no license'.</div>"
   else
     "<div class=\"card license-card\">
       <div class=\"stat-row\"><span class=\"stat-label\">Secrets found</span><span class=\"stat-value\">" + (.license.secretCount | tostring) + " (" + (.license.parseableCount | tostring) + " parseable, " + ((.license.unparseable | length) | tostring) + " unparseable)</span></div>"
