@@ -171,6 +171,19 @@ has "terminal: license ERROR is not 'no license'" "$WORK/lic0.txt" "License info
 has "html: license ERROR says it could not be computed" "$WORK/lic0.html" "License information could not be computed"
 hasnt "html: no 'Secrets found' zero for a failed computation" "$WORK/lic0.html" "Secrets found"
 
+#### TEST item 10: the HTML escapes cluster data
+mutate xss0 '.license = {status: "VALID", secretCount: 1, parseableCount: 1, unparseable: [], licenses: [
+    {customer: "<img src=x onerror=alert(1)>", secret: "s&s", id: "i", type: "enterprise", product: "K10", status: "VALID",
+     dateStart: "2026-01-01T00:00:00Z", dateEnd: "2027-01-01T00:00:00Z", daysRemaining: 100, nodes: "5", features: "f"}]}
+  | .profileValidation = {total: 1, items: [{name: "<b>p&q</b>", state: "Failed", error: "Get \"https://h/\": <nil>"}]}'
+html xss0
+has "html: license customer escaped" "$WORK/xss0.html" "&lt;img src=x onerror=alert(1)&gt;"
+hasnt "html: no raw payload tag" "$WORK/xss0.html" "<img src=x"
+has "html: secret name escaped" "$WORK/xss0.html" "s&amp;s"
+has "html: profile name escaped" "$WORK/xss0.html" "&lt;b&gt;p&amp;q&lt;/b&gt;"
+has "html: error message escaped" "$WORK/xss0.html" "&lt;nil&gt;"
+hasnt "html: no raw <nil>" "$WORK/xss0.html" "<nil>"
+
 #### TEST item 8: a preset that could not be read is shown
 mutate pre1 '.policyPresets = {count: 3, status: "PARTIAL", unreadable: 1, items: [{name: "gold", frequency: "@daily"}, {name: "silver", frequency: "@weekly"}]}'
 mutate pre2 '.policyPresets = {count: 3, status: "NOT_ASSESSED", unreadable: 3, items: []}'

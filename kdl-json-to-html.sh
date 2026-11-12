@@ -227,6 +227,11 @@ def badge(v):
     "<span class=\"badge info\">ℹ Not assessed</span>"
   else "<span class=\"badge info\">" + (v | tostring) + "</span>" end;
 
+# A value shown as text. Every string of the report is HTML-escaped before the render
+# reads it (see the escape step), so a string passes through; anything else (a number,
+# an object printed as JSON) becomes text with its quotes escaped.
+def h: if type == "string" then . else tostring | gsub("\""; "&quot;") end;
+
 def licenseNodeConsumptionNotAssessed(nc):
   ((nc.status // "") == "NOT_ASSESSED") or ((nc.assessed // true) == false);
 
@@ -297,7 +302,7 @@ def policyCollectionNotice:
         "<div class=\"warning-box\">\u26a0 <strong>Partial policy set.</strong> Policies in namespaces that could not be read are <em>not</em> in this report. Verdicts that an unseen policy could change (namespace protection gaps, orphaned RestorePoints, residual snapshots whose policy is gone, and the best-practice checks that assert something about every policy) are reported as not assessed, not as clean."
         + (if (($pc.namespacesDenied // []) | length) > 0 then
             "<br><small>Not readable (" + (($pc.namespacesDenied | length) | tostring) + "): "
-            + ([($pc.namespacesDenied // [])[:10][] | "<code>" + (. | @html) + "</code>"] | join(", "))
+            + ([($pc.namespacesDenied // [])[:10][] | "<code>" + (. | h) + "</code>"] | join(", "))
             + (if (($pc.namespacesDenied | length) > 10) then ", and " + ((($pc.namespacesDenied | length) - 10) | tostring) + " more (see <code>policyCollection</code> in the JSON)" else "" end)
             + "</small>"
           else "" end)
@@ -309,7 +314,7 @@ def policyCollectionNotice:
 # A policy name with its namespace when it lives outside the K10 namespace.
 def polNs($k10):
   if ((.namespace // null) != null) and (.namespace != ($k10 // "kasten-io")) then
-    "<br><small>namespace: <code>" + (.namespace | @html) + "</code></small>"
+    "<br><small>namespace: <code>" + (.namespace | h) + "</code></small>"
   else "" end;
 
 def severityBadge(sev; status):
@@ -419,13 +424,13 @@ def rulesCard($title; $rules; $used):
   | ([ $r[] | select((.kind // "") != "principle") | select(.code as $c | ($used | index($c)) != null) ]) as $hit
   | if ($hit | length) == 0 then ""
     else
-      def row: "<div style=\"margin:0.55rem 0 0;\"><code>" + (.code | @html) + "</code> " + ((.summary // "") | tostring | @html)
+      def row: "<div style=\"margin:0.55rem 0 0;\"><code>" + (.code | h) + "</code> " + ((.summary // "") | tostring | h)
           + (if ((.detail // "") | tostring) != "" then
                "<details style=\"margin-top:0.15rem;\"><summary style=\"cursor:pointer;color:var(--text-muted);font-size:0.78rem;\">Detail</summary>"
-               + "<div style=\"color:var(--text-muted);font-size:0.78rem;margin-top:0.2rem;\">" + (.detail | tostring | @html) + "</div></details>"
+               + "<div style=\"color:var(--text-muted);font-size:0.78rem;margin-top:0.2rem;\">" + (.detail | tostring | h) + "</div></details>"
              else "" end)
           + "</div>";
-      "<div class=\"card\" style=\"margin-top:1rem;\"><div class=\"stat-group\" style=\"margin-top:0;\">" + ($title | @html) + "</div>"
+      "<div class=\"card\" style=\"margin-top:1rem;\"><div class=\"stat-group\" style=\"margin-top:0;\">" + ($title | h) + "</div>"
       + ([ $hit[] | row ] | join(""))
       + (([ $r[] | select((.kind // "") == "principle") ]) as $pr
          | if ($pr | length) == 0 then ""
@@ -802,7 +807,7 @@ body.only-issues tbody tr:not(.has-issue) { display:none; }
 " + ((.rbacLimited // {"any":false,"denied":[]}) as $rbacLimited |
     if ($rbacLimited.any // false) then
       "<div class=\"info-box\">ℹ <strong>KDL ran with reduced RBAC permissions.</strong> One or more cluster-scoped reads were denied, so the affected sections of this report could not be assessed &mdash; they are shown as <strong>empty or \"Not assessed (RBAC)\"</strong>, which is <em>not</em> the same as a genuine zero. Grant the permissions in <code>kdl-rbac.yaml</code> (Part A) for a complete report.<br><strong>Denied reads:</strong> " +
-      ([$rbacLimited.denied[]? | "<code>" + (. | tostring | @html) + "</code>"] | join(", ")) +
+      ([$rbacLimited.denied[]? | "<code>" + (. | tostring | h) + "</code>"] | join(", ")) +
       "</div>"
     else "" end) +
 ((.kastenCompatibility.schemaDrift // null) as $sd |
@@ -810,11 +815,11 @@ body.only-issues tbody tr:not(.has-issue) { display:none; }
     else
       "<div class=\"" + (if $sd.status == "DRIFT" then "warning-box" else "info-box" end) + "\">"
       + (if $sd.status == "DRIFT" then "⚠ " else "ℹ " end)
-      + "<strong>Kasten schema check.</strong> " + (($sd.summary // $sd.status // "NOT_ASSESSED") | tostring | @html)
+      + "<strong>Kasten schema check.</strong> " + (($sd.summary // $sd.status // "NOT_ASSESSED") | tostring | h)
       + (if (($sd.typeMismatch // []) | length) > 0 then
            "<br><strong>Fields served with another type than KDL reads:</strong> "
-           + ([ $sd.typeMismatch[] | "<code>" + ((.field // "?") | tostring | @html) + "</code> (expected "
-               + ((.expected // "?") | tostring | @html) + ", served " + ((.served // "?") | tostring | @html) + ")" ] | join(", "))
+           + ([ $sd.typeMismatch[] | "<code>" + ((.field // "?") | tostring | h) + "</code> (expected "
+               + ((.expected // "?") | tostring | h) + ", served " + ((.served // "?") | tostring | h) + ")" ] | join(", "))
          else "" end)
       + "</div>"
     end) +
@@ -853,7 +858,7 @@ else "" end) + "
         <td><strong>Disaster Recovery</strong></td>
         <td class=\"sev-critical\">Critical</td>
         <td>" + severityBadge("critical"; .bestPractices.disasterRecovery) + "</td>
-        <td>" + badge(.bestPractices.disasterRecovery) + (if .disasterRecovery.enabled then " " + (.disasterRecovery.mode | @html) else "" end) + "</td>
+        <td>" + badge(.bestPractices.disasterRecovery) + (if .disasterRecovery.enabled then " " + (.disasterRecovery.mode | h) else "" end) + "</td>
       </tr>
       <tr>
         <td><strong>Authentication</strong></td>
@@ -1032,11 +1037,11 @@ else "" end) + "
                    # token red, and absence is not a gap the reader should close.
                    (if $srVal == "NOT_CONFIGURED" then "<span class=\"badge info\">\u2139 NOT CONFIGURED</span>" else badge($srVal) end)
                    + (if .storageRepositories.verdictGloss != ""
-                      then " \u2014 " + (.storageRepositories.verdictGloss | @html) else "" end)
+                      then " \u2014 " + (.storageRepositories.verdictGloss | h) else "" end)
                    + (((.storageRepositories.verdictDetail // "") | tostring) as $vd
-                      | if $vd != "" then " (" + ($vd | @html) + ")" else "" end)
+                      | if $vd != "" then " (" + ($vd | h) + ")" else "" end)
                    + ([ .storageRepositories.verdictNotes[]? | select(type == "string" and . != "")
-                        | "<br>" + (. | @html) ] | join(""))
+                        | "<br>" + (. | h) ] | join(""))
                  else
                  (if $srVal == "NOT_CONFIGURED" then
                    # Absence stated plainly, not as a configuration gap the
@@ -1276,7 +1281,7 @@ else "" end) + "
     (if .disasterRecovery.enabled then
       "<div class=\"card dr-card\">
         <div class=\"stat-row\"><span class=\"stat-label\">Status</span><span class=\"stat-value\">" + badge(.disasterRecovery.status // "ENABLED") + "</span></div>
-        <div class=\"stat-row\"><span class=\"stat-label\">Mode</span><span class=\"stat-value\">" + (.disasterRecovery.mode | @html) + "</span></div>
+        <div class=\"stat-row\"><span class=\"stat-label\">Mode</span><span class=\"stat-value\">" + (.disasterRecovery.mode | h) + "</span></div>
         <div class=\"stat-row\"><span class=\"stat-label\">Frequency</span><span class=\"stat-value\"><code>" + .disasterRecovery.frequency + "</code></span></div>
         <div class=\"stat-row\"><span class=\"stat-label\">Profile</span><span class=\"stat-value\">" + .disasterRecovery.profile + "</span></div>
         <div class=\"stat-row\"><span class=\"stat-label\">Quick DR Setting (k10-config)</span><span class=\"stat-value\">" + triBadge(.disasterRecovery.quickMode) + "</span></div>
@@ -1335,7 +1340,7 @@ else "" end) + "
       <tbody>" +
       ([$pb.byPolicy[]? |
         "<tr>
-          <td><strong>" + ((.displayName // .name) | @html) + "</strong></td>
+          <td><strong>" + ((.displayName // .name) | h) + "</strong></td>
           <td>" + (.runCount | tostring) + "</td>
           <td>" + formatDuration(.total.avg) + " / " + formatDuration(.total.min) + " / " + formatDuration(.total.max) + "</td>
           <td>" + formatDuration(.snapshot.avg) + (if .snapshot.unknownCount > 0 then " <small>(" + (.snapshot.unknownCount|tostring) + " unknown)</small>" else "" end) + "</td>
@@ -1352,7 +1357,7 @@ else "" end) + "
     <tbody>" +
     ([.policyRunStats.lastRuns[]? |
       "<tr>
-        <td><strong>" + ((.displayName // .name) | @html) + "</strong></td>
+        <td><strong>" + ((.displayName // .name) | h) + "</strong></td>
         <td>" + (if .lastRun then (.lastRun.timestamp | split("T")[0]) else "Never" end) + "</td>
         <td>" + badge(if .lastRun then .lastRun.state else "N/A" end) + "</td>
         <td>" + (if .lastRun.duration then formatDuration(.lastRun.duration) else "N/A" end) + "</td>
@@ -1387,11 +1392,11 @@ else "" end) + "
         else "" end)
       + (if ((.coverage.protection.nonStandardPatternCount // 0) > 0) then
           " " + ((.coverage.protection.nonStandardPatternCount) | tostring) + " policy selector(s) put a wildcard where Kasten documents none &mdash; "
-          + ([.coverage.protection.nonStandardPatterns[]? | "<code>" + (.policy | @html) + "</code>: " + ([.patterns[]? | "<code>" + (. | @html) + "</code>"] | join(", "))] | join("; "))
+          + ([.coverage.protection.nonStandardPatterns[]? | "<code>" + (.policy | h) + "</code>: " + ([.patterns[]? | "<code>" + (. | h) + "</code>"] | join(", "))] | join("; "))
           + ". Kasten documents <code>*</code> on its own (all applications) and a <em>trailing</em> wildcard such as <code>prod-*</code>, which matches names <em>starting with</em> that prefix. A wildcard elsewhere has no defined behaviour, and guessing one is unsafe in both directions &mdash; read strictly, <code>*-bit</code> matches <code>foo-bit</code>, while a prefix engine matches nothing, which would overstate protection and hide real gaps. Rewrite the selector as <code>*</code> or as an explicit prefix and this becomes a firm number."
         else "" end)
       + (if ((.coverage.protection.unresolvedPolicyCount // 0) > 0 and (.coverage.protection.nonStandardPatternCount // 0) == 0) then
-          " " + ((.coverage.protection.unresolvedPolicyCount) | tostring) + " policy selector(s) use an operator KDL does not evaluate: " + ([.coverage.protection.unresolvedPolicies[]? | "<code>" + (. | @html) + "</code>"] | join(", ")) + "."
+          " " + ((.coverage.protection.unresolvedPolicyCount) | tostring) + " policy selector(s) use an operator KDL does not evaluate: " + ([.coverage.protection.unresolvedPolicies[]? | "<code>" + (. | h) + "</code>"] | join(", ")) + "."
         else "" end)
       + " <strong>What is reliable here:</strong> the evidence-based view below reports " + ((.namespaceProtectionStatus.neverBackedUp // 0) | tostring) + " namespace(s) with no successful backup at all, out of " + ((.namespaceProtectionStatus.total // 0) | tostring) + " analysed. Treat that as the protection gap, and verify the policy selectors before trusting selector-based coverage.</div>"
     elif ((.bestPractices.namespaceProtection // "N/A") == "NOT_ASSESSED") then
@@ -1418,13 +1423,13 @@ else "" end) + "
       end) +
       (if ((.coverage.protection.nonStandardPatternCount // 0) > 0) then
         "<div class=\"warning-box\">\u26a0 <strong>Selector wildcard in an undocumented position</strong> &mdash; "
-        + ([.coverage.protection.nonStandardPatterns[]? | "<code>" + (.policy | @html) + "</code>: " + ([.patterns[]? | "<code>" + (. | @html) + "</code>"] | join(", "))] | join("; "))
+        + ([.coverage.protection.nonStandardPatterns[]? | "<code>" + (.policy | h) + "</code>: " + ([.patterns[]? | "<code>" + (. | h) + "</code>"] | join(", "))] | join("; "))
         + ". Kasten documents two forms for name-based selection: <code>*</code> on its own (all applications) and a <em>trailing</em> wildcard such as <code>prod-*</code>, which matches applications whose name <em>starts with</em> that prefix. A wildcard anywhere else has no defined behaviour, so KDL will not guess one: namespace coverage for these policies is reported as <strong>not assessed</strong> rather than computed. Rewrite the selector as <code>*</code> or as an explicit prefix, and this becomes a firm number.</div>"
       else "" end) +
       (if ((.coverage.unprotectedBreakdown.backedUpDespiteSelector // 0) > 0) then
         "<div class=\"info-box\"><strong>Reconciled with backup history:</strong> " + ((.coverage.unprotectedBreakdown.backedUpDespiteSelector) | tostring) + " of the " + ((.coverage.unprotectedBreakdown.total // 0) | tostring) + " namespace(s) not matched by any policy selector do have a completed backup or export, so they are <em>not</em> gaps &mdash; they are selector-resolution misses and have been removed from the actionable count. The evidence-based view below reports " + ((.namespaceProtectionStatus.neverBackedUp // 0) | tostring) + " namespace(s) never backed up."
         + (if (((.coverage.unprotectedBreakdown.backedUpDespiteSelectorNamespaces // []) | length) > 0) then
-            "<br><small>" + ([(.coverage.unprotectedBreakdown.backedUpDespiteSelectorNamespaces // [])[:15][] | "<code>" + (. | @html) + "</code>"] | join(", "))
+            "<br><small>" + ([(.coverage.unprotectedBreakdown.backedUpDespiteSelectorNamespaces // [])[:15][] | "<code>" + (. | h) + "</code>"] | join(", "))
             + (if (((.coverage.unprotectedBreakdown.backedUpDespiteSelectorNamespaces // []) | length) > 15) then ", and " + ((((.coverage.unprotectedBreakdown.backedUpDespiteSelectorNamespaces // []) | length) - 15) | tostring) + " more" else "" end)
             + "</small>"
           else "" end)
@@ -1673,7 +1678,7 @@ else "" end) + "
     "<h2>\uD83D\uDCBE K10 Infrastructure Volumes</h2>
      <p class=\"section-description\">The PVCs the Kasten Helm chart creates for the K10 services \u2014 catalog, jobs, logging, metering, Prometheus. Each is mounted by a single pod, so <strong>ReadWriteOnce on a block-backed StorageClass</strong> is the recommended shape (ceph-rbd rather than ceph-fs, managed disk rather than Azure Files, EBS rather than EFS). PVCs referenced by a profile \u2014 a FileStore export target is shared on purpose and <em>needs</em> RWX \u2014 and any other PVC in the namespace are listed as out of scope and never flagged.</p>" +
     (if (.k10InfraVolumes.total // 0) == 0 then
-      "<div class=\"info-box\">No Helm-created K10 PVC visible in namespace <code>" + ((.k10InfraVolumes.namespace // "kasten-io") | @html) + "</code> \u2014 RBAC-limited, or the K10 services use storage KDL cannot attribute.</div>"
+      "<div class=\"info-box\">No Helm-created K10 PVC visible in namespace <code>" + ((.k10InfraVolumes.namespace // "kasten-io") | h) + "</code> \u2014 RBAC-limited, or the K10 services use storage KDL cannot attribute.</div>"
      else
       (if (.k10InfraVolumes.readWriteManyCount // 0) > 0 then
         "<div class=\"warning-box\">\u26a0 <strong>" + ((.k10InfraVolumes.readWriteManyCount) | tostring) + " volume(s) provisioned ReadWriteMany.</strong> These volumes are never shared between pods, so RWX adds file-locking and permission overhead with no benefit. Re-provision as ReadWriteOnce.</div>"
@@ -1689,17 +1694,17 @@ else "" end) + "
        else "" end) +
       "<table><thead><tr><th>PVC</th><th>Access Modes</th><th>StorageClass</th><th>Provisioner</th><th>Backend</th><th>Capacity</th></tr></thead><tbody>" +
       ([.k10InfraVolumes.items[]? |
-        "<tr><td><strong>" + (.name | @html) + "</strong></td><td>" +
-        (if .rwx then "<span class=\"badge warn\">" + ((.accessModes | join(", ")) | @html) + "</span>"
-         else "<span class=\"badge ok\">" + ((if ((.accessModes // []) | length) == 0 then "unknown" else (.accessModes | join(", ")) end) | @html) + "</span>" end) +
-        "</td><td><code>" + ((.storageClass // "\u2014") | @html) + "</code>" +
+        "<tr><td><strong>" + (.name | h) + "</strong></td><td>" +
+        (if .rwx then "<span class=\"badge warn\">" + ((.accessModes | join(", ")) | h) + "</span>"
+         else "<span class=\"badge ok\">" + ((if ((.accessModes // []) | length) == 0 then "unknown" else (.accessModes | join(", ")) end) | h) + "</span>" end) +
+        "</td><td><code>" + ((.storageClass // "\u2014") | h) + "</code>" +
         (if .storageClassFromDefault then " <span class=\"badge info\">cluster default</span>" else "" end) +
-        "</td><td>" + (if (.provisioner // null) == null then "<em>not readable</em>" else "<code>" + (.provisioner | @html) + "</code>" end) +
+        "</td><td>" + (if (.provisioner // null) == null then "<em>not readable</em>" else "<code>" + (.provisioner | h) + "</code>" end) +
         "</td><td>" +
         (if .sharedFilesystemBackend == true then "<span class=\"badge warn\">shared filesystem</span>"
          elif .sharedFilesystemBackend == false then "<span class=\"badge ok\">dedicated</span>"
          else "<span class=\"badge info\">unknown</span>" end) +
-        "</td><td>" + ((.capacity // "N/A") | @html) + "</td></tr>"
+        "</td><td>" + ((.capacity // "N/A") | h) + "</td></tr>"
       ] | join("")) +
       "</tbody></table>" +
       (if ((.k10InfraVolumes.scope // "") | test("known-name")) then
@@ -1710,8 +1715,8 @@ else "" end) + "
       "<h3>Out of scope (" + ((.k10InfraVolumes.excludedCount) | tostring) + " other PVC(s) in the namespace)</h3>
        <table><thead><tr><th>PVC</th><th>Access Modes</th><th>StorageClass</th><th>Why it is not assessed</th></tr></thead><tbody>" +
       ([.k10InfraVolumes.excluded[]? |
-        "<tr><td><strong>" + (.name | @html) + "</strong></td><td>" + ((if ((.accessModes // []) | length) == 0 then "unknown" else (.accessModes | join(", ")) end) | @html) +
-        "</td><td><code>" + ((.storageClass // "\u2014") | @html) + "</code></td><td>" + ((.reason // "") | @html) + "</td></tr>"
+        "<tr><td><strong>" + (.name | h) + "</strong></td><td>" + ((if ((.accessModes // []) | length) == 0 then "unknown" else (.accessModes | join(", ")) end) | h) +
+        "</td><td><code>" + ((.storageClass // "\u2014") | h) + "</code></td><td>" + ((.reason // "") | h) + "</td></tr>"
       ] | join("")) +
       "</tbody></table>"
      else "" end)
@@ -1771,12 +1776,12 @@ else "" end) + "
     # follows -- the DR ownership block, the k10-features flag, or a read that
     # could not tell. The terminal prints the same sentences.
     ([ .storageRepositories.summary.preconditionNotes[]?
-       | "<div class=\"" + (if .level == "warn" then "warning-box" else "info-box" end) + "\">" + (.text | @html) + "</div>" ]
+       | "<div class=\"" + (if .level == "warn" then "warning-box" else "info-box" end) + "\">" + (.text | h) + "</div>" ]
      | join(""))
     + (if ((.storageRepositories.summary.message? // null) | type) == "string" then
       # The message KDL.sh published for a section with nothing to count:
       # nothing listed, or nothing that answered. The terminal prints the same.
-      "<div class=\"info-box\">" + (.storageRepositories.summary.message | @html) + "</div>"
+      "<div class=\"info-box\">" + (.storageRepositories.summary.message | h) + "</div>"
     elif ((.storageRepositories.total // 0) == 0) and ((.storageRepositories.listed // 0) > 0) then
       "<div class=\"info-box\"><strong>Not assessed.</strong> The cluster listed "
       + ((.storageRepositories.listed) | tostring)
@@ -1794,17 +1799,17 @@ else "" end) + "
             # row, the same key each repository row is tagged with) filters the
             # repository table when clicked. A report without keys renders as before.
             def catattr: if (.key // null) != null
-                then " data-cat=\"" + (.key | @html) + "\" role=\"button\" tabindex=\"0\" title=\"Click to filter the table to these repositories\""
+                then " data-cat=\"" + (.key | h) + "\" role=\"button\" tabindex=\"0\" title=\"Click to filter the table to these repositories\""
                 else "" end;
             def catcls: if (.key // null) != null then " stat-click" else "" end;
-            def srow: "<div class=\"stat-row" + catcls + "\"" + catattr + "><span class=\"stat-label\">" + (.label | @html)
+            def srow: "<div class=\"stat-row" + catcls + "\"" + catattr + "><span class=\"stat-label\">" + (.label | h)
                 + "</span><span class=\"stat-value\"><span class=\"badge "
                 + ((.level // "info") | if IN("error", "warn", "info", "ok") then . else "info" end)
                 + "\">" + (.count | tostring) + "</span></span></div>";
             # A part is a breakdown of the row above it and the parts sum to
             # that row, so an informational part carries no badge. Any other
             # level keeps its badge: a part never loses its level.
-            def prow: "<div class=\"stat-row stat-part" + catcls + "\"" + catattr + "><span class=\"stat-label\">" + (.label | @html)
+            def prow: "<div class=\"stat-row stat-part" + catcls + "\"" + catattr + "><span class=\"stat-label\">" + (.label | h)
                 + "</span><span class=\"stat-value\">"
                 + (if (.level // "info") == "info" then (.count | tostring)
                    else "<span class=\"badge " + (.level | if IN("error", "warn", "ok") then . else "info" end)
@@ -1813,9 +1818,9 @@ else "" end) + "
             "
        <div class=\"card\">
         <div class=\"stat-group\" style=\"margin-top:0;\">Maintenance status</div>
-        <div class=\"stat-row stat-total\"><span class=\"stat-label\">" + (($sm.total.label // "") | @html)
-            + "</span><span class=\"stat-value\">" + (($sm.total.value // "") | tostring | @html) + "</span></div>"
-            + "<div class=\"stat-group\">" + (($sm.statusNote // "") | @html) + "</div>"
+        <div class=\"stat-row stat-total\"><span class=\"stat-label\">" + (($sm.total.label // "") | h)
+            + "</span><span class=\"stat-value\">" + (($sm.total.value // "") | tostring | h) + "</span></div>"
+            + "<div class=\"stat-group\">" + (($sm.statusNote // "") | h) + "</div>"
             + ([ $sm.status[]? | srow ] | join(""))
             + "</div>"
             + (if (($sm.context // []) | length) > 0 then
@@ -1823,14 +1828,14 @@ else "" end) + "
                  + ([ $sm.context[]?
                       | (srow
                          + (if (.note // null) != null
-                            then "<div class=\"muted\" style=\"font-size:11px;margin:2px 0 6px\">" + (.note | @html) + "</div>"
+                            then "<div class=\"muted\" style=\"font-size:11px;margin:2px 0 6px\">" + (.note | h) + "</div>"
                             else "" end)) as $head
                       | if ((.parts // []) | length) > 0
                         then "<div class=\"stat-branch\">" + $head
                              + "<div class=\"stat-parts\">" + ([ .parts[] | prow ] | join("")) + "</div></div>"
                         else $head end ] | join(""))
                  + "<p class=\"section-description\" style=\"margin:0.8rem 0 0;font-size:0.78rem;\">"
-                 + (($sm.contextNote // "") | @html) + "</p></div>"
+                 + (($sm.contextNote // "") | h) + "</p></div>"
                else "" end)
         else
       "
@@ -1980,14 +1985,14 @@ else "" end) + "
           if .statusLevel == "error" then 0
           elif .statusLevel == "warn" or .profileMismatch == true then 1
           else 2 end)[] |
-        "<tr data-cats=\"" + ((.categories // []) | join(" ") | @html) + "\"><td><code>" + (.name | @html) + "</code></td>" +
+        "<tr data-cats=\"" + ((.categories // []) | join(" ") | h) + "\"><td><code>" + (.name | h) + "</code></td>" +
         # The repository name is a generated suffix and identifies nothing a
         # reader can act on. The application and the policy do: "this failing
         # repository belongs to the mysql backup policy" is the sentence that
         # leads somewhere. Both come from labels, both may legitimately be absent
         # (an on-demand export has no policy), so em-dash rather than a guess.
-        "<td>" + (if .appName then (.appName | @html) else "\u2014" end) + "</td>" +
-        "<td>" + (.contentType | @html) + "</td>" +
+        "<td>" + (if .appName then (.appName | h) else "\u2014" end) + "</td>" +
+        "<td>" + (.contentType | h) + "</td>" +
         # Profile, with the DIRECTION when it is an import: an import
         # repository is this cluster reading the exports of another, so it is
         # never maintained here and an empty history is correct, not a gap.
@@ -1995,24 +2000,24 @@ else "" end) + "
         # maintenance fails with "failed to fetch K10 profile and the
         # location", and it is the difference between fix it and delete it.
         "<td>" + (if (.exportProfile // .importProfile) then
-                    ((.exportProfile // .importProfile) | @html)
+                    ((.exportProfile // .importProfile) | h)
                     + (if .repositoryRole == "import" then " <span class=\"badge info\">import</span>" else "" end)
                     + (if .profileMissing == true then " <span class=\"badge warn\">deleted</span>" else "" end)
                     # The profile exists but no longer points where this
                     # repository lives, so the name alone looks healthy.
                     + (if .profileMismatch == true then " <span class=\"badge warn\">profile mismatch</span>" else "" end)
-                  elif .profile != "N/A" then (.profile | @html)
+                  elif .profile != "N/A" then (.profile | h)
                   else "\u2014" end) + "</td>" +
         # A volumedata label names only the first writer, and other policies
         # can share the repository (#66), so its deletion is no lost owner.
         "<td>" + (if .policyName then
-                    (.policyName | @html)
+                    (.policyName | h)
                     + (if .contentType == "volumedata" then
                          (if .policyMissing == true then " <span class=\"badge info\" title=\"The policy label names only the first policy that wrote here. Other policies can share this repository.\">first writer, deleted</span>" else "" end)
                        elif .policyMissing == true then " <span class=\"badge warn\">deleted</span>"
                        else "" end)
                   else "\u2014" end) + "</td>" +
-        # @html mandatory: cluster-supplied.
+        # cluster-supplied: escaped at the boundary (see the escape step before the render).
         # "Bucket/Share", because a FileStore repository names a PVC backing an
         # NFS or SMB share, not a bucket, and the header has to be true for
         # every row. An object store needs no qualifier -- it is the common
@@ -2027,10 +2032,10 @@ else "" end) + "
         # Three-state on locationType: an unreadable one stays silent rather
         # than defaulting to ObjectStore.
         "<td>" + (if .target then
-                    (.target | @html)
+                    (.target | h)
                     + (if .locationType == null or .locationType == "ObjectStore" then ""
                        elif .locationType == "FileStore" then " (FileStore PVC Claim Name)"
-                       else " (" + (.locationType | @html) + ")"
+                       else " (" + (.locationType | h) + ")"
                        end)
                   else "\u2014" end) + "</td>" +
         "<td>" + (
@@ -2062,7 +2067,7 @@ else "" end) + "
             # the words the terminal prints in its brackets. The chain after
             # this branch renders reports that predate them.
             "<span class=\"badge " + ((.statusLevel // "info") | if IN("error", "warn", "info", "ok") then . else "info" end)
-            + "\">" + (.statusLabel | @html) + "</span>"
+            + "\">" + (.statusLabel | h) + "</span>"
           elif .status == "DISABLED" then
             # Amber, not red. Disabled maintenance drives the section to
             # PARTIAL, which is a warning, and both the card two sections up
@@ -2175,23 +2180,23 @@ else "" end) + "
             # had never heard of, shown as healthy. Any status this renderer
             # does not know now shows itself instead, which is ugly on purpose
             # and impossible to mistake for a pass.
-            "<span class=\"badge info\">" + (.status | tostring | @html) + "</span>"
+            "<span class=\"badge info\">" + (.status | tostring | h) + "</span>"
           end
           # The reason, where there is one. For a launch failure this string is
           # the most actionable line in the whole report, and until now it
           # existed only in the JSON. procedureError first: it describes the
           # run K10 itself judged, where lastRunError is one task inside a run.
-          # @html because it is cluster-supplied text.
+          # cluster-supplied text: escaped at the boundary (see the escape step before the render).
           + ((.procedureError // .lastRunError) as $err
              | if ($err != null) and (.status | IN("FAILING","FAILING_STALE","NEVER_RAN")) then
-                 "<div class=\"muted\" style=\"font-size:11px;margin-top:4px\">" + ($err | @html) + "</div>"
+                 "<div class=\"muted\" style=\"font-size:11px;margin-top:4px\">" + ($err | h) + "</div>"
                else "" end)
           # The sentences KDL.sh published for this row, printed verbatim so the
           # three outputs cannot word them differently: the cause the error
           # names, then what the K10 scheduler will and will not do about it.
           # Reports that predate them carry neither key and print nothing.
           + ([ .rowNotes[]? | select(type == "string" and . != "")
-               | "<div class=\"muted\" style=\"font-size:11px;margin-top:4px\">" + (. | @html) + "</div>" ]
+               | "<div class=\"muted\" style=\"font-size:11px;margin-top:4px\">" + (. | h) + "</div>" ]
              | join(""))
         ) + "</td>" +
         "<td>" + (if .lastFullMaintenanceTime then (.lastFullMaintenanceTime | tostring | split("T")[0] + " " + split("T")[1] | split("Z")[0]) else "\u2014" end) + "</td>" +
@@ -2238,7 +2243,7 @@ else "" end) + "
                  and ((.storageRepositories.severityGateNote // null) | type) == "string"
                  and (.storageRepositories.severityGateNote != "") and ($it | length) > 0 then
                 "<div class=\"card\" style=\"margin-top:1rem;\"><details><summary style=\"cursor:pointer;\">Severity gate rules (prose, from an older report)</summary>"
-                + "<div style=\"color:var(--text-muted);font-size:0.78rem;margin-top:0.4rem;\">" + (.storageRepositories.severityGateNote | @html) + "</div></details></div>"
+                + "<div style=\"color:var(--text-muted);font-size:0.78rem;margin-top:0.4rem;\">" + (.storageRepositories.severityGateNote | h) + "</div></details></div>"
               else "" end)
          end)
   else
@@ -2558,10 +2563,10 @@ else "" end) + "
      ([.failedActionsTop5.items[]? |
        "<tr>
           <td>" + (.kind // "\u2014") + "</td>
-          <td>" + (if ((.namespace // "") == "") or (.namespace == "N/A") then "<em>\u2014</em>" else (.namespace | @html) end) + "</td>
-          <td>" + (if (.policy // "") == "" then "<em>\u2014</em>" else (.policy | @html) end) + "</td>
+          <td>" + (if ((.namespace // "") == "") or (.namespace == "N/A") then "<em>\u2014</em>" else (.namespace | h) end) + "</td>
+          <td>" + (if (.policy // "") == "" then "<em>\u2014</em>" else (.policy | h) end) + "</td>
           <td>" + (if (.timestamp // "") == "" then "\u2014" else (.timestamp | split("T")[0]) end) + "</td>
-          <td><code>" + ((.message // "") | .[0:400] | @html) + (if ((.message // "") | length) > 400 then "\u2026" else "" end) + "</code></td>
+          <td><code>" + ((.message // "") | .[0:400] | h) + (if ((.message // "") | length) > 400 then "\u2026" else "" end) + "</code></td>
         </tr>"
      ] | join("")) +
      "</tbody></table>"
@@ -2641,7 +2646,7 @@ else "" end) + "
     <p class=\"section-description\">Infrastructure profiles describe how Kasten reaches the storage layer (credentials for snapshot operations). They are not export destinations, which is why the Kasten UI keeps them off the Location page.</p>
     <table><thead><tr><th>Name</th><th>Backend</th><th>Region</th></tr></thead><tbody>" +
     ([.profiles.items[]? | select((.profileType // "") == "infrastructure") |
-      "<tr><td><strong>" + (.name | @html) + "</strong></td><td>" + ((.backend // "\u2014") | @html) + "</td><td>" + ((.region // "N/A") | @html) + "</td></tr>"
+      "<tr><td><strong>" + (.name | h) + "</strong></td><td>" + ((.backend // "\u2014") | h) + "</td><td>" + ((.region // "N/A") | h) + "</td></tr>"
     ] | join("")) +
     "</tbody></table>"
   else "" end)
@@ -2998,7 +3003,7 @@ else "" end) + "
        <tbody>" +
      ([$rpo[] |
        "<tr>
-          <td><strong>" + ((.displayName // .name) | @html) + "</strong>" + pausedBadge + "</td>
+          <td><strong>" + ((.displayName // .name) | h) + "</strong>" + pausedBadge + "</td>
           <td>" + (.frequencyDeclared // "<em>manual</em>") + "</td>
           <td>" + (if .frequencyTheoreticalSeconds then formatDuration(.frequencyTheoreticalSeconds) else "<em>n/a</em>" end) + "</td>
           <td>" + (.samples | tostring) + "</td>
@@ -3047,7 +3052,7 @@ else "" end) + "
          <tbody>" +
        ([.policyAnalysis.resolved[]? | select(.pausedState == "paused") |
          "<tr>
-            <td><strong>" + ((.displayName // .name) | @html) + "</strong></td>
+            <td><strong>" + ((.displayName // .name) | h) + "</strong></td>
             <td><code>" + .selectorKind + "</code></td>
             <td>" + (.targetedCount | tostring) + "</td>
           </tr>"
@@ -3063,7 +3068,7 @@ else "" end) + "
          <tbody>" +
        ([.policyAnalysis.empty[]? |
          "<tr>
-            <td><strong>" + ((.displayName // .name) | @html) + "</strong></td>
+            <td><strong>" + ((.displayName // .name) | h) + "</strong></td>
             <td><code>" + .selectorKind + "</code></td>
             <td>" + (.targetedCount | tostring) + "</td>
             <td>" + (.effectiveCount | tostring) + "</td>
@@ -3080,8 +3085,8 @@ else "" end) + "
          <tbody>" +
        ([.policyAnalysis.redundantPairs[]? | select(.involvesCatchall | not) |
          "<tr>
-            <td><strong>" + ((.policyDisplayNames[0] // .policies[0]) | @html) + "</strong></td>
-            <td><strong>" + ((.policyDisplayNames[1] // .policies[1]) | @html) + "</strong></td>
+            <td><strong>" + ((.policyDisplayNames[0] // .policies[0]) | h) + "</strong></td>
+            <td><strong>" + ((.policyDisplayNames[1] // .policies[1]) | h) + "</strong></td>
             <td>" + (.sharedNamespaces | join(", ")) + "</td>
             <td>" + (.sharedActions | join(", ")) + "</td>
             <td>" + (if .sameFrequency then "<span class=\"badge warn\">\u26a0 yes</span>" else "<span class=\"badge info\">no</span>" end) + "</td>
@@ -3174,21 +3179,21 @@ else "" end) + "
     "<h2>♻️ Retention Analysis</h2>" +
     (.retentionAnalysis.snapshotRetentionZero as $z |
      if ($z.count // 0) > 0 then
-       "<div class=\"warning-box\">⚠ <strong>" + ($z.count | tostring) + " policy(ies) with no/zero snapshot retention</strong> — no fast local recovery. <small>" + (($z.note // "") | @html) + "</small><br>" + ([$z.items[]? | "<code>" + (. | @html) + "</code>"] | join(" ")) + "</div>"
+       "<div class=\"warning-box\">⚠ <strong>" + ($z.count | tostring) + " policy(ies) with no/zero snapshot retention</strong> — no fast local recovery. <small>" + (($z.note // "") | h) + "</small><br>" + ([$z.items[]? | "<code>" + (. | h) + "</code>"] | join(" ")) + "</div>"
      else "" end) +
     (.retentionAnalysis.snapshotRetentionHigh as $h |
      if ($h.count // 0) > 0 then
-       "<div class=\"info-box\">ℹ <strong>" + ($h.count | tostring) + " policy(ies) with high snapshot retention</strong>. <small>" + (($h.note // "") | @html) + "</small><br>" + ([$h.items[]? | "<code>" + (. | @html) + "</code>"] | join(" ")) + "</div>"
+       "<div class=\"info-box\">ℹ <strong>" + ($h.count | tostring) + " policy(ies) with high snapshot retention</strong>. <small>" + (($h.note // "") | h) + "</small><br>" + ([$h.items[]? | "<code>" + (. | h) + "</code>"] | join(" ")) + "</div>"
      else "" end) +
     (.retentionAnalysis.exportWithoutExplicitRetention as $e |
      if ($e.count // 0) > 0 then
-       "<div class=\"info-box\">ℹ <strong>" + ($e.count | tostring) + " policy(ies) export without explicit retention</strong> (export inherits snapshot retention). <small>" + (($e.note // "") | @html) + "</small><br>" + ([$e.items[]? | "<code>" + (. | @html) + "</code>"] | join(" ")) + "</div>"
+       "<div class=\"info-box\">ℹ <strong>" + ($e.count | tostring) + " policy(ies) export without explicit retention</strong> (export inherits snapshot retention). <small>" + (($e.note // "") | h) + "</small><br>" + ([$e.items[]? | "<code>" + (. | h) + "</code>"] | join(" ")) + "</div>"
      else "" end)
   else "" end)
 + (if ((.policiesWithoutExport.count // 0) > 0) then
     "<h2>📤 Policies Without Export</h2>
      <div class=\"warning-box\">⚠ <strong>" + (.policiesWithoutExport.count | tostring) + " policy(ies) have no export action</strong> — backups stay on-cluster only (no off-site copy).<br>" +
-     ([.policiesWithoutExport.items[]? | "<code>" + (. | @html) + "</code>"] | join(" ")) +
+     ([.policiesWithoutExport.items[]? | "<code>" + (. | h) + "</code>"] | join(" ")) +
      "</div>"
   else "" end)
 + (if ((.profileValidation.items // []) | length) > 0 then
@@ -3200,7 +3205,7 @@ else "" end) + "
      end) +
     "<table><thead><tr><th>Profile</th><th>State</th><th>Error</th></tr></thead><tbody>" +
     ([.profileValidation.items[]? |
-       "<tr><td><strong>" + (.name | @html) + "</strong></td><td>" + badge(.state) + "</td><td>" + (if (.error // null) == null then "<em>none</em>" else ((.error | tostring) | @html) end) + "</td></tr>"
+       "<tr><td><strong>" + (.name | h) + "</strong></td><td>" + badge(.state) + "</td><td>" + (if (.error // null) == null then "<em>none</em>" else ((.error | tostring) | h) end) + "</td></tr>"
     ] | join("")) +
     "</tbody></table>"
   else "" end)
@@ -3211,7 +3216,7 @@ else "" end) + "
      else
        "<table><thead><tr><th>Name</th><th>Provisioner</th><th>Default</th><th>Reclaim</th><th>Binding Mode</th><th>Expandable</th></tr></thead><tbody>" +
        ([.storageClasses.items[]? |
-         "<tr><td><strong>" + (.name | @html) + "</strong></td><td><code>" + (.provisioner | @html) + "</code></td><td>" + (if .isDefault then "<span class=\"badge ok\">✓ default</span>" else "" end) + "</td><td>" + ((.reclaimPolicy // "—") | @html) + "</td><td>" + ((.bindingMode // "—") | @html) + "</td><td>" + (if .expandable then "<span class=\"badge ok\">yes</span>" else "<span class=\"badge warn\">no</span>" end) + "</td></tr>"
+         "<tr><td><strong>" + (.name | h) + "</strong></td><td><code>" + (.provisioner | h) + "</code></td><td>" + (if .isDefault then "<span class=\"badge ok\">✓ default</span>" else "" end) + "</td><td>" + ((.reclaimPolicy // "—") | h) + "</td><td>" + ((.bindingMode // "—") | h) + "</td><td>" + (if .expandable then "<span class=\"badge ok\">yes</span>" else "<span class=\"badge warn\">no</span>" end) + "</td></tr>"
        ] | join("")) +
        "</tbody></table>"
      end)
@@ -3225,17 +3230,17 @@ else "" end) + "
           "<div class=\"warning-box\">⚠ <strong>No default VolumeSnapshotClass</strong> — a common, easily-overlooked cause of snapshot/backup failures when a policy does not pin a class explicitly.</div>"
         else "" end) +
        (if ((.volumeSnapshotClasses.csiDriversWithoutVsc.count // 0) > 0) then
-          "<div class=\"warning-box\">⚠ <strong>" + (.volumeSnapshotClasses.csiDriversWithoutVsc.count | tostring) + " CSI driver(s) in use by a StorageClass have NO VolumeSnapshotClass</strong>: " + ([.volumeSnapshotClasses.csiDriversWithoutVsc.drivers[]? | "<code>" + (. | @html) + "</code>"] | join(", ")) + ". Kasten cannot take CSI snapshots of volumes on these drivers and will fall back to generic volume backup — slower, and it requires the workload to tolerate it. Create a VolumeSnapshotClass for each driver listed.</div>"
+          "<div class=\"warning-box\">⚠ <strong>" + (.volumeSnapshotClasses.csiDriversWithoutVsc.count | tostring) + " CSI driver(s) in use by a StorageClass have NO VolumeSnapshotClass</strong>: " + ([.volumeSnapshotClasses.csiDriversWithoutVsc.drivers[]? | "<code>" + (. | h) + "</code>"] | join(", ")) + ". Kasten cannot take CSI snapshots of volumes on these drivers and will fall back to generic volume backup — slower, and it requires the workload to tolerate it. Create a VolumeSnapshotClass for each driver listed.</div>"
         else "" end) +
        (if ((.volumeSnapshotClasses.provisionerClassification.inTree.count // 0) > 0) then
-          "<div class=\"info-box\">ℹ " + (.volumeSnapshotClasses.provisionerClassification.inTree.count | tostring) + " legacy in-tree provisioner(s) in use: " + ([.volumeSnapshotClasses.provisionerClassification.inTree.provisioners[]? | "<code>" + (. | @html) + "</code>"] | join(", ")) + ". CSI snapshots do not apply to these — a VolumeSnapshotClass would not help; Kasten uses generic volume backup. Migrating these StorageClasses to their CSI equivalent is what unlocks snapshot-based backup.</div>"
+          "<div class=\"info-box\">ℹ " + (.volumeSnapshotClasses.provisionerClassification.inTree.count | tostring) + " legacy in-tree provisioner(s) in use: " + ([.volumeSnapshotClasses.provisionerClassification.inTree.provisioners[]? | "<code>" + (. | h) + "</code>"] | join(", ")) + ". CSI snapshots do not apply to these — a VolumeSnapshotClass would not help; Kasten uses generic volume backup. Migrating these StorageClasses to their CSI equivalent is what unlocks snapshot-based backup.</div>"
         else "" end) +
        (if ((.volumeSnapshotClasses.provisionerClassification.unrecognised.count // 0) > 0) then
-          "<div class=\"info-box\">ℹ " + (.volumeSnapshotClasses.provisionerClassification.unrecognised.count | tostring) + " provisioner(s) could not be classified as CSI or in-tree: " + ([.volumeSnapshotClasses.provisionerClassification.unrecognised.provisioners[]? | "<code>" + (. | @html) + "</code>"] | join(", ")) + ". Verify their snapshot capability manually." + (if (.volumeSnapshotClasses.provisionerClassification.classificationSource == "name-heuristic") then " The CSIDriver API was not readable, so classification fell back to driver naming." else "" end) + "</div>"
+          "<div class=\"info-box\">ℹ " + (.volumeSnapshotClasses.provisionerClassification.unrecognised.count | tostring) + " provisioner(s) could not be classified as CSI or in-tree: " + ([.volumeSnapshotClasses.provisionerClassification.unrecognised.provisioners[]? | "<code>" + (. | h) + "</code>"] | join(", ")) + ". Verify their snapshot capability manually." + (if (.volumeSnapshotClasses.provisionerClassification.classificationSource == "name-heuristic") then " The CSIDriver API was not readable, so classification fell back to driver naming." else "" end) + "</div>"
         else "" end) +
        "<table><thead><tr><th>Name</th><th>Driver</th><th>Deletion Policy</th><th>Default</th></tr></thead><tbody>" +
        ([.volumeSnapshotClasses.items[]? |
-         "<tr><td><strong>" + (.name | @html) + "</strong></td><td><code>" + (.driver | @html) + "</code></td><td>" + ((.deletionPolicy // "—") | @html) + "</td><td>" + (if .isDefault then "<span class=\"badge ok\">✓</span>" else "" end) + "</td></tr>"
+         "<tr><td><strong>" + (.name | h) + "</strong></td><td><code>" + (.driver | h) + "</code></td><td>" + ((.deletionPolicy // "—") | h) + "</td><td>" + (if .isDefault then "<span class=\"badge ok\">✓</span>" else "" end) + "</td></tr>"
        ] | join("")) +
        "</tbody></table>"
      end)
@@ -3718,7 +3723,27 @@ else "" end) + "
 </html>"
 KDL_RENDER_JQ
 
-jq -rf "$JQ_PROGRAM" --argjson bpCatalog "$BP_CATALOG_JSON" "$INPUT_JSON" > "$OUTPUT_HTML"
+# Escape ONCE, at the boundary. Every string of the report (values and object keys)
+# is data: a customer name, an error message, a license holder can carry <, >, &,
+# a quote. The render below builds markup by concatenation, so the strings are
+# HTML-escaped (jq @html) before it reads them, and the markup written in this
+# file is never touched. The render therefore needs no per-field escaping; a field
+# added later is safe without anyone remembering to wrap it.
+cat > "$_jq_tmpdir/escape.jq" <<'KDL_ESCAPE_JQ'
+def esc:
+  if type == "string" then @html
+  elif type == "array" then map(esc)
+  elif type == "object" then with_entries(.key |= @html | .value |= esc)
+  else . end;
+esc
+KDL_ESCAPE_JQ
+if ! jq -c -f "$_jq_tmpdir/escape.jq" "$INPUT_JSON" > "$_jq_tmpdir/input.escaped.json"; then
+  echo "ERROR: could not prepare the report for rendering (jq error)." >&2
+  exit 1
+fi
+BP_CATALOG_JSON=$(printf '%s\n' "$BP_CATALOG_JSON" | jq -c -f "$_jq_tmpdir/escape.jq")
+
+jq -rf "$JQ_PROGRAM" --argjson bpCatalog "$BP_CATALOG_JSON" "$_jq_tmpdir/input.escaped.json" > "$OUTPUT_HTML"
 
 echo "[OK] HTML report generated: $OUTPUT_HTML"
 echo "     Open with: open $OUTPUT_HTML (macOS) or xdg-open $OUTPUT_HTML (Linux)"
