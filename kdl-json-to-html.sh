@@ -2718,7 +2718,17 @@ else "" end) + "
   else
     "<tr><td colspan=\"6\" style=\"text-align:center;color:#57606a;\">No policies found</td></tr>"
   end)
-+ "</tbody></table>
++ "</tbody></table>"
+# Policy presets are read separately from the policies: a preset that could not be read
+# is not "no preset". Quiet when everything was read.
++ (if ((.policyPresets.status // "OK") != "OK") then
+    "<div class=\"warning-box\">\u26a0 <strong>Policy presets: " + (.policyPresets.status | tostring)
+    + "</strong> &mdash; " + ((.policyPresets.count // 0) | tostring) + " listed, " + ((.policyPresets.unreadable // 0) | tostring) + " unreadable. "
+    + (if .policyPresets.status == "NOT_ASSESSED" then "The preset details could not be read; this is NOT &lsquo;no presets&rsquo;."
+       else "The preset details are partial." end)
+    + "</div>"
+  else "" end)
++ "
 
 <h2>\uD83D\uDD27 Kanister Blueprints</h2>"
 + (if .kanister then

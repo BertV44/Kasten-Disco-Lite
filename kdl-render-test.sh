@@ -171,5 +171,18 @@ has "terminal: license ERROR is not 'no license'" "$WORK/lic0.txt" "License info
 has "html: license ERROR says it could not be computed" "$WORK/lic0.html" "License information could not be computed"
 hasnt "html: no 'Secrets found' zero for a failed computation" "$WORK/lic0.html" "Secrets found"
 
+#### TEST item 8: a preset that could not be read is shown
+mutate pre1 '.policyPresets = {count: 3, status: "PARTIAL", unreadable: 1, items: [{name: "gold", frequency: "@daily"}, {name: "silver", frequency: "@weekly"}]}'
+mutate pre2 '.policyPresets = {count: 3, status: "NOT_ASSESSED", unreadable: 3, items: []}'
+mutate pre3 '.policyPresets = {count: 2, status: "OK", unreadable: 0, items: [{name: "gold", frequency: "@daily"}, {name: "silver", frequency: "@weekly"}]}'
+txt pre1; txt pre2; txt pre3; html pre1; html pre2; html pre3
+has "terminal PARTIAL: the unreadable count is shown" "$WORK/pre1.txt" "1 of 3 preset(s) unreadable"
+has "terminal NOT_ASSESSED: says so" "$WORK/pre2.txt" "NOT ASSESSED (3 listed"
+hasnt "terminal NOT_ASSESSED: no 'Presets: 3' as if read" "$WORK/pre2.txt" "Presets: 3"
+hasnt "terminal OK: no warning" "$WORK/pre3.txt" "unreadable"
+has "html PARTIAL: the status and count are shown" "$WORK/pre1.html" "Policy presets: PARTIAL"
+has "html NOT_ASSESSED: the status is shown" "$WORK/pre2.html" "Policy presets: NOT_ASSESSED"
+hasnt "html OK: no presets box" "$WORK/pre3.html" "Policy presets:"
+
 printf '\nPASS=%s FAIL=%s\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

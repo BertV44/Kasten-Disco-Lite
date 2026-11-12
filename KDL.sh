@@ -13535,9 +13535,13 @@ def sec_profiles:
 
 def sec_presets:
   .policyPresets as $p
+  | ($p.status // "OK") as $st
+  | ($p.unreadable // 0) as $unr
   | "",
     "@C_BOLD@[LIST] Policy Presets@C_RESET@",
-    ( if $p.count > 0 then
+    ( if $st == "NOT_ASSESSED" then
+        "  Presets: @C_YELLOW@NOT ASSESSED@C_RESET@ (\($p.count) listed; the preset details could not be read, this is NOT 'no presets')"
+      elif $p.count > 0 then
         "  Presets: @C_GREEN@\($p.count)@C_RESET@",
         ( $p.items[] |
           "  - \(.name)\n" +
@@ -13548,6 +13552,9 @@ def sec_presets:
              + (if .retention then " (retention " + (.retention | ret_str) + ")" else "" end) + "\n"] | join("")) ),
         ( if .policies.withPresets > 0 then
             "  Policies using presets: @C_GREEN@\(.policies.withPresets)@C_RESET@"
+          else empty end ),
+        ( if $st == "PARTIAL" then
+            "  @C_YELLOW@[WARN] \($unr) of \($p.count) preset(s) unreadable: the details above are partial@C_RESET@"
           else empty end )
       else
         "  Presets: @C_YELLOW@0 (consider using presets to standardize SLAs)@C_RESET@"
