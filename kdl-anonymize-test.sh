@@ -424,6 +424,43 @@ has "in prose, the pseudonym replaces the name and the sentence goes on" "custom
 has "a longer unrelated word is left alone (Acme Incorporated)" "Acme Incorporated" "$(jq -r '.coverage.note' "$WORK/edge.out")"
 eq "the vbr repository name is replaced" 1 "$(jq '[.profiles.items[0].vbrRepoName | select(test("^vbrrepo-[0-9]{6}$"))] | length' "$WORK/edge.out")"
 
+echo "== kdl-diff between two anonymizations with different salts =="
+# The same report, anonymized with two salts: every name differs, no number does. Every line
+# built from a list of names (namespaces, policies, subjects, profiles) must be [N/C], not a change.
+cat > "$WORK/ds.json" <<'EOF'
+{
+  "kdlVersion": "2.8.0", "schemaVersion": "1.0.0", "generatedAt": "2026-01-01T00:00:00Z",
+  "policies": {"count": 2, "appCount": 2, "items": [{"name": "acme-nightly", "namespace": "kasten-io"}, {"name": "acme-weekly", "namespace": "kasten-io"}]},
+  "profiles": {"count": 1, "items": [{"name": "acme-s3"}]},
+  "coverage": {"unprotectedNamespaces": {"count": 3, "items": ["acme-dev", "acme-test", "acme-qa"]}},
+  "policyAnalysis": {"emptyPolicies": [{"name": "acme-empty", "displayName": "acme-empty", "namespace": "kasten-io"}],
+                     "resolved": [{"name": "acme-weekly", "pausedState": "paused", "namespace": "kasten-io"}],
+                     "summary": {"redundantPairsGenuine": 0}},
+  "policyRunStats": {"effectiveRpo": {"items": [{"name": "acme-nightly", "drift": true, "namespace": "kasten-io"}]}},
+  "k10Rbac": {"subjects": {"items": [{"kind": "User", "name": "alice@acme.example", "namespace": null}, {"kind": "User", "name": "bob@acme.example", "namespace": null}]}}
+}
+EOF
+anon "$WORK/ds.json" "$WORK/ds1.json" "salt-ds-1"
+anon "$WORK/ds.json" "$WORK/ds2.json" "salt-ds-2"
+rc=0; DD=$(sh "$SELF_DIR/kdl-diff.sh" "$WORK/ds1.json" "$WORK/ds2.json" --no-color 2>&1) || rc=$?
+eq "two salts: no regression, exit status 0" 0 "$rc"
+hasnt "two salts: no [REGRESSION] line" "[REGRESSION]" "$DD"
+hasnt "two salts: no [IMPROVED] line" "[IMPROVED]" "$DD"
+has "two salts: the name lines are marked not comparable" "[N/C] names not comparable" "$DD"
+for what in "unprotected namespace" "empty policy" "newly paused" "RPO drift" "human subject"; do
+  if printf '%s\n' "$DD" | grep -F "$what" | grep -v -F '[N/C]' | grep -q .; then bad "two salts: '$what' line is not [N/C]" "$(printf '%s\n' "$DD" | grep -F "$what")"; else ok "two salts: every '$what' line is [N/C] or absent"; fi
+done
+# the same pair with the same salt: the real differences are still found
+anon "$WORK/ds.json" "$WORK/ds3.json" "salt-ds-1"
+jq '.coverage.unprotectedNamespaces.items += ["acme-extra"] | .coverage.unprotectedNamespaces.count = 4' "$WORK/ds.json" > "$WORK/dsx.json"
+anon "$WORK/dsx.json" "$WORK/ds4.json" "salt-ds-1"
+rc=0; DE=$(sh "$SELF_DIR/kdl-diff.sh" "$WORK/ds3.json" "$WORK/ds4.json" --no-color 2>&1) || rc=$?
+ne "same salt: a new unprotected namespace is a regression (exit status)" 0 "$rc"
+has "same salt: the regression is named" "[REGRESSION] 1 new unprotected namespace(s)" "$DE"
+# --trend over the two salts: no degraded name row
+rc=0; DT=$(sh "$SELF_DIR/kdl-diff.sh" --trend "$WORK/ds1.json" "$WORK/ds2.json" --no-color 2>&1) || rc=$?
+hasnt "two salts, --trend: no DEGRADED row" "DEGRADED" "$DT"
+
 echo "== command line =="
 D="$WORK/clitmp"; mkdir -p "$D"
 # --anonymize without --json: the terminal report is rendered from the anonymized
