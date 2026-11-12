@@ -410,6 +410,7 @@ for p, v in ENUMS.items():
 # ----------------------------------------------- dynamic-key / free maps -----
 force(".coverage.namespacesInventory.items[].labels", {"type": "object", "additionalProperties": STR})
 force(".policies.items[].selector.matchLabels", {"type": "object", "additionalProperties": STR})
+force(".policies.items[].selector.matchNames", {"type": "array", "items": STR})
 sel = node(draft, ".policies.items[].selector")
 sel["type"] = ["string", "object"]
 sel["x-selector"] = True

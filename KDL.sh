@@ -5368,12 +5368,24 @@ if [ "$VM_CRD_EXISTS" = "true" ]; then
       elif $sel == null or $sel == {} or
            ($sel.matchNames == null and $sel.matchExpressions == null and $sel.matchLabels == null)
         then true
-      elif ($sel.matchNames // []) | length > 0 then ($ns | glob_any($sel.matchNames))
       else
+        # matchNames, matchExpressions and matchLabels are ANDed. Only the name
+        # based parts can be evaluated here (no namespace labels in this view):
+        # a label expression or a matchLabels leaves the namespace set unknown,
+        # and an unknown set never counts as covered (the direction that hides
+        # gaps). matchNames was once tested alone, which made a policy carrying
+        # matchNames AND an appNamespace expression cover by name only.
         [ ($sel.matchExpressions // [])[]?
           | select(.key == app_ns_key and .operator == "In")
           | (.values // [])[]? ] as $pats |
-        (($pats | length) > 0) and ($ns | glob_any($pats))
+        ( [ ($sel.matchExpressions // [])[]?
+            | select((.key == app_ns_key and (.operator == "In" or .operator == "NotIn")) | not) ] | length ) as $unevaluable |
+        ( ($sel.matchNames // []) | length > 0 ) as $hasNames |
+        ( ($sel.matchLabels // {}) | length ) as $nLabels |
+        (($hasNames or ($pats | length) > 0)
+          and ($unevaluable == 0) and ($nLabels == 0)
+          and ((($hasNames | not)) or ($ns | glob_any($sel.matchNames)))
+          and ((($pats | length) == 0) or ($ns | glob_any($pats))))
       end;
 
     # Does this VM policy cover the given VM?
@@ -12688,19 +12700,20 @@ REPORT_PROGRAM="$TEMP_DIR/kdl-report.jq"
             # (virtualMachineRef, or virtualMachineNamespace new in Kasten 9.0).
             scope: policy_scope,
             selector: (
-              # matchExpressions is tested FIRST: a Kasten 9.0 label-based VM
-              # policy carries BOTH matchExpressions (the namespace patterns)
-              # and matchLabels (the VM labels). The previous order reported
-              # only matchLabels and silently dropped the namespace scope.
-              if .spec.selector == null or .spec.selector == {} then "all"
-              elif .spec.selector.matchExpressions then
-                ({matchExpressions: .spec.selector.matchExpressions} +
-                 (if (.spec.selector.matchLabels // {}) | length > 0
-                  then {matchLabels: .spec.selector.matchLabels} else {} end))
-              elif .spec.selector.matchNames then {matchNames: .spec.selector.matchNames}
-              elif .spec.selector.matchLabels then {matchLabels: .spec.selector.matchLabels}
-              else "all"
-              end
+              # Every form the policy carries is published, never one of them:
+              # Kasten ANDs matchNames, matchExpressions and matchLabels, so a
+              # policy can hold several at once, and dropping one reads as a
+              # wider selector than the real one. A Kasten 9.0 label-based VM
+              # policy carries matchExpressions (the namespace patterns) AND
+              # matchLabels (the VM labels); a name-restricted policy may carry
+              # matchNames next to matchExpressions. policy_target_ns applies
+              # the same three forms with AND.
+              ( {}
+                + (if .spec.selector.matchNames != null then {matchNames: .spec.selector.matchNames} else {} end)
+                + (if .spec.selector.matchExpressions != null then {matchExpressions: .spec.selector.matchExpressions} else {} end)
+                + (if (.spec.selector.matchLabels // {}) | length > 0
+                   then {matchLabels: .spec.selector.matchLabels} else {} end) ) as $selForms |
+              if ($selForms | length) == 0 then "all" else $selForms end
             ),
             retention: (.spec.retention // {}),
             # The snapshot retention the policy declares: the policy-level one,
@@ -13577,27 +13590,35 @@ def ordered_retention:
 def policy_selector_text:
   ( .selector ) as $sel
   | if ($sel | type) != "object" then "all namespaces"
-    elif $sel.matchNames then
-      "matchNames: " + ($sel.matchNames | join(", "))
-    elif $sel.matchExpressions then
-      ([$sel.matchExpressions[]? | select(.key == vm_ref_key) | (.values // [])[]?]) as $vmRefs |
-      ([$sel.matchExpressions[]? | select(.key == vm_ns_key)  | (.values // [])[]?]) as $vmNs |
-      ([$sel.matchExpressions[]? | select(.key == app_ns_key and .operator == "In")    | (.values // [])[]?]) as $inNs |
-      ([$sel.matchExpressions[]? | select(.key == app_ns_key and .operator == "NotIn") | (.values // [])[]?]) as $notNs |
-      (if ($vmRefs | length) > 0 then "VMs: " + ($vmRefs | join(", "))
-       elif ($vmNs | length) > 0 then
-         "namespaces: " + ($vmNs | join(", ")) +
-         (if ($sel.matchLabels // {} | length) > 0
-          then " + VM labels: " + ([$sel.matchLabels | to_entries[] | "\(.key)=\(.value)"] | join(", "))
-          else " (all VMs)" end)
-       elif ($inNs | length) > 0 then
-         "namespaces: " + ($inNs | join(", ")) +
-         (if ($notNs | length) > 0 then " EXCEPT " + ($notNs | join(", ")) else "" end)
-       else "matchExpressions (complex selector)"
-       end)
-    elif $sel.matchLabels then
-      "matchLabels: " + ([$sel.matchLabels | to_entries[] | "\(.key)=\(.value)"] | join(", "))
-    else "all namespaces"
+    else
+      ($sel.matchExpressions // []) as $ex |
+      ([$ex[]? | select(.key == vm_ref_key) | (.values // [])[]?]) as $vmRefs |
+      ([$ex[]? | select(.key == vm_ns_key)  | (.values // [])[]?]) as $vmNs |
+      ([$ex[]? | select(.key == app_ns_key and .operator == "In")    | (.values // [])[]?]) as $inNs |
+      ([$ex[]? | select(.key == app_ns_key and .operator == "NotIn") | (.values // [])[]?]) as $notNs |
+      ($sel.matchLabels // {}) as $ml |
+      # A virtualMachineNamespace expression prints the VM labels inline; every
+      # other matchLabels is its own AND-ed part. All forms are shown: the
+      # selector is their intersection, and printing one reads as a wider scope.
+      ( ($sel.matchExpressions != null) and (($vmRefs | length) == 0) and (($vmNs | length) > 0) ) as $labelsInline |
+      ( if $sel.matchNames != null then "matchNames: " + ($sel.matchNames | join(", ")) else null end ) as $namesText |
+      ( if $sel.matchExpressions == null then null
+        elif ($vmRefs | length) > 0 then "VMs: " + ($vmRefs | join(", "))
+        elif ($vmNs | length) > 0 then
+          "namespaces: " + ($vmNs | join(", ")) +
+          (if ($ml | length) > 0
+           then " + VM labels: " + ([$ml | to_entries[] | "\(.key)=\(.value)"] | join(", "))
+           else " (all VMs)" end)
+        elif ($inNs | length) > 0 then
+          "namespaces: " + ($inNs | join(", ")) +
+          (if ($notNs | length) > 0 then " EXCEPT " + ($notNs | join(", ")) else "" end)
+        else "matchExpressions (complex selector)"
+        end ) as $exprText |
+      ( if (($ml | length) > 0) and ($labelsInline | not)
+        then "matchLabels: " + ([$ml | to_entries[] | "\(.key)=\(.value)"] | join(", "))
+        else null end ) as $labelsText |
+      [$namesText, $exprText, $labelsText] | map(select(. != null))
+      | if length == 0 then "all namespaces" else join(" AND ") end
     end;
 
 def policy_text($k10ns):

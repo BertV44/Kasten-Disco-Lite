@@ -6452,11 +6452,18 @@
                 ]
               },
               "selector": {
+                "description": "\"all\" for an empty selector, otherwise an object carrying every selector form the policy declares (matchNames, matchExpressions, matchLabels); Kasten ANDs them.",
                 "type": [
                   "string",
                   "object"
                 ],
                 "properties": {
+                  "matchNames": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
                   "matchExpressions": {
                     "type": "array",
                     "items": {

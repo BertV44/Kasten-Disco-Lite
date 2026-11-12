@@ -355,37 +355,43 @@ def formatNamespaceSelector:
     if . == "all" then "<span class=\"badge ok\">All Namespaces</span>"
     else . end
   elif type == "object" then
-    if .matchNames then
-      (.matchNames | join(", "))
-    elif .namespaces then
-      (.namespaces | join(", "))
-    elif .matchExpressions then
-      # Spell the expression out instead of the opaque "Expression-based" badge.
-      # Kasten selector keys (see the Policies API): appNamespace targets
-      # namespaces, virtualMachineRef targets "namespace/vmName", and
-      # virtualMachineNamespace (new in 9.0) targets namespaces whose VMs are
-      # then filtered by matchLabels.
-      ([.matchExpressions[]? | select(.key == "k10.kasten.io/virtualMachineRef") | (.values // [])[]?]) as $vmRefs |
-      ([.matchExpressions[]? | select(.key == "k10.kasten.io/virtualMachineNamespace") | (.values // [])[]?]) as $vmNs |
-      ([.matchExpressions[]? | select(.key == "k10.kasten.io/appNamespace" and .operator == "In") | (.values // [])[]?]) as $inNs |
-      ([.matchExpressions[]? | select(.key == "k10.kasten.io/appNamespace" and .operator == "NotIn") | (.values // [])[]?]) as $notNs |
-      (.matchLabels // {}) as $labels |
-      if ($vmRefs | length) > 0 then
-        "<code>" + ($vmRefs | join("</code>, <code>")) + "</code>"
-      elif ($vmNs | length) > 0 then
-        "<code>" + ($vmNs | join("</code>, <code>")) + "</code>" +
-        (if ($labels | length) > 0
-         then "<br><small>VM labels: " + ([$labels | to_entries[] | .key + "=" + (.value | tostring)] | join(", ")) + "</small>"
-         else "<br><small>all VMs in namespace</small>" end)
-      elif ($inNs | length) > 0 then
-        "<code>" + ($inNs | join("</code>, <code>")) + "</code>" +
-        (if ($notNs | length) > 0
-         then "<br><small>except <code>" + ($notNs | join("</code>, <code>")) + "</code></small>"
-         else "" end)
-      else "<span class=\"badge info\">Expression-based</span>" end
-    elif .matchLabels then
-      "<span class=\"badge info\">Label-based</span>: <small>" +
-      ([.matchLabels | to_entries[] | .key + "=" + (.value | tostring)] | join(", ")) + "</small>"
+    # Every form the policy carries is shown: Kasten ANDs matchNames,
+    # matchExpressions and matchLabels, so printing one of them reads as a wider
+    # selector than the real one.
+    # Kasten selector keys (see the Policies API): appNamespace targets
+    # namespaces, virtualMachineRef targets "namespace/vmName", and
+    # virtualMachineNamespace (new in 9.0) targets namespaces whose VMs are
+    # then filtered by matchLabels.
+    (.matchExpressions // []) as $ex |
+    ([$ex[]? | select(.key == "k10.kasten.io/virtualMachineRef") | (.values // [])[]?]) as $vmRefs |
+    ([$ex[]? | select(.key == "k10.kasten.io/virtualMachineNamespace") | (.values // [])[]?]) as $vmNs |
+    ([$ex[]? | select(.key == "k10.kasten.io/appNamespace" and .operator == "In") | (.values // [])[]?]) as $inNs |
+    ([$ex[]? | select(.key == "k10.kasten.io/appNamespace" and .operator == "NotIn") | (.values // [])[]?]) as $notNs |
+    (.matchLabels // {}) as $labels |
+    # The virtualMachineNamespace form prints the VM labels inline.
+    ((.matchExpressions != null) and ($vmRefs | length) == 0 and ($vmNs | length) > 0) as $labelsInline |
+    (if .matchNames != null then (.matchNames | join(", ")) else null end) as $namesHtml |
+    (if .matchExpressions == null then null
+     elif ($vmRefs | length) > 0 then
+       "<code>" + ($vmRefs | join("</code>, <code>")) + "</code>"
+     elif ($vmNs | length) > 0 then
+       "<code>" + ($vmNs | join("</code>, <code>")) + "</code>" +
+       (if ($labels | length) > 0
+        then "<br><small>VM labels: " + ([$labels | to_entries[] | .key + "=" + (.value | tostring)] | join(", ")) + "</small>"
+        else "<br><small>all VMs in namespace</small>" end)
+     elif ($inNs | length) > 0 then
+       "<code>" + ($inNs | join("</code>, <code>")) + "</code>" +
+       (if ($notNs | length) > 0
+        then "<br><small>except <code>" + ($notNs | join("</code>, <code>")) + "</code></small>"
+        else "" end)
+     else "<span class=\"badge info\">Expression-based</span>" end) as $exprHtml |
+    (if ($labels | length) > 0 and ($labelsInline | not) then
+       "<span class=\"badge info\">Label-based</span>: <small>" +
+       ([$labels | to_entries[] | .key + "=" + (.value | tostring)] | join(", ")) + "</small>"
+     else null end) as $labelsHtml |
+    ([$namesHtml, $exprHtml, $labelsHtml] | map(select(. != null))) as $parts |
+    if ($parts | length) > 0 then $parts | join("<br><small>AND</small><br>")
+    elif .namespaces then (.namespaces | join(", "))
     else "<span class=\"badge ok\">All Namespaces</span>" end
   else "<span class=\"badge ok\">All Namespaces</span>" end;
 
