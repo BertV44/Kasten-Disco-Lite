@@ -141,6 +141,33 @@ if jq -e '.anonymized.enabled' "$WORK/k.out" >/dev/null 2>&1; then ok "--json --
 else bad "--json --anonymize: stdout is not valid JSON" "$(head -c 200 "$WORK/k.out")"; fi
 kdl --no-color --anonymize
 hasnt "--anonymize terminal report: no raw policy name on stdout" "$WORK/k.out" "wild-bit-policy"
+# every other warning: a cluster that refuses every read raises the RBAC, schema and fallback
+# warnings; stdout must still be exactly the report
+mkdir -p "$WORK/refbin"
+for cli in kubectl oc; do
+  cat > "$WORK/refbin/$cli" <<'EOS'
+#!/bin/sh
+for a in "$@"; do
+  case "$a" in can-i) echo no; exit 1 ;; esac
+done
+case " $* " in
+  *" get namespace "*) printf '%s\n' '{"metadata":{"name":"kasten-io"}}'; exit 0 ;;
+esac
+echo 'Error from server (Forbidden): forbidden: User "kdl" cannot read this resource' >&2
+exit 1
+EOS
+  chmod +x "$WORK/refbin/$cli"
+done
+PATH="$WORK/refbin:$PATH" sh "$KDL" kasten-io --json > "$WORK/ref.out" 2> "$WORK/ref.err"
+if jq -e '.kdlVersion' "$WORK/ref.out" >/dev/null 2>&1; then ok "--json on a cluster that refuses every read: stdout is one valid JSON document"; else bad "--json, all reads refused: stdout is not valid JSON" "$(head -c 200 "$WORK/ref.out")"; fi
+_nw=$(grep -c '^\[WARN\]' "$WORK/ref.err")
+if [ "$_nw" -gt 3 ]; then ok "the warnings of that run are on stderr ($_nw)"; else bad "warnings on stderr" "fewer than 4 warnings ($_nw)"; fi
+# by construction: a stray write in a collection section lands on stderr, not in the report
+sed 's/^NS_INVENTORY_COUNT=/echo STRAY-STDOUT-WRITE; printf "%s\\n" STRAY-PRINTF\
+NS_INVENTORY_COUNT=/' "$KDL" > "$WORK/KDL-stray.sh"
+KDL_CL="$WORK/cl" PATH="$WORK/clbin:$PATH" sh "$WORK/KDL-stray.sh" kasten-io --json > "$WORK/stray.out" 2> "$WORK/stray.err"
+if jq -e '.kdlVersion' "$WORK/stray.out" >/dev/null 2>&1; then ok "a stray echo/printf in a collection section does not reach stdout"; else bad "stray write reached stdout" "$(head -c 200 "$WORK/stray.out")"; fi
+has "the stray write is on stderr" "$WORK/stray.err" "STRAY-STDOUT-WRITE"
 
 #### TEST item 12: a RestoreAction without creationTimestamp
 mutate rt0 '.health.backups.restoreActions = {total: 1, completed: 1, failed: 0, running: 0, other: 0,
