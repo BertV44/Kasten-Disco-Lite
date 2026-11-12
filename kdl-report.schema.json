@@ -826,7 +826,7 @@
                         "type": "string"
                       },
                       "timestamp": {
-                        "type": "string"
+                        "$ref": "#/$defs/nullableString"
                       }
                     }
                   }

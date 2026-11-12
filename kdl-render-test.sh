@@ -142,5 +142,14 @@ else bad "--json --anonymize: stdout is not valid JSON" "$(head -c 200 "$WORK/k.
 kdl --no-color --anonymize
 hasnt "--anonymize terminal report: no raw policy name on stdout" "$WORK/k.out" "wild-bit-policy"
 
+#### TEST item 12: a RestoreAction without creationTimestamp
+mutate rt0 '.health.backups.restoreActions = {total: 1, completed: 1, failed: 0, running: 0, other: 0,
+  recent: [{name: "restore-x", timestamp: null, state: "Complete", targetNamespace: "app"}]}'
+txt rt0; html rt0
+has "terminal: the restore is listed with 'unknown time'" "$WORK/rt0.txt" "unknown time | Complete | app"
+hasnt "terminal: the restore section is rendered, not an error" "$WORK/rt0.txt" "could not be rendered"
+if [ "$(cat "$WORK/rt0.html.rc")" = 0 ]; then ok "html: exit 0"; else bad "html: exit status" "$(cat "$WORK/rt0.html.rc"): $(head -c 200 "$WORK/rt0.html.err")"; fi
+has "html: the restore row says 'unknown time'" "$WORK/rt0.html" "<td>unknown time</td>"
+
 printf '\nPASS=%s FAIL=%s\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

@@ -1599,7 +1599,7 @@ else "" end) + "
       <tbody>" +
       ([.health.backups.restoreActions.recent[]? |
         "<tr>
-          <td>" + (.timestamp | split("T")[0]) + "</td>
+          <td>" + (.timestamp | if type == "string" then split("T")[0] else "unknown time" end) + "</td>
           <td>" + badge(.state) + "</td>
           <td>" + .targetNamespace + "</td>
         </tr>"

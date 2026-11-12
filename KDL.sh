@@ -13389,7 +13389,7 @@ def sec_restore:
     "  Running:   \($ra.running)",
     ( if $ra.total > 0 then
         "  Recent restores:",
-        limit(5; $ra.recent[] | "    - \(.timestamp | split("T")[0]) | \(.state) | \(.targetNamespace)")
+        limit(5; $ra.recent[] | "    - \(.timestamp | if type == "string" then split("T")[0] else "unknown time" end) | \(.state) | \(.targetNamespace)")
       else empty end );
 
 def sec_failed:
