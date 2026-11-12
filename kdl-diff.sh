@@ -664,22 +664,39 @@ NONCOMP_REASON=$(jq -rn --slurpfile b "$BASELINE" --slurpfile c "$CURRENT" '
     elif (($x.saltId // "?") != ($y.saltId // "?")) then "the two reports were anonymized with different salts"
     else "" end' 2>/dev/null) || NONCOMP_REASON=""
 LAST_NC=false
+NC_NAMES=false
 
 # Print a change line (human mode only). Under NONCOMP_REASON a line that
-# compares names is shown as not comparable and is not counted.
+# compares names is shown as not comparable and is not counted. A line is a
+# comparison of names when its caller says so (print_names) or, for the older
+# call sites, when its wording is "... added: ..." / "... removed: ...".
 print_change() {
   # $1=icon, $2=color, $3=text
   LAST_NC=false
   if [ -n "$NONCOMP_REASON" ]; then
-    case "$3" in
-      *" added: "*|*" removed: "*|*" added)"*|*" removed)"*)
-        LAST_NC=true
-        set -- "[N/C]" "$COLOR_YELLOW" "names not comparable (pseudonyms differ): $3" ;;
-    esac
+    if [ "$NC_NAMES" = true ]; then
+      LAST_NC=true
+      set -- "[N/C]" "$COLOR_YELLOW" "names not comparable (pseudonyms differ): $3"
+    else
+      case "$3" in
+        *" added: "*|*" removed: "*|*" added)"*|*" removed)"*)
+          LAST_NC=true
+          set -- "[N/C]" "$COLOR_YELLOW" "names not comparable (pseudonyms differ): $3" ;;
+      esac
+    fi
   fi
   if [ "$MODE" = "human" ]; then
     printf "  %b%s%b %s\n" "$2" "$1" "$COLOR_RESET" "$3"
   fi
+}
+
+# A change line whose text is a list of names (namespaces, policies, subjects, ...):
+# a pseudonym is not comparable across two salts, whatever the wording. Use it for
+# EVERY line built from a set difference of names, then mark_* as usual.
+print_names() {
+  NC_NAMES=true
+  print_change "$@"
+  NC_NAMES=false
 }
 
 # Section gate (human only): when --summary, skip a section if no change was recorded
@@ -1131,12 +1148,12 @@ RECOVERED_COUNT=$(echo "$RECOVERED" | jq 'length')
 
 COV_CHANGED=false
 if [ "$NEW_UNPROT_COUNT" -gt 0 ]; then
-  print_change "[REGRESSION]" "$COLOR_RED" "${NEW_UNPROT_COUNT} new unprotected namespace(s): $(echo "$NEW_UNPROTECTED" | jq -r 'join(", ")')"
+  print_names "[REGRESSION]" "$COLOR_RED" "${NEW_UNPROT_COUNT} new unprotected namespace(s): $(echo "$NEW_UNPROTECTED" | jq -r 'join(", ")')"
   mark_regression
   COV_CHANGED=true
 fi
 if [ "$RECOVERED_COUNT" -gt 0 ]; then
-  print_change "[IMPROVED]" "$COLOR_GREEN" "${RECOVERED_COUNT} namespace(s) now protected: $(echo "$RECOVERED" | jq -r 'join(", ")')"
+  print_names "[IMPROVED]" "$COLOR_GREEN" "${RECOVERED_COUNT} namespace(s) now protected: $(echo "$RECOVERED" | jq -r 'join(", ")')"
   mark_improvement
   COV_CHANGED=true
 fi
@@ -1178,12 +1195,12 @@ RESUMED_PAUSED_COUNT=$(echo "$RESUMED_PAUSED" | jq 'length')
 
 PA_CHANGED=false
 if [ "$NEW_EMPTY_COUNT" -gt 0 ]; then
-  print_change "[REGRESSION]" "$COLOR_RED" "${NEW_EMPTY_COUNT} new empty policy/policies: $(echo "$NEW_EMPTY" | jq -r 'join(", ")')"
+  print_names "[REGRESSION]" "$COLOR_RED" "${NEW_EMPTY_COUNT} new empty policy/policies: $(echo "$NEW_EMPTY" | jq -r 'join(", ")')"
   mark_regression
   PA_CHANGED=true
 fi
 if [ "$FIXED_EMPTY_COUNT" -gt 0 ]; then
-  print_change "[IMPROVED]" "$COLOR_GREEN" "${FIXED_EMPTY_COUNT} empty policy/policies resolved: $(echo "$FIXED_EMPTY" | jq -r 'join(", ")')"
+  print_names "[IMPROVED]" "$COLOR_GREEN" "${FIXED_EMPTY_COUNT} empty policy/policies resolved: $(echo "$FIXED_EMPTY" | jq -r 'join(", ")')"
   mark_improvement
   PA_CHANGED=true
 fi
@@ -1200,12 +1217,12 @@ if [ -n "$B_REDUNDANT" ] && [ -n "$C_REDUNDANT" ] && [ "$B_REDUNDANT" != "$C_RED
   PA_CHANGED=true
 fi
 if [ "$NEWLY_PAUSED_COUNT" -gt 0 ]; then
-  print_change "[INFO]" "$COLOR_CYAN" "${NEWLY_PAUSED_COUNT} polic(y/ies) newly paused: $(echo "$NEWLY_PAUSED" | jq -r 'join(", ")') (now excluded from coverage and redundant-pair checks)"
+  print_names "[INFO]" "$COLOR_CYAN" "${NEWLY_PAUSED_COUNT} polic(y/ies) newly paused: $(echo "$NEWLY_PAUSED" | jq -r 'join(", ")') (now excluded from coverage and redundant-pair checks)"
   mark_neutral
   PA_CHANGED=true
 fi
 if [ "$RESUMED_PAUSED_COUNT" -gt 0 ]; then
-  print_change "[INFO]" "$COLOR_CYAN" "${RESUMED_PAUSED_COUNT} polic(y/ies) resumed (no longer paused): $(echo "$RESUMED_PAUSED" | jq -r 'join(", ")')"
+  print_names "[INFO]" "$COLOR_CYAN" "${RESUMED_PAUSED_COUNT} polic(y/ies) resumed (no longer paused): $(echo "$RESUMED_PAUSED" | jq -r 'join(", ")')"
   mark_neutral
   PA_CHANGED=true
 fi
@@ -1237,12 +1254,12 @@ RECOVERED_DRIFT_COUNT=$(echo "$RECOVERED_DRIFT" | jq 'length')
 
 RPO_CHANGED=false
 if [ "$NEW_DRIFT_COUNT" -gt 0 ]; then
-  print_change "[REGRESSION]" "$COLOR_RED" "${NEW_DRIFT_COUNT} policy/policies now in RPO drift: $(echo "$NEW_DRIFT" | jq -r 'join(", ")')"
+  print_names "[REGRESSION]" "$COLOR_RED" "${NEW_DRIFT_COUNT} policy/policies now in RPO drift: $(echo "$NEW_DRIFT" | jq -r 'join(", ")')"
   mark_regression
   RPO_CHANGED=true
 fi
 if [ "$RECOVERED_DRIFT_COUNT" -gt 0 ]; then
-  print_change "[IMPROVED]" "$COLOR_GREEN" "${RECOVERED_DRIFT_COUNT} policy/policies recovered from drift: $(echo "$RECOVERED_DRIFT" | jq -r 'join(", ")')"
+  print_names "[IMPROVED]" "$COLOR_GREEN" "${RECOVERED_DRIFT_COUNT} policy/policies recovered from drift: $(echo "$RECOVERED_DRIFT" | jq -r 'join(", ")')"
   mark_improvement
   RPO_CHANGED=true
 fi
@@ -1347,12 +1364,12 @@ REMOVED_HUMAN_COUNT=$(echo "$REMOVED_HUMAN" | jq 'length')
 
 RBAC_CHANGED=false
 if [ "$ADDED_HUMAN_COUNT" -gt 0 ]; then
-  print_change "[CHANGE]" "$COLOR_YELLOW" "${ADDED_HUMAN_COUNT} human subject(s) gained K10 access: $(echo "$ADDED_HUMAN" | jq -r 'join(", ")')"
+  print_names "[CHANGE]" "$COLOR_YELLOW" "${ADDED_HUMAN_COUNT} human subject(s) gained K10 access: $(echo "$ADDED_HUMAN" | jq -r 'join(", ")')"
   mark_neutral
   RBAC_CHANGED=true
 fi
 if [ "$REMOVED_HUMAN_COUNT" -gt 0 ]; then
-  print_change "[CHANGE]" "$COLOR_CYAN" "${REMOVED_HUMAN_COUNT} human subject(s) lost K10 access: $(echo "$REMOVED_HUMAN" | jq -r 'join(", ")')"
+  print_names "[CHANGE]" "$COLOR_CYAN" "${REMOVED_HUMAN_COUNT} human subject(s) lost K10 access: $(echo "$REMOVED_HUMAN" | jq -r 'join(", ")')"
   mark_neutral
   RBAC_CHANGED=true
 fi

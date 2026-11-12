@@ -42,3 +42,5 @@ kdl-profile-preset-test.sh
 kdl-schema-tools/
 kdl-gate-rules-test.sh
 kdl-selector-combined-test.sh
+kdl-render-test.sh
+.scratch/

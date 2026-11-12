@@ -258,4 +258,92 @@ printf '%s\n' "$DSC" | grep -q 'Not assessed: the key comparison could not be co
 printf '%s\n' "$DSC" | grep -q 'No key is present on one side only' && fail "a failed schema key comparison says no key is missing"
 ok "kdl-diff: catalogs compared as a union, a check on one side only is [N/C], a failed key comparison is not assessed"
 
+# ---- 9. a cluster that refuses every read: the report still validates against the schema -------
+# The namespace probe is the one call that answers; every other read is refused the way an RBAC
+# denial is (stderr "Error from server (Forbidden)", exit 1). The report keeps the states it
+# cannot establish as NOT_ASSESSED, null or probe_refused, and each of them is in the schema.
+RBIN="$WORK/refuse-bin"
+mkdir -p "$RBIN"
+for cli in kubectl oc; do
+  cat > "$RBIN/$cli" <<'EOF'
+#!/bin/sh
+for a in "$@"; do
+  case "$a" in
+    can-i) echo no; exit 1 ;;
+  esac
+done
+case " $* " in
+  *" get namespace "*) printf '%s\n' '{"metadata":{"name":"kasten-io"}}'; exit 0 ;;
+esac
+echo 'Error from server (Forbidden): forbidden: User "kdl" cannot read this resource' >&2
+exit 1
+EOF
+  chmod +x "$RBIN/$cli"
+done
+PATH="$RBIN:$PATH" "$SH_BIN" "$ROOT/KDL.sh" kasten-io --json --output "$WORK/refused.json" > "$WORK/refused.out" 2> "$WORK/refused.err" \
+  || { cat "$WORK/refused.err" >&2; fail "KDL.sh exited non-zero when every read is refused"; }
+jq -e . "$WORK/refused.json" >/dev/null 2>&1 || fail "the all-refused report is not valid JSON"
+[ "$(jq -r '.policies.pausedSchemaStatus' "$WORK/refused.json")" = probe_refused ] \
+  || fail "all reads refused: policies.pausedSchemaStatus is not probe_refused (the fixture no longer reaches that state)"
+"$SH_BIN" "$HERE/check-schema.sh" "$WORK/refused.json" || fail "the report of a cluster that refuses every read does not validate against the schema"
+PATH="$RBIN:$PATH" "$SH_BIN" "$ROOT/KDL.sh" kasten-io --no-color > "$WORK/refused.txt" 2> "$WORK/refused-txt.err" \
+  || fail "KDL.sh (terminal) exited non-zero when every read is refused"
+"$SH_BIN" "$ROOT/kdl-json-to-html.sh" "$WORK/refused.json" "$WORK/refused.html" > /dev/null 2>&1 \
+  || fail "kdl-json-to-html.sh failed on the all-refused report"
+ok "all reads refused: JSON validates against the schema, terminal and HTML render"
+
+# ---- 10. a small cluster with the states the empty gate cannot reach: a pod without a phase, an empty policy ----
+mkdir -p "$WORK/cl2"
+cat > "$WORK/cl2/namespaces.json" <<'EOF'
+{"items": [
+ {"metadata": {"name": "app-one", "labels": {"kubernetes.io/metadata.name": "app-one"}}},
+ {"metadata": {"name": "kasten-io", "labels": {"kubernetes.io/metadata.name": "kasten-io"}}}
+]}
+EOF
+cat > "$WORK/cl2/policies.json" <<'EOF'
+{"items": [
+ {"metadata": {"name": "ghost-policy", "namespace": "kasten-io"},
+  "spec": {"frequency": "@daily", "retention": {"daily": 7},
+           "selector": {"matchExpressions": [{"key": "k10.kasten.io/appNamespace", "operator": "In", "values": ["no-such-namespace"]}]},
+           "actions": [{"action": "backup"}]}}
+]}
+EOF
+cat > "$WORK/cl2/pods.json" <<'EOF'
+{"items": [
+ {"metadata": {"name": "catalog-svc-6d9c7b5f9-abcde", "namespace": "kasten-io", "labels": {"component": "catalog"}},
+  "spec": {"containers": [{"name": "catalog-svc"}]}}
+]}
+EOF
+for cli in kubectl oc; do
+  cat > "$BIN/$cli" <<'EOF'
+#!/bin/sh
+# Fake cluster CLI: a small cluster ($KDL_CL) and one pod without status.phase.
+D="${KDL_FX_DIR:?}"
+for a in "$@"; do
+  case "$a" in
+    version)
+      printf '%s\n' '{"clientVersion":{"gitVersion":"v1.30.0"},"serverVersion":{"gitVersion":"v1.30.0"}}'
+      exit 0 ;;
+    api-resources) exit 0 ;;
+    can-i) printf 'yes\n'; exit 0 ;;
+    /openapi/v3) cat "$D/index.json"; exit 0 ;;
+    /openapi/v3/apis/*)
+      g=${a#/openapi/v3/apis/}; g=${g%%.*}
+      if [ -f "$D/openapi-$g.json" ]; then cat "$D/openapi-$g.json"; exit 0; fi
+      exit 1 ;;
+    jsonpath=*containers*image*) printf '%s\n' 'ghcr.io/kasten-images/catalog:9.0.6'; exit 0 ;;
+    namespaces|namespace) if [ -n "${KDL_CL:-}" ]; then cat "$KDL_CL/namespaces.json"; exit 0; fi ;;
+    policies.config.kio.kasten.io) if [ -n "${KDL_CL:-}" ]; then cat "$KDL_CL/policies.json"; exit 0; fi ;;
+    pods|pod) case " $* " in *" -o json "*) if [ -n "${KDL_CL:-}" ] && [ -f "$KDL_CL/pods.json" ]; then cat "$KDL_CL/pods.json"; exit 0; fi ;; esac ;;
+  esac
+done
+printf '%s\n' '{"items":[]}'
+EOF
+  chmod +x "$BIN/$cli"
+done
+KDL_CL="$WORK/cl2" KDL_FX_DIR="$WORK/fx-ok" PATH="$BIN:$PATH" "$SH_BIN" "$ROOT/KDL.sh" kasten-io --json --output "$WORK/states.json" > "$WORK/states.out" 2> "$WORK/states.err" \
+  || { cat "$WORK/states.err" >&2; fail "KDL.sh exited non-zero on the small cluster"; }
+"$SH_BIN" "$HERE/check-schema.sh" "$WORK/states.json" || fail "the report of the small cluster does not validate against the schema"
+ok "a pod without a phase and an empty policy: the report validates against the schema"
+
 printf 'check-features: OK\n'

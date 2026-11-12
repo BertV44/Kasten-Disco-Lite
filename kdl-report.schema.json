@@ -826,7 +826,7 @@
                         "type": "string"
                       },
                       "timestamp": {
-                        "type": "string"
+                        "$ref": "#/$defs/nullableString"
                       }
                     }
                   }
@@ -1073,7 +1073,10 @@
               "$ref": "#/$defs/count"
             },
             "items": {
-              "type": "array",
+              "type": [
+                "array",
+                "null"
+              ],
               "items": {
                 "type": "object",
                 "properties": {
@@ -1081,7 +1084,7 @@
                     "type": "string"
                   },
                   "namespace": {
-                    "type": "string"
+                    "$ref": "#/$defs/nullableString"
                   },
                   "blueprint": {
                     "type": "string"
@@ -1107,7 +1110,10 @@
               "$ref": "#/$defs/count"
             },
             "items": {
-              "type": "array",
+              "type": [
+                "array",
+                "null"
+              ],
               "items": {
                 "type": "object",
                 "properties": {
@@ -1118,7 +1124,7 @@
                     "type": "string"
                   },
                   "namespace": {
-                    "type": "string"
+                    "$ref": "#/$defs/nullableString"
                   }
                 }
               }
@@ -1260,6 +1266,12 @@
             },
             "unprotectedVmList": {
               "$ref": "#/$defs/stringList"
+            },
+            "status": {
+              "$ref": "#/$defs/okOrNotAssessed"
+            },
+            "reason": {
+              "$ref": "#/$defs/nullableString"
             }
           },
           "required": [
@@ -1384,7 +1396,7 @@
                 "type": "string"
               },
               "namespace": {
-                "type": "string"
+                "$ref": "#/$defs/nullableString"
               },
               "status": {
                 "type": "string"
@@ -1605,6 +1617,12 @@
             },
             "items": {
               "$ref": "#/$defs/stringList"
+            },
+            "status": {
+              "$ref": "#/$defs/okOrNotAssessed"
+            },
+            "reason": {
+              "$ref": "#/$defs/nullableString"
             }
           },
           "required": [
@@ -1670,7 +1688,7 @@
                 "$ref": "#/$defs/nullableBoolean"
               },
               "pausedReason": {
-                "type": "string"
+                "$ref": "#/$defs/nullableString"
               },
               "pausedState": {
                 "type": "string",
@@ -1811,7 +1829,10 @@
                 "$ref": "#/$defs/stringList"
               },
               "policyNamespaces": {
-                "$ref": "#/$defs/stringList"
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/nullableString"
+                }
               },
               "sameFrequency": {
                 "type": "boolean"
@@ -1937,7 +1958,8 @@
               "type": "string",
               "enum": [
                 "schema_confirmed",
-                "schema_absent"
+                "schema_absent",
+                "probe_refused"
               ]
             },
             "pausedStateUnknownCount": {
@@ -2065,14 +2087,22 @@
               }
             }
           }
+        },
+        "status": {
+          "$ref": "#/$defs/okOrNotAssessed"
+        },
+        "reason": {
+          "$ref": "#/$defs/nullableString"
         }
       },
       "required": [
         "emptyPolicies",
         "note",
         "policiesWithNonExistingReferences",
+        "reason",
         "redundantPairs",
         "resolved",
+        "status",
         "summary",
         "unresolvablePolicies"
       ],
@@ -2211,7 +2241,8 @@
                   "type": "string",
                   "enum": [
                     "schema_confirmed",
-                    "schema_absent"
+                    "schema_absent",
+                    "probe_refused"
                   ]
                 },
                 "totalPolicies": {
@@ -2272,7 +2303,7 @@
                     "type": "string"
                   },
                   "timestamp": {
-                    "type": "string"
+                    "$ref": "#/$defs/nullableString"
                   }
                 }
               },
@@ -2567,7 +2598,7 @@
                 "type": "string"
               },
               "status": {
-                "type": "string"
+                "$ref": "#/$defs/nullableString"
               }
             }
           }
@@ -2681,7 +2712,7 @@
                 "type": "string"
               },
               "namespace": {
-                "type": "string"
+                "$ref": "#/$defs/nullableString"
               }
             }
           }
@@ -2901,7 +2932,7 @@
                 "type": "string"
               },
               "policyNamespace": {
-                "type": "string"
+                "$ref": "#/$defs/nullableString"
               },
               "rank": {
                 "$ref": "#/$defs/count"
@@ -3250,7 +3281,7 @@
                     "$ref": "#/$defs/stringList"
                   },
                   "namespace": {
-                    "type": "string"
+                    "$ref": "#/$defs/nullableString"
                   },
                   "patterns": {
                     "$ref": "#/$defs/stringList"
@@ -3263,6 +3294,12 @@
             },
             "count": {
               "$ref": "#/$defs/count"
+            },
+            "status": {
+              "$ref": "#/$defs/okOrNotAssessed"
+            },
+            "reason": {
+              "$ref": "#/$defs/nullableString"
             }
           },
           "required": [
@@ -3573,7 +3610,7 @@
                     "type": "string"
                   },
                   "namespace": {
-                    "type": "string"
+                    "$ref": "#/$defs/nullableString"
                   },
                   "roleRef": {
                     "type": "string"
@@ -3622,7 +3659,7 @@
                     "type": "string"
                   },
                   "namespace": {
-                    "type": "string"
+                    "$ref": "#/$defs/nullableString"
                   },
                   "rulesCount": {
                     "$ref": "#/$defs/count"
@@ -4195,7 +4232,7 @@
                 "type": "string"
               },
               "namespace": {
-                "type": "string"
+                "$ref": "#/$defs/nullableString"
               },
               "policy": {
                 "type": "string"
@@ -4245,7 +4282,7 @@
                 "type": "string"
               },
               "namespace": {
-                "type": "string"
+                "$ref": "#/$defs/nullableString"
               },
               "policy": {
                 "type": "string"
@@ -4309,7 +4346,7 @@
                 ]
               },
               "namespace": {
-                "type": "string"
+                "$ref": "#/$defs/nullableString"
               },
               "neverBackedUp": {
                 "type": "boolean"
@@ -4334,13 +4371,21 @@
         },
         "total": {
           "$ref": "#/$defs/count"
+        },
+        "status": {
+          "$ref": "#/$defs/okOrNotAssessed"
+        },
+        "reason": {
+          "$ref": "#/$defs/nullableString"
         }
       },
       "required": [
         "items",
         "neverBackedUp",
         "note",
+        "reason",
         "stale",
+        "status",
         "thresholdDays",
         "total"
       ],
@@ -4359,7 +4404,7 @@
                 "$ref": "#/$defs/count"
               },
               "namespace": {
-                "type": "string"
+                "$ref": "#/$defs/nullableString"
               }
             }
           }
@@ -4641,7 +4686,7 @@
                 "type": "string"
               },
               "namespace": {
-                "type": "string"
+                "$ref": "#/$defs/nullableString"
               },
               "profile": {
                 "type": "string"
@@ -4788,7 +4833,7 @@
           }
         },
         "namespace": {
-          "type": "string"
+          "$ref": "#/$defs/nullableString"
         },
         "note": {
           "type": "string"
@@ -5346,7 +5391,7 @@
                 "type": "string"
               },
               "namespace": {
-                "type": "string"
+                "$ref": "#/$defs/nullableString"
               },
               "neverWritten": {
                 "type": [
@@ -5569,7 +5614,7 @@
                       ]
                     },
                     "phase": {
-                      "type": "string"
+                      "$ref": "#/$defs/nullableString"
                     },
                     "type": {
                       "type": "string"
@@ -6561,7 +6606,8 @@
           "type": "string",
           "enum": [
             "schema_confirmed",
-            "schema_absent"
+            "schema_absent",
+            "probe_refused"
           ]
         },
         "systemCount": {

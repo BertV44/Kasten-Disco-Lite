@@ -40,6 +40,7 @@ anon() {
     # shellcheck disable=SC1090
     . "$WORK/fns.sh"
     anonymize_report "$1" "$2" 2>"$TEMP_DIR/err"; rc=$?
+    cp "$TEMP_DIR/err" "$2.err" 2>/dev/null || true
     cp "$TEMP_DIR/anon/map.json" "$2.map" 2>/dev/null || true
     rm -rf "$TEMP_DIR"; exit $rc )
 }
@@ -221,9 +222,13 @@ echo "== post-check: a changed non-identifier position is refused =="
 mkdir -p "$WORK/pc"
 ( TEMP_DIR="$WORK/pc"; mkdir -p "$TEMP_DIR/anon"; warn() { :; }
   # shellcheck disable=SC1090
-  . "$WORK/fns.sh"; _anon_write_programs "$TEMP_DIR/anon"
-  cat "$TEMP_DIR/anon/lib.jq" "$TEMP_DIR/anon/verify.jq" > "$TEMP_DIR/anon/pass4.jq" ) 2>/dev/null || true
-vcheck() { jq -rn --slurpfile raw "$1" --slurpfile anon "$2" --arg k10ns "" -f "$WORK/pc/anon/pass4.jq" 2>&1; }
+  . "$WORK/fns.sh"; _anon_write_programs "$TEMP_DIR/anon" ) 2>/dev/null || true
+# vcheck RAW ANON [MAP]: the post-check (pass4.jq, written by _anon_write_programs) on a pair;
+# MAP defaults to ANON.map, then to the map of st.out (the .bad files are mutations of it)
+vcheck() {
+  _vm=${3-"$2.map"}; [ -f "$_vm" ] || _vm="$WORK/st.out.map"
+  jq -rn --slurpfile raw "$1" --slurpfile anon "$2" --slurpfile map "$_vm" --arg k10ns "" -f "$WORK/pc/anon/pass4.jq" 2>&1
+}
 eq "post-check: a faithful anonymization has no violation" "" "$(vcheck "$WORK/st.json" "$WORK/st.out")"
 jq '.multiCluster.role = "ns-000001"' "$WORK/st.out" > "$WORK/st.bad1"
 has "post-check: enumeration rewritten -> violation" ".multiCluster.role" "$(vcheck "$WORK/st.json" "$WORK/st.bad1")"
@@ -342,6 +347,119 @@ echo "== degenerate inputs =="
 printf '{}' > "$WORK/e1.json"; anon "$WORK/e1.json" "$WORK/e1.out" && ok "empty object" || bad "empty object" "ok" "failed"
 printf '{"items":[],"n":0}' > "$WORK/e2.json"; anon "$WORK/e2.json" "$WORK/e2.out" && ok "empty list report" || bad "empty list report" "ok" "failed"
 eq "no identifier on an empty report" 0 "$(jq -r '.anonymized.identifiers' "$WORK/e2.out")"
+
+echo "== keys that carry a name and were not listed (2.8.0 audit) =="
+# Every key below holds a customer name. None of them was in the key lists of lib.jq.
+cat > "$WORK/unl.json" <<'EOF'
+{
+  "kdlVersion": "2.8.0",
+  "coverage": {"protection": {"status": "NOT_ASSESSED", "unresolvedPolicies": ["leakpol-unres"],
+                              "nonStandardPatterns": [{"policy": "leakpol-wild", "patterns": ["*-leakns-wild"]}]}},
+  "policyAnalysis": {"unresolvablePolicies": [{"name": "leakpol-unresolvable", "displayName": "leakpol-unresolvable", "namespace": "kasten-io", "actions": ["backup"], "targetedNamespaces": ["leakns-unres"]}]},
+  "policies": {"items": [{"name": "leakpol-main", "namespace": "kasten-io"}],
+               "additionalExport": {"items": [{"name": "leakpol-twice", "profiles": ["leakprof-a", "leakprof-a"]}], "sameProfileTwice": ["leakpol-twice"]}},
+  "storageRepositories": {"items": [{"name": "kopia-leakrepo", "retainerPolicies": ["leakpol-ret"], "retainerOnDemandPolicies": ["leakpol-od"], "retainerPausedPolicies": ["leakpol-paused"]}]},
+  "policyCollection": {"namespacesDenied": ["leakns-denied"]},
+  "virtualization": {"vmPolicies": {"items": [{"name": "leakpol-vm", "vmNamespaces": ["leakns-vm", "leakpfx-*"]}]},
+                     "vms": [{"name": "leakvm", "namespace": "leakns-vm", "protectedBy": ["leakpol-vm"]}]},
+  "k10Configuration": {"security": {"customCaCertificate": "leak-ca-configmap",
+                                    "authentication": {"method": "LDAP", "details": "ldap-leakhost"}}}
+}
+EOF
+anon "$WORK/unl.json" "$WORK/unl.out" "salt-unl"
+eq "no 'leak' string survives in a report whose unlisted keys carry names" 0 "$(grep -c 'leak' "$WORK/unl.out")"
+for k in '.coverage.protection.unresolvedPolicies[0]' '.policyAnalysis.unresolvablePolicies[0].name' \
+         '.policies.additionalExport.sameProfileTwice[0]' '.storageRepositories.items[0].retainerOnDemandPolicies[0]' \
+         '.storageRepositories.items[0].retainerPausedPolicies[0]' '.policyCollection.namespacesDenied[0]' \
+         '.virtualization.vmPolicies.items[0].vmNamespaces[0]' '.virtualization.vms[0].protectedBy[0]' \
+         '.k10Configuration.security.customCaCertificate' '.k10Configuration.security.authentication.details'; do
+  if jq -e "$k | test(\"-[0-9]{6}\")" "$WORK/unl.out" >/dev/null 2>&1; then ok "pseudonymized: $k"; else bad "pseudonymized: $k" "a class-NNNNNN pseudonym" "$(jq -r "$k" "$WORK/unl.out")"; fi
+done
+eq "the same policy gets the same pseudonym in every key (leakpol-twice)" \
+   "$(jq -r '.policies.additionalExport.items[0].name' "$WORK/unl.out")" "$(jq -r '.policies.additionalExport.sameProfileTwice[0]' "$WORK/unl.out")"
+eq "a namespace pattern keeps its wildcard (leakpfx-*)" 1 "$(jq '[.virtualization.vmPolicies.items[0].vmNamespaces[1] | select(test("^ns-[0-9]{6}-[*]$"))] | length' "$WORK/unl.out")"
+
+echo "== leak guard: a collected name left in the report is refused =="
+cat > "$WORK/lg.json" <<'EOF'
+{"kdlVersion": "2.8.0",
+ "policies": {"items": [{"name": "leakguard-policy-main", "namespace": "kasten-io"}]},
+ "somethingAddedLater": {"tracked": ["leakguard-policy-main"], "owner": "leakguard-policy-main"},
+ "note": "leakguard-policy-main is paused"}
+EOF
+rc=0; anon "$WORK/lg.json" "$WORK/lg.out" "salt-lg" || rc=$?
+eq "a collected name at a key nobody listed: exit status 1" 1 "$rc"
+has "the message names the key" "somethingAddedLater" "$(cat "$WORK/lg.out.err")"
+hasnt "the message never names the value" "leakguard-policy-main" "$(cat "$WORK/lg.out.err")"
+has "the message says no report is written" "no report written" "$(cat "$WORK/lg.out.err")"
+# a name inside prose at an unlisted key is a leak too, and so is a name used as an object key
+cat > "$WORK/lg2.json" <<'EOF'
+{"kdlVersion": "2.8.0", "policies": {"items": [{"name": "leakguard-policy-main", "namespace": "kasten-io"}]},
+ "byName": {"leakguard-policy-main": 3}}
+EOF
+rc=0; anon "$WORK/lg2.json" "$WORK/lg2.out" "salt-lg" || rc=$?
+eq "a collected name used as an object key is replaced (no refusal)" 0 "$rc"
+eq "the object key is pseudonymized" 0 "$(jq -r '.byName | keys[]' "$WORK/lg2.out" | grep -c leakguard)"
+
+echo "== names that begin or end with punctuation =="
+cat > "$WORK/edge.json" <<'EOF'
+{
+  "kdlVersion": "2.8.0",
+  "license": {"licenses": [{"customer": "Acme Inc.", "id": "lic-1", "secret": "s1"},
+                           {"customer": "Acme Corp.", "id": "lic-2", "secret": "s2"},
+                           {"customer": "Acme S.A.", "id": "lic-3", "secret": "s3"},
+                           {"customer": "Acme (Prod)", "id": "lic-4", "secret": "s4"}]},
+  "profiles": {"items": [{"name": "p1", "vbrRepoName": "Veeam Repo 1 (Prod)"}]},
+  "k10Rbac": {"subjects": {"items": [{"kind": "User", "name": "+ops", "namespace": null},
+                                     {"kind": "User", "name": "user (temp)", "namespace": null}]}},
+  "coverage": {"note": "customer Acme Inc. has no backup; Acme (Prod) too, and Acme Corp., Acme S.A. said so. Veeam Repo 1 (Prod) is full. +ops asked; user (temp) left. Acme Incorporated is another name."}
+}
+EOF
+anon "$WORK/edge.json" "$WORK/edge.out" "salt-edge"
+EO=$(cat "$WORK/edge.out")
+for n in 'Acme Inc.' 'Acme Corp.' 'Acme S.A.' 'Acme (Prod)' 'Veeam Repo 1 (Prod)' '+ops' 'user (temp)'; do
+  eq "no '$n' left anywhere" 0 "$(printf '%s' "$EO" | grep -c -F -- "$n")"
+done
+eq "license customers are customer-NNNNNN" 4 "$(jq '[.license.licenses[].customer | select(test("^customer-[0-9]{6}$"))] | length' "$WORK/edge.out")"
+has "in prose, the pseudonym replaces the name and the sentence goes on" "customer customer-" "$(jq -r '.coverage.note' "$WORK/edge.out")"
+has "a longer unrelated word is left alone (Acme Incorporated)" "Acme Incorporated" "$(jq -r '.coverage.note' "$WORK/edge.out")"
+eq "the vbr repository name is replaced" 1 "$(jq '[.profiles.items[0].vbrRepoName | select(test("^vbrrepo-[0-9]{6}$"))] | length' "$WORK/edge.out")"
+
+echo "== kdl-diff between two anonymizations with different salts =="
+# The same report, anonymized with two salts: every name differs, no number does. Every line
+# built from a list of names (namespaces, policies, subjects, profiles) must be [N/C], not a change.
+cat > "$WORK/ds.json" <<'EOF'
+{
+  "kdlVersion": "2.8.0", "schemaVersion": "1.0.0", "generatedAt": "2026-01-01T00:00:00Z",
+  "policies": {"count": 2, "appCount": 2, "items": [{"name": "acme-nightly", "namespace": "kasten-io"}, {"name": "acme-weekly", "namespace": "kasten-io"}]},
+  "profiles": {"count": 1, "items": [{"name": "acme-s3"}]},
+  "coverage": {"unprotectedNamespaces": {"count": 3, "items": ["acme-dev", "acme-test", "acme-qa"]}},
+  "policyAnalysis": {"emptyPolicies": [{"name": "acme-empty", "displayName": "acme-empty", "namespace": "kasten-io"}],
+                     "resolved": [{"name": "acme-weekly", "pausedState": "paused", "namespace": "kasten-io"}],
+                     "summary": {"redundantPairsGenuine": 0}},
+  "policyRunStats": {"effectiveRpo": {"items": [{"name": "acme-nightly", "drift": true, "namespace": "kasten-io"}]}},
+  "k10Rbac": {"subjects": {"items": [{"kind": "User", "name": "alice@acme.example", "namespace": null}, {"kind": "User", "name": "bob@acme.example", "namespace": null}]}}
+}
+EOF
+anon "$WORK/ds.json" "$WORK/ds1.json" "salt-ds-1"
+anon "$WORK/ds.json" "$WORK/ds2.json" "salt-ds-2"
+rc=0; DD=$(sh "$SELF_DIR/kdl-diff.sh" "$WORK/ds1.json" "$WORK/ds2.json" --no-color 2>&1) || rc=$?
+eq "two salts: no regression, exit status 0" 0 "$rc"
+hasnt "two salts: no [REGRESSION] line" "[REGRESSION]" "$DD"
+hasnt "two salts: no [IMPROVED] line" "[IMPROVED]" "$DD"
+has "two salts: the name lines are marked not comparable" "[N/C] names not comparable" "$DD"
+for what in "unprotected namespace" "empty policy" "newly paused" "RPO drift" "human subject"; do
+  if printf '%s\n' "$DD" | grep -F "$what" | grep -v -F '[N/C]' | grep -q .; then bad "two salts: '$what' line is not [N/C]" "$(printf '%s\n' "$DD" | grep -F "$what")"; else ok "two salts: every '$what' line is [N/C] or absent"; fi
+done
+# the same pair with the same salt: the real differences are still found
+anon "$WORK/ds.json" "$WORK/ds3.json" "salt-ds-1"
+jq '.coverage.unprotectedNamespaces.items += ["acme-extra"] | .coverage.unprotectedNamespaces.count = 4' "$WORK/ds.json" > "$WORK/dsx.json"
+anon "$WORK/dsx.json" "$WORK/ds4.json" "salt-ds-1"
+rc=0; DE=$(sh "$SELF_DIR/kdl-diff.sh" "$WORK/ds3.json" "$WORK/ds4.json" --no-color 2>&1) || rc=$?
+ne "same salt: a new unprotected namespace is a regression (exit status)" 0 "$rc"
+has "same salt: the regression is named" "[REGRESSION] 1 new unprotected namespace(s)" "$DE"
+# --trend over the two salts: no degraded name row
+rc=0; DT=$(sh "$SELF_DIR/kdl-diff.sh" --trend "$WORK/ds1.json" "$WORK/ds2.json" --no-color 2>&1) || rc=$?
+hasnt "two salts, --trend: no DEGRADED row" "DEGRADED" "$DT"
 
 echo "== command line =="
 D="$WORK/clitmp"; mkdir -p "$D"

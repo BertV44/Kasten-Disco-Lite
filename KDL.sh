@@ -609,6 +609,16 @@ else
 fi
 
 ### -------------------------
+### Standard output is the report, and only the report
+### -------------------------
+# From here on, every write to stdout goes to stderr (fd 1 is the old fd 2); the
+# real stdout is kept on fd 3 and used ONLY by the final emission of the report
+# (--json, or the terminal text). A stray echo, printf or jq -r in a collection
+# section can no longer corrupt `--json > report.json`, or print a raw name in
+# front of an --anonymize report.
+exec 3>&1 1>&2
+
+### -------------------------
 ### Helper functions
 ### -------------------------
 debug() {
@@ -3277,9 +3287,10 @@ POLICY_EXCLUSIONS_JSON=$(_ep "$APP_POLICIES_JSON" | jq -c --slurpfile nsList "$T
               [ $nsList[] | . as $ns
                 | select( any($pats[]; . as $p
                     | $ns | test("^" + ($p | gsub("\\."; "\\\\.") | gsub("\\*"; ".*") | gsub("\\?"; ".")) + "$") ) ) ] }
-  ]' 2>/dev/null) || { _jq_fail "policy exclusions"; POLICY_EXCLUSIONS_JSON='[]'; }
+  ]' 2>/dev/null) || { _jq_fail "policy exclusions"; POLICY_EXCLUSIONS_JSON='[]'; PEX_STATUS=NOT_ASSESSED; }
 if ! _ep "$POLICY_EXCLUSIONS_JSON" | jq -e '.' >/dev/null 2>&1; then
   POLICY_EXCLUSIONS_JSON='[]'
+  PEX_STATUS=NOT_ASSESSED
 fi
 POLICY_EXCLUSIONS_COUNT=$(_ep "$POLICY_EXCLUSIONS_JSON" | jq 'length' 2>/dev/null || echo 0)
 [ -z "$POLICY_EXCLUSIONS_COUNT" ] || [ "$POLICY_EXCLUSIONS_COUNT" = "null" ] && POLICY_EXCLUSIONS_COUNT=0
@@ -3520,7 +3531,8 @@ fi
 PROTECTION_NONSTANDARD_COUNT=$(safe_int "$(_ep "$PROTECTION_NONSTANDARD_PATTERNS" | jq 'length // 0')")
 if [ "$PROTECTION_NONSTANDARD_COUNT" -gt 0 ] 2>/dev/null; then
   warn "$PROTECTION_NONSTANDARD_COUNT policy selector(s) put a wildcard where Kasten documents none:"
-  _ep "$PROTECTION_NONSTANDARD_PATTERNS" | jq -r '.[] | "    - \(.policy): \(.patterns | join(", "))"' 2>/dev/null
+  # stderr: this is a warning, not report output (stdout carries the report only).
+  _ep "$PROTECTION_NONSTANDARD_PATTERNS" | jq -r '.[] | "    - \(.policy): \(.patterns | join(", "))"' >&2 2>/dev/null
   warn "Kasten documents only \"*\" (all applications) and a trailing wildcard (prefix match)."
   warn "Namespace coverage for these policies is reported as NOT ASSESSED rather than guessed."
 fi
@@ -3563,7 +3575,7 @@ else
     [.[]? | select(. as $ns |
       (($protected // []) | index($ns) | not)
     )] // []
-  ' 2>/dev/null) || { _jq_fail "unprotected namespaces"; UNPROTECTED_NS_JSON='[]'; }
+  ' 2>/dev/null) || { _jq_fail "unprotected namespaces"; UNPROTECTED_NS_JSON='[]'; UNP_STATUS=NOT_ASSESSED; PROTECTION_STATUS="NOT_ASSESSED"; }
   UNPROTECTED_COUNT=$(_ep "$UNPROTECTED_NS_JSON" | jq 'length // 0')
   [ -z "$UNPROTECTED_COUNT" ] && UNPROTECTED_COUNT=0
 fi
@@ -3724,10 +3736,11 @@ POLICY_ANALYSIS=$(_ep "$APP_POLICIES_JSON" | jq -c --arg k10ns "$NAMESPACE" --sl
       pausedSchemaStatus: $schemaStatus
     }
   }
-' 2>/dev/null) || { _jq_fail "policy analysis"; POLICY_ANALYSIS='{"resolved":[],"empty":[],"unresolvable":[],"withNonExistingNs":[],"redundantPairs":[],"summary":{"totalPolicies":0,"emptyCount":0,"unresolvableCount":0,"withNonExistingNsCount":0,"redundantPairCount":0,"redundantPairsGenuine":0,"redundantPairsWithCatchall":0,"pausedCount":0,"enabledCount":0,"pausedStateUnknownCount":0,"pausedSchemaStatus":"probe_refused"}}'; }
+' 2>/dev/null) || { _jq_fail "policy analysis"; POLICY_ANALYSIS='{"resolved":[],"empty":[],"unresolvable":[],"withNonExistingNs":[],"redundantPairs":[],"summary":{"totalPolicies":0,"emptyCount":0,"unresolvableCount":0,"withNonExistingNsCount":0,"redundantPairCount":0,"redundantPairsGenuine":0,"redundantPairsWithCatchall":0,"pausedCount":0,"enabledCount":0,"pausedStateUnknownCount":0,"pausedSchemaStatus":"probe_refused"}}'; PA_STATUS=NOT_ASSESSED; }
 
 # Validate
 if ! _ep "$POLICY_ANALYSIS" | jq -e '.summary' >/dev/null 2>&1; then
+  PA_STATUS=NOT_ASSESSED
   POLICY_ANALYSIS='{"resolved":[],"empty":[],"unresolvable":[],"withNonExistingNs":[],"redundantPairs":[],"summary":{"totalPolicies":0,"emptyCount":0,"unresolvableCount":0,"withNonExistingNsCount":0,"redundantPairCount":0,"redundantPairsGenuine":0,"redundantPairsWithCatchall":0,"pausedCount":0,"enabledCount":0,"pausedStateUnknownCount":0,"pausedSchemaStatus":"probe_refused"}}'
 fi
 
@@ -4965,10 +4978,11 @@ NS_PROTECTION_STATUS=$(jq -cn --argjson threshold "$STALE_DAYS_THRESHOLD" '
   --slurpfile backupArr "$TEMP_DIR/backupactions_clean.json" \
   --slurpfile exportArr "$TEMP_DIR/exportactions_clean.json" \
   --slurpfile restoreArr "$TEMP_DIR/restoreactions_clean.json" \
-  2>/dev/null) || { _jq_fail "namespace protection status"; NS_PROTECTION_STATUS='[]'; }
+  2>/dev/null) || { _jq_fail "namespace protection status"; NS_PROTECTION_STATUS='[]'; NSP_STATUS=NOT_ASSESSED; }
 
 if ! _ep "$NS_PROTECTION_STATUS" | jq -e '.' >/dev/null 2>&1; then
   NS_PROTECTION_STATUS='[]'
+  NSP_STATUS=NOT_ASSESSED
 fi
 
 NS_PROTECTION_TOTAL=$(safe_int "$(_ep "$NS_PROTECTION_STATUS" | jq 'length // 0')")
@@ -5426,10 +5440,11 @@ if [ "$VM_CRD_EXISTS" = "true" ]; then
         protectedByNsPolicy: (([$matches[] | select(.k == "namespace")] | length) > 0)
       }
     ]
-  ' 2>/dev/null)" || { _jq_fail "VM protection coverage"; VM_COVERAGE_JSON='[]'; }
+  ' 2>/dev/null)" || { _jq_fail "VM protection coverage"; VM_COVERAGE_JSON='[]'; VMC_STATUS=NOT_ASSESSED; }
   if ! _ep "$VM_COVERAGE_JSON" | jq -e 'type == "array"' >/dev/null 2>&1; then
     _jq_fail "VM protection coverage"
     VM_COVERAGE_JSON='[]'
+    VMC_STATUS=NOT_ASSESSED
   fi
 
   PROTECTED_VM_COUNT=$(safe_int "$(_ep "$VM_COVERAGE_JSON" | jq '[.[] | select((.protectedBy | length) > 0)] | length // 0')")
@@ -6364,7 +6379,9 @@ if [ "$POLICY_COLLECTION_PARTIAL" = "true" ] && [ "$HAS_CATCHALL_POLICY" != "tru
   PROTECTION_POLICY_SET_PARTIAL=true
   PROTECTION_STATUS="NOT_ASSESSED"
 fi
-if [ "$RBAC_NS_DENIED" = "true" ]; then
+# A failed unprotected-namespace computation leaves the list empty, which is not
+# COMPLETE: UNP_STATUS says so.
+if [ "$RBAC_NS_DENIED" = "true" ] || [ "${UNP_STATUS:-OK}" = "NOT_ASSESSED" ]; then
   BP_COVERAGE_STATUS="NOT_ASSESSED"
 elif [ "$HAS_CATCHALL_POLICY" = "true" ] || [ "${UNPROTECTED_ACTIONABLE_COUNT:-$UNPROTECTED_COUNT}" -eq 0 ]; then
   BP_COVERAGE_STATUS="COMPLETE"
@@ -6385,6 +6402,11 @@ if [ "$TOTAL_VMS" -gt 0 ]; then
   fi
 else
   BP_VM_PROTECTION_STATUS="N/A"
+fi
+# A failed coverage computation leaves every VM "unprotected", which is not a finding
+# about the cluster.
+if [ "${VMC_STATUS:-OK}" = "NOT_ASSESSED" ] && [ "$TOTAL_VMS" -gt 0 ] 2>/dev/null; then
+  BP_VM_PROTECTION_STATUS="NOT_ASSESSED"
 fi
 # #58: PARTIAL / NOT_CONFIGURED claim that VMs lack a policy; with a partial
 # policy set the policy may be one we could not read.
@@ -10847,7 +10869,7 @@ set(["com","net","org","io","edu","gov","local","lan","home","internal","intrane
   "providerURL":"hosty","endpoint":"hosty","url":"hosty",
   "node":"node","nodeName":"node","user":"user","group":"group","owner":"owner",
   "release":"release","repository":"repo","repoName":"repo",
-  "configSource":"cm","configMap":"cm","presetRef":"preset",
+  "configSource":"cm","configMap":"cm","customCaCertificate":"cm","presetRef":"preset",
   "blueprint":"blueprint","blueprintName":"blueprint","runActionName":"action",
   "actionName":"action","roleRef":"roleref" } as $IDKEYS |
 
@@ -10861,7 +10883,10 @@ set(["com","net","org","io","edu","gov","local","lan","home","internal","intrane
   "policies":"policy","policyDisplayNames":"policy","retainerPolicies":"policy",
   "policiesWithoutExport":"policy","snapshotRetentionZero":"policy",
   "exportWithoutExplicitRetention":"policy","profiles":"profile",
-  "unprotectedVmList":"vmref","patterns":"ns","storageClasses":"sc","vmRefs":"vmref" } as $LISTKEYS |
+  "unprotectedVmList":"vmref","patterns":"ns","storageClasses":"sc","vmRefs":"vmref",
+  "unresolvedPolicies":"policy","unresolvablePolicies":"policy","sameProfileTwice":"policy",
+  "retainerOnDemandPolicies":"policy","retainerPausedPolicies":"policy","protectedBy":"policy",
+  "namespacesDenied":"ns","vmNamespaces":"ns" } as $LISTKEYS |
 
 # Keys whose string value is read by the report logic or is a version: left as is.
 set(["kdlVersion","kastenVersion","kubernetesVersion","version","detectedMajorMinor",
@@ -10962,6 +10987,7 @@ def role_for($k; $prole; $pk; $top):
   elif ($STRUCTKEYS[$k] == true) or ($KEEPKEYS[$k] == true) then "keep"
   elif ($IDKEYS[$k] != null) or ($LISTKEYS[$k] != null) or ($k == "name") then "id"
   elif ($k == "id") and ($top == "license") then "id"
+  elif ($k == "details") and ($pk == "authentication") then "id"
   elif ($k == "items") and ($pk | isstr) and ($LISTKEYS[$pk] != null) then "id"
   else "plain" end;
 
@@ -11181,6 +11207,7 @@ KDL_ANON_LIB_EOF
         elif $IDKEYS[$k] != null then by_class($IDKEYS[$k]; $v)
         elif $k == "name" then by_class(nameclass($p); $v)
         elif $k == "id" and $p[0] == "license" then emit("license"; $v)
+        elif $k == "details" and $pk == "authentication" then by_class("hosty"; $v)
         else empty end
       else
         if $nk == "values" then
@@ -11326,10 +11353,11 @@ KDL_ANON_COLLECT_EOF
       labv: (reduce ($OUT[] | select(.c == "lval")) as $e ({}; .[$e.o] = $e.p)),
       counts: ($OUT | group_by(.c) | map({key: .[0].c, value: length}) | from_entries) }
 KDL_ANON_ASSIGN_EOF
-  cat > "$1/apply.jq" <<'KDL_ANON_APPLY_EOF'
-# KDL --anonymize, pass 3: rewrite the report with the pseudonyms.
-# Input: the report. Args: --slurpfile map FILE (output of pass 2),
-# --arg saltmode supplied|random, --arg hashalg NAME.
+  cat > "$1/scan.jq" <<'KDL_ANON_SCAN_EOF'
+# KDL --anonymize: the replacement machinery, shared by pass 3 (rewrite) and the
+# post-check (which re-applies it to the anonymized report and must find nothing
+# left to replace). Input: the RAW report. Args: --slurpfile map FILE (output of
+# pass 2). Defines xs, xprose, xshape, xk, labv, xf; leaves the pipeline open.
 ($map[0]) as $M
 | ($M.ids) as $IDS
 | ($M.shape) as $SH
@@ -11348,6 +11376,14 @@ KDL_ANON_ASSIGN_EOF
     | map_values(unique | reverse);
   bfirst($IDS) as $BYFIRST
 | bfirst($SH) as $BFSH
+# Identifiers that begin or end with a character that is not a letter or a digit
+# ("Acme Inc.", "Acme (Prod)", "+ops"): the run scanner indexes an identifier by
+# its first run and requires it to start and end on one, so these are replaced
+# first, by literal match, longest first. The side that is a letter or a digit
+# must sit on a word boundary.
+| ( [ $IDS | keys[] | . as $o | ($o | lex) as $L
+      | select(($L | length) > 0 and (($L[0][0] | not) or ($L[($L | length) - 1][0] | not))) | $o ]
+    | sort_by(-length) ) as $EDGE
 
 # Replace identifiers inside a string with the table $T (original -> pseudonym,
 # $BF = bfirst($T)): leftmost-longest match over whole runs of letters and digits.
@@ -11411,14 +11447,26 @@ KDL_ANON_ASSIGN_EOF
   # match, so they are replaced here
   def ip6_sub:
     rewrite(IP6_RE; .string as $a | if isip6($a) and ($IDS[$a] != null) then $IDS[$a] else $a end);
-  def sub_all($T; $BF; $vc): if isstr then (url_sub | ip6_sub | idscan($T; $BF; $vc)) else . end;
-  # identifier position: the value is the identifier (or contains it)
-  def xs: sub_all($IDS; $BYFIRST; false);
+  def reesc: gsub("(?<c>[\\[\\]\\\\.^$|?*+(){}-])"; "\\" + .c);
+  def edge_sub($E; $T):
+    reduce $E[] as $o (.;
+      if index($o) == null then .
+      else ($o | explode) as $cp
+           | (if ($cp[0] >= 48 and $cp[0] <= 57) or ($cp[0] >= 65 and $cp[0] <= 90) or ($cp[0] >= 97 and $cp[0] <= 122)
+              then "(?<![A-Za-z0-9])" else "" end) as $pre
+           | (if ($cp[-1] >= 48 and $cp[-1] <= 57) or ($cp[-1] >= 65 and $cp[-1] <= 90) or ($cp[-1] >= 97 and $cp[-1] <= 122)
+              then "(?![A-Za-z0-9])" else "" end) as $post
+           | rewrite($pre + ($o | reesc) + $post; $T[$o]) end);
+  def sub_all($T; $BF; $vc; $E):
+    if isstr then (url_sub | ip6_sub | edge_sub($E; $T) | idscan($T; $BF; $vc)) else . end;
+  # identifier position: the value is the identifier (or contains it). The exact
+  # value is tried first: it is the identifier whatever its first and last character.
+  def xs: if isstr and ($IDS[.] != null) then $IDS[.] else sub_all($IDS; $BYFIRST; false; $EDGE) end;
   # sentence of the report: every identifier, with the vocabulary guard
-  def xprose: sub_all($IDS; $BYFIRST; true);
+  def xprose: sub_all($IDS; $BYFIRST; true; $EDGE);
   # one bare word at a non-identifier key (a status, a code): only what is
   # recognised by its SHAPE (URL, host, IP, UUID, e-mail), never a name
-  def xshape: sub_all($SH; $BFSH; false);
+  def xshape: sub_all($SH; $BFSH; false; []);
   def xplain: if test("\\s") then xprose else xshape end;
   def xk: if test("[-./: ]") then idscan($IDS; $BYFIRST; false) else . end;
   def lkey($k):
@@ -11460,6 +11508,11 @@ KDL_ANON_ASSIGN_EOF
         end
     else . end;
 
+KDL_ANON_SCAN_EOF
+  cat > "$1/apply.jq" <<'KDL_ANON_APPLY_EOF'
+# KDL --anonymize, pass 3: rewrite the report with the pseudonyms.
+# Input: the report. Args: --slurpfile map FILE (output of pass 2),
+# --arg saltmode supplied|random, --arg hashalg NAME. Concatenated after scan.jq.
   xf(null; "plain"; null)
   | .anonymized = {
       enabled: true,
@@ -11477,10 +11530,16 @@ KDL_ANON_ASSIGN_EOF
     }
 KDL_ANON_APPLY_EOF
   cat > "$1/verify.jq" <<'KDL_ANON_VERIFY_EOF'
-# KDL --anonymize, post-check: only identifier positions may differ.
-# Input: none (jq -n). Args: --slurpfile raw FILE, --slurpfile anon FILE.
-# Output: one line per violation (a position that holds an enumeration, a status,
-# a code, a number or KDL's own text and that the anonymization changed).
+# KDL --anonymize, post-check, concatenated after scan.jq (verify_head.jq makes the
+# RAW report the input of that pipeline).
+# Input: none (jq -n). Args: --slurpfile raw FILE, --slurpfile anon FILE,
+# --slurpfile map FILE (output of pass 2).
+# Output: one line per violation. Two kinds, both named by KEY PATH, never by value:
+#  - a position that holds an enumeration, a status, a code, a number or KDL's own
+#    text and that the anonymization changed;
+#  - a LEAK: a collected identifier that is still in the anonymized report, found by
+#    re-applying the replacement to it (anything left to replace is a name that no
+#    rule of pass 3 reached, typically a key that is not in the lists of lib.jq).
 ($raw[0]) as $A
 | ($anon[0] | del(.anonymized)) as $B
 | def shaped:
@@ -11514,8 +11573,56 @@ KDL_ANON_APPLY_EOF
       else "\($p): value changed" end
     elif $a == $b then empty
     else "\($p): value changed" end;
-  w($A; $B; "plain"; null; null; "")
+  # A bare word at a non-identifier key is an enumeration, a status or a code, never
+  # a name (see docs/anonymization.md). It is a leak only when it is a collected
+  # identifier that cannot be one of KDL's words: it carries a separator or a digit
+  # and is not KDL vocabulary.
+  def bare_leak($s):
+    ($IDS[$s] != null) and ($VOC[$s] != true) and ($RK[$s] != true) and ($SENT[$s] != true)
+    and ($s | test("[-./:@0-9]"));
+  def lk($b; $role; $pk; $top; $p):
+    if $role == "keep" then empty
+    elif ($b | type) == "object" then
+      ((($pk | isstr) and ($LABMAPS[$pk] == true))) as $lm
+      | ((($b | has("key")) and ($b | has("values")) and ($b.key | isstr)
+          and (($b.values | type) == "array"))) as $sel
+      | (($b.kind == "ServiceAccount") and ($b.namespace | isstr) and is_std_ns($b.namespace)) as $ksa
+      | $b | to_entries[] | .key as $k | .value as $v
+      | if $lm then
+          (if ($LABK[$k] != null) then "\($p): a label key of the customer is left" else empty end),
+          (if ($v | isstr) and (($LABV[$v] != null) or ($IDS[$v] != null))
+           then "\($p).[label]: a label value of the customer is left" else empty end)
+        elif $sel and ($k == "key" or $k == "values") then
+          (if $k == "key" and ($LABK[$v] != null) then "\($p).key: a label key of the customer is left"
+           elif $k == "values" and ($v | type) == "array"
+                and ([$v[] | select(isstr and (($LABV[.] != null) or ($IDS[.] != null)))] | length) > 0
+           then "\($p).values: a label value of the customer is left" else empty end)
+        else
+          (if ($k | test("[-./: ]")) and (($k | idscan($IDS; $BYFIRST; false)) != $k)
+           then "\($p).[key]: a collected identifier is left in an object key" else empty end),
+          (if $ksa and $k == "name" and ($v | isstr) and is_std_k10obj($v) then empty
+           else lk($v; role_for($k; $role; $pk; $top); $k; ($top // $k); "\($p).\($k)") end)
+        end
+    elif ($b | type) == "array" then
+      range(0; ($b | length)) as $i | lk($b[$i]; $role; $pk; $top; "\($p)[\($i)]")
+    elif ($b | isstr) then
+      if $role == "id" then
+        (if (($top == "k10Resources") or ($top == "k10InfraVolumes")) and is_std_k10obj($b) then empty
+         elif ($b | xs) != $b then "\($p): a collected identifier is left in the report" else empty end)
+      elif ($b | test("\\s")) then
+        (if ($b | xprose) != $b then "\($p): a collected identifier is left in the report" else empty end)
+      elif (($b | xshape) != $b) or bare_leak($b) then "\($p): a collected identifier is left in the report"
+      else empty end
+    else empty end;
+  w($A; $B; "plain"; null; null; ""), lk($B; "plain"; null; null; "")
 KDL_ANON_VERIFY_EOF
+  # verify_head.jq: the post-check runs the scan machinery over the RAW report, as pass 3 does
+  cat > "$1/verify_head.jq" <<'KDL_ANON_VHEAD_EOF'
+$raw[0] |
+KDL_ANON_VHEAD_EOF
+  cat "$1/lib.jq" "$1/collect.jq" > "$1/pass1.jq"
+  cat "$1/lib.jq" "$1/scan.jq" "$1/apply.jq" > "$1/pass3.jq"
+  cat "$1/lib.jq" "$1/verify_head.jq" "$1/scan.jq" "$1/verify.jq" > "$1/pass4.jq"
 }
 
 # Strongest hash available. sha256sum, shasum and openssl are not guaranteed on a
@@ -11553,9 +11660,6 @@ anonymize_report() {
   _an_dir="$TEMP_DIR/anon"
   mkdir -p "$_an_dir" || return 1
   _anon_write_programs "$_an_dir"
-  cat "$_an_dir/lib.jq" "$_an_dir/collect.jq" > "$_an_dir/pass1.jq"
-  cat "$_an_dir/lib.jq" "$_an_dir/apply.jq" > "$_an_dir/pass3.jq"
-  cat "$_an_dir/lib.jq" "$_an_dir/verify.jq" > "$_an_dir/pass4.jq"
   jq --arg k10ns "${NAMESPACE-}" -f "$_an_dir/pass1.jq" "$1" > "$_an_dir/ids.json" || return 1
   if [ -n "$ANON_SALT" ]; then
     _an_tool=$(_anon_hash_tool)
@@ -11584,13 +11688,13 @@ anonymize_report() {
   jq -e . "$2" >/dev/null 2>&1 || return 1
   # Post-check: nothing but identifier positions may differ from the raw report.
   # A violation is a defect of the anonymizer, never something to ship: no report.
-  if ! jq -rn --slurpfile raw "$1" --slurpfile anon "$2" --arg k10ns "${NAMESPACE-}" -f "$_an_dir/pass4.jq" \
+  if ! jq -rn --slurpfile raw "$1" --slurpfile anon "$2" --slurpfile map "$_an_dir/map.json" --arg k10ns "${NAMESPACE-}" -f "$_an_dir/pass4.jq" \
        > "$_an_dir/violations.txt" 2>"$_an_dir/verify.err"; then
     echo "ERROR: --anonymize post-check could not run; no report written." >&2
     return 1
   fi
   if [ -s "$_an_dir/violations.txt" ]; then
-    echo "ERROR: --anonymize changed a position that is not an identifier ($(wc -l < "$_an_dir/violations.txt" | tr -d ' ') position(s)); no report written. First ones:" >&2
+    echo "ERROR: --anonymize check failed ($(wc -l < "$_an_dir/violations.txt" | tr -d ' ') position(s)): a position that is not an identifier was changed, or a collected identifier is still in the report; no report written. First ones (key paths, never values):" >&2
     head -n 5 "$_an_dir/violations.txt" >&2
     return 1
   fi
@@ -13264,6 +13368,25 @@ KDL_REPORT_EOF
     --argjson storageRepoQuietFeatureOffCount "${STORAGE_REPO_QUIET_FEATURE_OFF_COUNT:-0}" \
     -f "$REPORT_PROGRAM" > "$TEMP_DIR/kdl-report.json"
 
+# A computation that fell back to an empty or zero value (a failed jq call) is published
+# as NOT_ASSESSED with a reason, never as a clean zero: every output reads these keys.
+# The status variables are set at the fallback sites (PA_STATUS, UNP_STATUS, PEX_STATUS,
+# NSP_STATUS, VMC_STATUS) and default to OK.
+# shellcheck disable=SC2016  # jq program: $vars are jq variables
+if ! jq -c --arg pa "${PA_STATUS:-OK}" --arg unp "${UNP_STATUS:-OK}" --arg pex "${PEX_STATUS:-OK}" \
+     --arg nsp "${NSP_STATUS:-OK}" --arg vmc "${VMC_STATUS:-OK}" '
+    def st($s): {status: $s, reason: (if $s == "OK" then null else "the computation failed (jq error); the values published here are placeholders, not a measurement" end)};
+    .policyAnalysis += st($pa)
+    | .coverage.unprotectedNamespaces += st($unp)
+    | .k10Configuration.policyExclusions += st($pex)
+    | .namespaceProtectionStatus += st($nsp)
+    | .virtualization.protection += st($vmc)' \
+     "$TEMP_DIR/kdl-report.json" > "$TEMP_DIR/kdl-report.status.json"; then
+  error "Could not record the status of the computations in the report (jq error)."
+  exit 1
+fi
+mv "$TEMP_DIR/kdl-report.status.json" "$TEMP_DIR/kdl-report.json"
+
 ##############################################################################
 # FINAL REPORT
 ##############################################################################
@@ -13283,7 +13406,7 @@ if [ "$MODE" = "json" ]; then
     cat "$REPORT_JSON" > "$OUTPUT_FILE"
     echo "Output written to $OUTPUT_FILE" >&2
   else
-    cat "$REPORT_JSON"
+    cat "$REPORT_JSON" >&3
   fi
   exit 0
 fi
@@ -13408,7 +13531,7 @@ def sec_restore:
     "  Running:   \($ra.running)",
     ( if $ra.total > 0 then
         "  Recent restores:",
-        limit(5; $ra.recent[] | "    - \(.timestamp | split("T")[0]) | \(.state) | \(.targetNamespace)")
+        limit(5; $ra.recent[] | "    - \(.timestamp | if type == "string" then split("T")[0] else "unknown time" end) | \(.state) | \(.targetNamespace)")
       else empty end );
 
 def sec_failed:
@@ -13554,9 +13677,13 @@ def sec_profiles:
 
 def sec_presets:
   .policyPresets as $p
+  | ($p.status // "OK") as $st
+  | ($p.unreadable // 0) as $unr
   | "",
     "@C_BOLD@[LIST] Policy Presets@C_RESET@",
-    ( if $p.count > 0 then
+    ( if $st == "NOT_ASSESSED" then
+        "  Presets: @C_YELLOW@NOT ASSESSED@C_RESET@ (\($p.count) listed; the preset details could not be read, this is NOT 'no presets')"
+      elif $p.count > 0 then
         "  Presets: @C_GREEN@\($p.count)@C_RESET@",
         ( $p.items[] |
           "  - \(.name)\n" +
@@ -13567,6 +13694,9 @@ def sec_presets:
              + (if .retention then " (retention " + (.retention | ret_str) + ")" else "" end) + "\n"] | join("")) ),
         ( if .policies.withPresets > 0 then
             "  Policies using presets: @C_GREEN@\(.policies.withPresets)@C_RESET@"
+          else empty end ),
+        ( if $st == "PARTIAL" then
+            "  @C_YELLOW@[WARN] \($unr) of \($p.count) preset(s) unreadable: the details above are partial@C_RESET@"
           else empty end )
       else
         "  Presets: @C_YELLOW@0 (consider using presets to standardize SLAs)@C_RESET@"
@@ -13835,7 +13965,7 @@ def sec_rpo:
         ( if $notan > 10 then "    ... and \($notan - 10) more" else empty end )
       else empty end );
 
-def sec_nsprotection:
+def sec_nsprotection_body:
   .coverage as $c
   | .policies as $pol
   | .policyAnalysis.summary as $ps
@@ -13901,7 +14031,7 @@ def sec_nsprotection:
         "  @C_YELLOW@    (May protect additional namespaces based on labels)@C_RESET@"
       else empty end );
 
-def sec_policyanalysis:
+def sec_policyanalysis_body:
   .k10InfraVolumes.namespace as $ns
   | .policyAnalysis as $pa
   | $pa.summary as $s
@@ -13960,7 +14090,7 @@ def sec_policyanalysis:
           else empty end )
       end );
 
-def sec_nsstatus:
+def sec_nsstatus_body:
   .namespaceProtectionStatus as $n
   | "",
     "@C_BOLD@[NS-STATUS] Per-Namespace Protection Status@C_RESET@ @C_CYAN@(NEW v1.9)@C_RESET@",
@@ -13993,6 +14123,27 @@ def sec_nsstatus:
             + (if .lastRestore then "  last_restore=" + (.lastRestore | split("T")[0]) else "" end) ),
         ( if $n.total > 20 then "    ... and \($n.total - 20) more (use --json for the full list)" else empty end )
       end );
+def sec_nsprotection:
+  if ((.coverage.unprotectedNamespaces.status // "OK") == "NOT_ASSESSED") then
+    "",
+    "@C_BOLD@[SHIELD] Namespace Protection@C_RESET@ @C_CYAN@(NEW)@C_RESET@",
+    "  @C_YELLOW@[INFO]@C_RESET@  Not assessed: the list of unprotected namespaces could not be computed (\(.coverage.unprotectedNamespaces.reason)); this is NOT 'all namespaces are protected'"
+  else sec_nsprotection_body end;
+
+def sec_policyanalysis:
+  if ((.policyAnalysis.status // "OK") == "NOT_ASSESSED") then
+    "",
+    "@C_BOLD@[POLICY-ANALYSIS] Policy Analysis@C_RESET@ @C_CYAN@(NEW v2.0)@C_RESET@",
+    "  @C_YELLOW@[INFO]@C_RESET@  Not assessed: the policy analysis could not be computed (\(.policyAnalysis.reason)); this is NOT 'no empty policy and no redundant pair'"
+  else sec_policyanalysis_body end;
+
+def sec_nsstatus:
+  if ((.namespaceProtectionStatus.status // "OK") == "NOT_ASSESSED") then
+    "",
+    "@C_BOLD@[NS-STATUS] Per-Namespace Protection Status@C_RESET@ @C_CYAN@(NEW v1.9)@C_RESET@",
+    "  @C_YELLOW@[INFO]@C_RESET@  Not assessed: the per-namespace protection status could not be computed (\(.namespaceProtectionStatus.reason)); this is NOT 'every namespace has a recent backup'"
+  else sec_nsstatus_body end;
+
 def sec_k10resources:
   .k10Resources as $k
   | $k.summary as $s
@@ -14345,15 +14496,19 @@ def sec_virtualization:
                   ) )
               else empty end ),
             ( $v.protection as $p
-              | if $p.unprotectedVMs == 0 then
+              | if ($p.status // "OK") == "NOT_ASSESSED" then
+                  "  Protected VMs:      @C_YELLOW@not assessed@C_RESET@ (\($p.reason)); this is NOT 'every VM is protected'"
+                elif $p.unprotectedVMs == 0 then
                   "  Protected VMs:      @C_GREEN@\($p.protectedVMs) / \($v.totalVMs)@C_RESET@"
                 elif $p.protectedVMs > 0 then
                   "  Protected VMs:      @C_YELLOW@\($p.protectedVMs) / \($v.totalVMs)@C_RESET@ (\($p.unprotectedVMs) unprotected)"
                 else
                   "  Protected VMs:      @C_RED@0 / \($v.totalVMs)@C_RESET@ (no coverage detected)"
                 end ),
-            "    via VM policies: \($v.protection.coveredByVmPolicies) | via namespace policies: \($v.protection.coveredByNamespacePolicies)",
-            ( if $v.protection.unprotectedVMs > 0 then
+            ( if ($v.protection.status // "OK") == "NOT_ASSESSED" then empty else
+                "    via VM policies: \($v.protection.coveredByVmPolicies) | via namespace policies: \($v.protection.coveredByNamespacePolicies)" end ),
+            ( if ($v.protection.status // "OK") == "NOT_ASSESSED" then empty
+              elif $v.protection.unprotectedVMs > 0 then
                 "  @C_YELLOW@Unprotected:@C_RESET@        "
                 + ( $v.protection.unprotectedVmList
                     | if length > 10 then (.[0:10] | join(", ")) + " (+\(length - 10) more)" else join(", ") end )
@@ -14451,7 +14606,11 @@ def sec_k10config:
         ( if $c.excludedApps.count > 10 then "    ... and \($c.excludedApps.count - 10) more" else empty end )
       else empty end ),
     "",
-    "  @C_BOLD@Policy-level Exclusions (selector NotIn):@C_RESET@ \($c.policyExclusions.count) policy(ies)",
+    ( if ($c.policyExclusions.status // "OK") == "NOT_ASSESSED" then
+        "  @C_BOLD@Policy-level Exclusions (selector NotIn):@C_RESET@ @C_YELLOW@not assessed@C_RESET@ (\($c.policyExclusions.reason)); this is NOT 'no exclusion'"
+      else
+        "  @C_BOLD@Policy-level Exclusions (selector NotIn):@C_RESET@ \($c.policyExclusions.count) policy(ies)"
+      end ),
     ( if $c.policyExclusions.count > 0 then
         "  @C_CYAN@(A policy-level exclusion only means that policy skips these namespaces; another policy may still protect them.)@C_RESET@",
         ( $c.policyExclusions.byPolicy[] | "    - \(.policy): patterns [\(.patterns | join(", "))] -> \(.matchedNamespaces | length) namespace(s)" + (if (.matchedNamespaces | length) > 0 then " (\(.matchedNamespaces[:10] | join(", ")))" else "" end) )
@@ -14640,8 +14799,38 @@ def sec_ransomware:
         "  @C_RED@Profile(s) skipping TLS verification:@C_RESET@",
         ( $p.tlsVerification.profilesSkippingTls[] | "    - " + .name )
       else empty end );
+# The level of a best-practice line is the level of the HTML report, from the same
+# place: the report's own bestPracticesCatalog (key, severity) and, for
+# storageRepositoryMaintenance, the rule that follows the VALUE (kdl-json-to-html.sh:
+# bpSevMap and bpSeverityOf). A line is [OK] when the value is a passing one,
+# [INFO] when it could not be assessed or does not apply (N/A), and otherwise [FAIL]
+# (crit), [WARN] (warn) or [INFO] (info). Spacing after the tag is by level.
+def bp_ok($v):
+  (["CONFIGURED","IN_USE","ENABLED","COMPLETE","OK","VALID","COMPLIANT"] | index($v | tostring)) != null or ($v == true);
+def bp_sev($cat; $key; $v):
+  ( [ $cat[] | select(.key == $key) ] | .[0] ) as $c
+  | if $c == null then null
+    else ( if $c.severity == "value-dependent" then $c.baseSeverity else $c.severity end ) as $base
+      | if $key == "storageRepositoryMaintenance" then
+          ( if $v == "FAILING" then "crit"
+            elif ($v == "FAILING_INACTIVE") or ($v == "BLOCKED_DR_OWNERSHIP") or ($v == "DISABLED_BY_CONFIG") then "warn"
+            elif $v == "NOT_CONFIGURED" then null
+            else $base end )
+        else $base end
+    end;
+def bp_tag($cat; $key; $v):
+  if ($v == "NOT_ASSESSED") or ($v == "N/A") then "@C_CYAN@[INFO]@C_RESET@  "
+  elif bp_ok($v) then "@C_GREEN@[OK]@C_RESET@ "
+  else
+    ( bp_sev($cat; $key; $v) ) as $s
+    | if $s == "crit" then "@C_RED@[FAIL]@C_RESET@ "
+      elif $s == "warn" then "@C_YELLOW@[WARN]@C_RESET@  "
+      else "@C_CYAN@[INFO]@C_RESET@  " end
+  end;
+
 def sec_bestpractices:
   .bestPractices as $bp
+  | (.bestPracticesCatalog // []) as $cat
   | .disasterRecovery as $dr
   | .coverage as $cov
   | .virtualization as $vz
@@ -14655,149 +14844,165 @@ def sec_bestpractices:
   | "",
     "@C_BOLD@[LIST] Best Practices Compliance@C_RESET@",
     ( if $bp.disasterRecovery == "ENABLED" then
-        "  @C_GREEN@[OK]@C_RESET@ Disaster Recovery:    @C_GREEN@ENABLED@C_RESET@ (\($dr.mode))"
+        "  \(bp_tag($cat; "disasterRecovery"; $bp.disasterRecovery))Disaster Recovery:    @C_GREEN@ENABLED@C_RESET@ (\($dr.mode))"
       elif $dr.enabled == true then
-        "  @C_YELLOW@[WARN]@C_RESET@ Disaster Recovery:    @C_YELLOW@\($dr.status)@C_RESET@ (\($dr.mode))"
+        "  \(bp_tag($cat; "disasterRecovery"; $bp.disasterRecovery))Disaster Recovery:    @C_YELLOW@\($dr.status)@C_RESET@ (\($dr.mode))"
       else
-        "  @C_RED@[FAIL]@C_RESET@ Disaster Recovery:    @C_RED@NOT ENABLED@C_RESET@"
+        "  \(bp_tag($cat; "disasterRecovery"; $bp.disasterRecovery))Disaster Recovery:    @C_RED@NOT ENABLED@C_RESET@"
       end ),
     ( if $bp.immutability == "ENABLED" then
-        "  @C_GREEN@[OK]@C_RESET@ Immutability:         @C_GREEN@ENABLED@C_RESET@ (\(.profiles.immutableCount) profiles)"
+        "  \(bp_tag($cat; "immutability"; $bp.immutability))Immutability:         @C_GREEN@ENABLED@C_RESET@ (\(.profiles.immutableCount) profiles)"
       else
-        "  @C_YELLOW@[WARN]@C_RESET@  Immutability:         @C_YELLOW@NOT CONFIGURED@C_RESET@"
+        "  \(bp_tag($cat; "immutability"; $bp.immutability))Immutability:         @C_YELLOW@NOT CONFIGURED@C_RESET@"
       end ),
     ( if $bp.policyPresets == "IN_USE" then
-        "  @C_GREEN@[OK]@C_RESET@ Policy Presets:       @C_GREEN@IN USE@C_RESET@ (\(.policyPresets.count) presets)"
+        "  \(bp_tag($cat; "policyPresets"; $bp.policyPresets))Policy Presets:       @C_GREEN@IN USE@C_RESET@ (\(.policyPresets.count) presets)"
       else
-        "  @C_YELLOW@[INFO]@C_RESET@  Policy Presets:       Not used (optional - standardizes SLAs)"
+        "  \(bp_tag($cat; "policyPresets"; $bp.policyPresets))Policy Presets:       Not used (optional - standardizes SLAs)"
       end ),
     ( if $bp.monitoring == "ENABLED" then
         ( if .monitoring.prometheusRemoteWrite.enabled == true then
-            "  @C_GREEN@[OK]@C_RESET@ Monitoring:           @C_GREEN@ENABLED@C_RESET@ (Prometheus + remote write)"
+            "  \(bp_tag($cat; "monitoring"; $bp.monitoring))Monitoring:           @C_GREEN@ENABLED@C_RESET@ (Prometheus + remote write)"
           else
-            "  @C_GREEN@[OK]@C_RESET@ Monitoring:           @C_GREEN@ENABLED@C_RESET@ (Prometheus)"
+            "  \(bp_tag($cat; "monitoring"; $bp.monitoring))Monitoring:           @C_GREEN@ENABLED@C_RESET@ (Prometheus)"
           end )
       else
-        "  @C_YELLOW@[WARN]@C_RESET@  Monitoring:           @C_YELLOW@NOT ENABLED@C_RESET@"
-      end ),
-    ( if .kanister.blueprints.count > 0 then
-        "  @C_GREEN@[OK]@C_RESET@ Kanister Blueprints:  @C_GREEN@\(.kanister.blueprints.count) configured@C_RESET@"
-      else
-        "  @C_YELLOW@[INFO]@C_RESET@  Kanister Blueprints:  None (optional for app-consistent backups)"
+        "  \(bp_tag($cat; "monitoring"; $bp.monitoring))Monitoring:           @C_YELLOW@NOT ENABLED@C_RESET@"
       end ),
     ( if $bp.resourceLimits == "CONFIGURED" then
-        "  @C_GREEN@[OK]@C_RESET@ Resource Limits:      @C_GREEN@CONFIGURED@C_RESET@"
+        "  \(bp_tag($cat; "resourceLimits"; $bp.resourceLimits))Resource Limits:      @C_GREEN@CONFIGURED@C_RESET@"
       else
-        "  @C_CYAN@[INFO]@C_RESET@  Resource Limits:      @C_CYAN@PARTIAL@C_RESET@ (informational, not a warning - \($kr.withoutLimits) container(s) without limits; service-mesh/monitoring sidecars routinely lack them)"
+        "  \(bp_tag($cat; "resourceLimits"; $bp.resourceLimits))Resource Limits:      @C_CYAN@PARTIAL@C_RESET@ (informational, not a warning - \($kr.withoutLimits) container(s) without limits; service-mesh/monitoring sidecars routinely lack them)"
       end ),
     ( if $bp.namespaceProtection == "COMPLETE" then
-        "  @C_GREEN@[OK]@C_RESET@ Namespace Protection: @C_GREEN@COMPLETE@C_RESET@"
+        "  \(bp_tag($cat; "namespaceProtection"; $bp.namespaceProtection))Namespace Protection: @C_GREEN@COMPLETE@C_RESET@"
       elif $bp.namespaceProtection == "NOT_ASSESSED" then
         ( if $cov.protection.policySetPartial == true and ($nsdenied | not) then
-            "  @C_CYAN@[INFO]@C_RESET@  Namespace Protection: NOT ASSESSED (partial policy set - policies in unreadable namespaces may protect the namespaces reported unmatched)"
+            "  \(bp_tag($cat; "namespaceProtection"; $bp.namespaceProtection))Namespace Protection: NOT ASSESSED (partial policy set - policies in unreadable namespaces may protect the namespaces reported unmatched)"
           elif $nsdenied then
-            "  @C_CYAN@[INFO]@C_RESET@  Namespace Protection: NOT ASSESSED (RBAC-limited - cluster-wide namespace listing was denied)"
+            "  \(bp_tag($cat; "namespaceProtection"; $bp.namespaceProtection))Namespace Protection: NOT ASSESSED (RBAC-limited - cluster-wide namespace listing was denied)"
           else
-            "  @C_CYAN@[INFO]@C_RESET@  Namespace Protection: NOT ASSESSED (\($cov.protection.unresolvedPolicyCount) policy selector(s) use an operator KDL does not evaluate)"
+            "  \(bp_tag($cat; "namespaceProtection"; $bp.namespaceProtection))Namespace Protection: NOT ASSESSED (\($cov.protection.unresolvedPolicyCount) policy selector(s) use an operator KDL does not evaluate)"
           end )
       else
-        "  @C_YELLOW@[INFO]@C_RESET@  Namespace Protection: GAPS DETECTED (optional - \($cov.unprotectedBreakdown.actionable) actionable of \($cov.unprotectedNamespaces.count) unprotected)"
+        "  \(bp_tag($cat; "namespaceProtection"; $bp.namespaceProtection))Namespace Protection: GAPS DETECTED (optional - \($cov.unprotectedBreakdown.actionable) actionable of \($cov.unprotectedNamespaces.count) unprotected)"
       end ),
     ( if $bp.vmProtection == "COMPLETE" then
-        "  @C_GREEN@[OK]@C_RESET@ VM Protection:        @C_GREEN@COMPLETE@C_RESET@ (\($vz.totalVMs) VMs)"
+        "  \(bp_tag($cat; "vmProtection"; $bp.vmProtection))VM Protection:        @C_GREEN@COMPLETE@C_RESET@ (\($vz.totalVMs) VMs)"
       elif $bp.vmProtection == "PARTIAL" then
-        "  @C_YELLOW@[WARN]@C_RESET@  VM Protection:        @C_YELLOW@PARTIAL@C_RESET@ (\($vz.protection.protectedVMs)/\($vz.totalVMs) VMs protected)"
+        "  \(bp_tag($cat; "vmProtection"; $bp.vmProtection))VM Protection:        @C_YELLOW@PARTIAL@C_RESET@ (\($vz.protection.protectedVMs)/\($vz.totalVMs) VMs protected)"
       elif $bp.vmProtection == "NOT_CONFIGURED" then
-        "  @C_RED@[FAIL]@C_RESET@ VM Protection:        @C_RED@NOT CONFIGURED@C_RESET@ (\($vz.totalVMs) VMs unprotected)"
+        "  \(bp_tag($cat; "vmProtection"; $bp.vmProtection))VM Protection:        @C_RED@NOT CONFIGURED@C_RESET@ (\($vz.totalVMs) VMs unprotected)"
       elif $bp.vmProtection == "NOT_ASSESSED" then
-        "  @C_CYAN@[INFO]@C_RESET@  VM Protection:        NOT ASSESSED (partial policy set - a policy in an unreadable namespace may protect VMs listed as unprotected)"
-      else empty end ),
-    ( if $bp.authentication == "CONFIGURED" then
-        "  @C_GREEN@[OK]@C_RESET@ Authentication:       @C_GREEN@CONFIGURED@C_RESET@ (\($sec.authentication.method))"
+        "  \(bp_tag($cat; "vmProtection"; $bp.vmProtection))VM Protection:        NOT ASSESSED (partial policy set - a policy in an unreadable namespace may protect VMs listed as unprotected)"
       else
-        "  @C_RED@[FAIL]@C_RESET@ Authentication:       @C_RED@NOT CONFIGURED@C_RESET@"
+        "  \(bp_tag($cat; "vmProtection"; $bp.vmProtection))VM Protection:        \($bp.vmProtection // "N/A") (no VM to protect on this cluster)"
+      end ),
+    ( if $bp.vmSnapshotConsistency == "OK" then
+        "  \(bp_tag($cat; "vmSnapshotConsistency"; $bp.vmSnapshotConsistency))VM snapshot consistency: @C_GREEN@OK@C_RESET@ (no crash-consistent VM restore point)"
+      elif $bp.vmSnapshotConsistency == "WARN" then
+        "  \(bp_tag($cat; "vmSnapshotConsistency"; $bp.vmSnapshotConsistency))VM snapshot consistency: @C_YELLOW@WARN@C_RESET@ (\($vz.vmRestorePointConsistency.crashConsistent // 0) crash-consistent VM restore point(s) - the guest was not quiesced)"
+      else
+        "  \(bp_tag($cat; "vmSnapshotConsistency"; $bp.vmSnapshotConsistency))VM snapshot consistency: \($bp.vmSnapshotConsistency // "N/A") (no VM restore point to judge)"
+      end ),
+    ( if $bp.authentication == "CONFIGURED" then
+        "  \(bp_tag($cat; "authentication"; $bp.authentication))Authentication:       @C_GREEN@CONFIGURED@C_RESET@ (\($sec.authentication.method))"
+      else
+        "  \(bp_tag($cat; "authentication"; $bp.authentication))Authentication:       @C_RED@NOT CONFIGURED@C_RESET@"
       end ),
     ( if $bp.encryption == "CONFIGURED" then
-        "  @C_GREEN@[OK]@C_RESET@ KMS Encryption:       @C_GREEN@CONFIGURED@C_RESET@ (\($sec.encryption.provider))"
+        "  \(bp_tag($cat; "encryption"; $bp.encryption))KMS Encryption:       @C_GREEN@CONFIGURED@C_RESET@ (\($sec.encryption.provider))"
       else
-        "  @C_CYAN@[INFO]@C_RESET@ KMS Encryption:       @C_CYAN@NOT CONFIGURED@C_RESET@ (optional - for data-at-rest encryption)"
+        "  \(bp_tag($cat; "encryption"; $bp.encryption))KMS Encryption:       @C_CYAN@NOT CONFIGURED@C_RESET@ (optional - for data-at-rest encryption)"
       end ),
     ( if $bp.auditLogging == "ENABLED" then
-        "  @C_GREEN@[OK]@C_RESET@ Audit Logging:        @C_GREEN@ENABLED@C_RESET@ (\($sec.auditLogging.targets // ""))"
+        "  \(bp_tag($cat; "auditLogging"; $bp.auditLogging))Audit Logging:        @C_GREEN@ENABLED@C_RESET@ (\($sec.auditLogging.targets // ""))"
       else
-        "  @C_YELLOW@[INFO]@C_RESET@  Audit Logging:        Not enabled (optional - SIEM integration)"
+        "  \(bp_tag($cat; "auditLogging"; $bp.auditLogging))Audit Logging:        Not enabled (optional - SIEM integration)"
       end ),
     ( if $bp.snapshotRetentionHigh == "OK" then
-        "  @C_GREEN@[OK]@C_RESET@ Snapshot retention:   @C_GREEN@WITHIN LIMITS@C_RESET@ (no policy with snapshot retention >7)"
+        "  \(bp_tag($cat; "snapshotRetentionHigh"; $bp.snapshotRetentionHigh))Snapshot retention:   @C_GREEN@WITHIN LIMITS@C_RESET@ (no policy with snapshot retention >7)"
       elif $bp.snapshotRetentionHigh == "NOT_ASSESSED" then
-        "  @C_CYAN@[INFO]@C_RESET@  Snapshot retention:   NOT ASSESSED (partial policy set - policies in unreadable namespaces were not checked)"
+        "  \(bp_tag($cat; "snapshotRetentionHigh"; $bp.snapshotRetentionHigh))Snapshot retention:   NOT ASSESSED (partial policy set - policies in unreadable namespaces were not checked)"
       else
-        "  @C_YELLOW@[WARN]@C_RESET@  Snapshot retention:   @C_YELLOW@HIGH@C_RESET@ (\($ra.snapshotRetentionHigh.count) policy/policies with snapshot retention >7 - source SC I/O impact)",
+        "  \(bp_tag($cat; "snapshotRetentionHigh"; $bp.snapshotRetentionHigh))Snapshot retention:   @C_YELLOW@HIGH@C_RESET@ (\($ra.snapshotRetentionHigh.count) policy/policies with snapshot retention >7 - source SC I/O impact)",
         ( $ra.snapshotRetentionHigh.items[:5][] | "      - " + .name + " (max=" + (.max|tostring) + ")" )
       end ),
     ( if $bp.snapshotRetentionZero == "OK" then
-        "  @C_GREEN@[OK]@C_RESET@ Fast local recovery:  @C_GREEN@AVAILABLE@C_RESET@ (all backup policies retain at least 1 snapshot)"
+        "  \(bp_tag($cat; "snapshotRetentionZero"; $bp.snapshotRetentionZero))Fast local recovery:  @C_GREEN@AVAILABLE@C_RESET@ (all backup policies retain at least 1 snapshot)"
       elif $bp.snapshotRetentionZero == "NOT_ASSESSED" then
-        "  @C_CYAN@[INFO]@C_RESET@  Fast local recovery:  NOT ASSESSED (partial policy set - policies in unreadable namespaces were not checked)"
+        "  \(bp_tag($cat; "snapshotRetentionZero"; $bp.snapshotRetentionZero))Fast local recovery:  NOT ASSESSED (partial policy set - policies in unreadable namespaces were not checked)"
       else
-        "  @C_YELLOW@[WARN]@C_RESET@  Fast local recovery:  @C_YELLOW@LIMITED@C_RESET@ (\($ra.snapshotRetentionZero.count) policy/policies with zero snapshot retention)",
+        "  \(bp_tag($cat; "snapshotRetentionZero"; $bp.snapshotRetentionZero))Fast local recovery:  @C_YELLOW@LIMITED@C_RESET@ (\($ra.snapshotRetentionZero.count) policy/policies with zero snapshot retention)",
         ( $ra.snapshotRetentionZero.items[:5][] | "      - " + . )
       end ),
     ( if $bp.exportRetentionExplicit == "OK" then
-        "  @C_GREEN@[OK]@C_RESET@ Export retention:     @C_GREEN@EXPLICIT@C_RESET@"
+        "  \(bp_tag($cat; "exportRetentionExplicit"; $bp.exportRetentionExplicit))Export retention:     @C_GREEN@EXPLICIT@C_RESET@"
       elif $bp.exportRetentionExplicit == "NOT_ASSESSED" then
-        "  @C_CYAN@[INFO]@C_RESET@  Export retention:     NOT ASSESSED (partial policy set - policies in unreadable namespaces were not checked)"
+        "  \(bp_tag($cat; "exportRetentionExplicit"; $bp.exportRetentionExplicit))Export retention:     NOT ASSESSED (partial policy set - policies in unreadable namespaces were not checked)"
       else
-        "  @C_YELLOW@[WARN]@C_RESET@  Export retention:     @C_YELLOW@IMPLICIT@C_RESET@ (\($ra.exportWithoutExplicitRetention.count) policy/policies with export but no explicit .retention)",
+        "  \(bp_tag($cat; "exportRetentionExplicit"; $bp.exportRetentionExplicit))Export retention:     @C_YELLOW@IMPLICIT@C_RESET@ (\($ra.exportWithoutExplicitRetention.count) policy/policies with export but no explicit .retention)",
         ( $ra.exportWithoutExplicitRetention.items[:5][] | "      - " + . )
       end ),
     ( if $bp.clusterScopedResources == "CONFIGURED" then
-        "  @C_GREEN@[OK]@C_RESET@ Cluster-scoped:       @C_GREEN@CONFIGURED@C_RESET@ (CRDs/ClusterRoles backed up)"
+        "  \(bp_tag($cat; "clusterScopedResources"; $bp.clusterScopedResources))Cluster-scoped:       @C_GREEN@CONFIGURED@C_RESET@ (CRDs/ClusterRoles backed up)"
       elif $bp.clusterScopedResources == "NOT_ASSESSED" then
-        "  @C_CYAN@[INFO]@C_RESET@  Cluster-scoped:       NOT ASSESSED (partial policy set - policies in unreadable namespaces were not checked)"
+        "  \(bp_tag($cat; "clusterScopedResources"; $bp.clusterScopedResources))Cluster-scoped:       NOT ASSESSED (partial policy set - policies in unreadable namespaces were not checked)"
       else
-        "  @C_YELLOW@[INFO]@C_RESET@  Cluster-scoped:       Not configured (no policy with includeClusterResources or appType=cluster)"
+        "  \(bp_tag($cat; "clusterScopedResources"; $bp.clusterScopedResources))Cluster-scoped:       Not configured (no policy with includeClusterResources or appType=cluster)"
       end ),
     ( if $bp.k10InfraVolumeAccessMode == "OK" then
-        "  @C_GREEN@[OK]@C_RESET@ K10 infra volumes:    @C_GREEN@RWO / BLOCK-BACKED@C_RESET@ (\($iv.total) Helm-created PVC(s))"
+        "  \(bp_tag($cat; "k10InfraVolumeAccessMode"; $bp.k10InfraVolumeAccessMode))K10 infra volumes:    @C_GREEN@RWO / BLOCK-BACKED@C_RESET@ (\($iv.total) Helm-created PVC(s))"
       elif $bp.k10InfraVolumeAccessMode == "NOT_ASSESSED" and $iv.total == 0 then
-        "  @C_CYAN@[INFO]@C_RESET@  K10 infra volumes:    NOT ASSESSED (no Helm-created K10 PVC visible in \($iv.namespace))"
+        "  \(bp_tag($cat; "k10InfraVolumeAccessMode"; $bp.k10InfraVolumeAccessMode))K10 infra volumes:    NOT ASSESSED (no Helm-created K10 PVC visible in \($iv.namespace))"
       elif $bp.k10InfraVolumeAccessMode == "NOT_ASSESSED" then
-        "  @C_CYAN@[INFO]@C_RESET@  K10 infra volumes:    NOT ASSESSED (all RWO, but backend shape undetermined on \($backendUnassessed) of \($iv.total) volume(s))"
+        "  \(bp_tag($cat; "k10InfraVolumeAccessMode"; $bp.k10InfraVolumeAccessMode))K10 infra volumes:    NOT ASSESSED (all RWO, but backend shape undetermined on \($backendUnassessed) of \($iv.total) volume(s))"
       else
-        "  @C_YELLOW@[WARN]@C_RESET@  K10 infra volumes:    @C_YELLOW@REVIEW@C_RESET@ (\($iv.readWriteManyCount) RWX, \($iv.sharedFilesystemCount) on shared filesystem - RWO on block storage recommended)",
+        "  \(bp_tag($cat; "k10InfraVolumeAccessMode"; $bp.k10InfraVolumeAccessMode))K10 infra volumes:    @C_YELLOW@REVIEW@C_RESET@ (\($iv.readWriteManyCount) RWX, \($iv.sharedFilesystemCount) on shared filesystem - RWO on block storage recommended)",
         ( $iv.findings[:5][] | "      - " + .name + ": " + (.reasons | join("; ")) )
       end ),
     ( if $bp.policiesWithoutExport == "OK" then
-        "  @C_GREEN@[OK]@C_RESET@ Export coverage:      @C_GREEN@ALL POLICIES EXPORT@C_RESET@"
+        "  \(bp_tag($cat; "policiesWithoutExport"; $bp.policiesWithoutExport))Export coverage:      @C_GREEN@ALL POLICIES EXPORT@C_RESET@"
       elif $bp.policiesWithoutExport == "NOT_ASSESSED" then
-        "  @C_CYAN@[INFO]@C_RESET@  Export coverage:      NOT ASSESSED (partial policy set - policies in unreadable namespaces were not checked)"
+        "  \(bp_tag($cat; "policiesWithoutExport"; $bp.policiesWithoutExport))Export coverage:      NOT ASSESSED (partial policy set - policies in unreadable namespaces were not checked)"
       else
-        "  @C_YELLOW@[WARN]@C_RESET@  Export coverage:      @C_YELLOW@\(.policiesWithoutExport.count) policy/policies snapshot-only (no export)@C_RESET@",
+        "  \(bp_tag($cat; "policiesWithoutExport"; $bp.policiesWithoutExport))Export coverage:      @C_YELLOW@\(.policiesWithoutExport.count) policy/policies snapshot-only (no export)@C_RESET@",
         ( .policiesWithoutExport.items[:5][] | "      - " + . )
       end ),
     ( ( if ($sr.verdictDetail // "") != "" then " (" + $sr.verdictDetail + ")" else "" end ) as $tail
       | $bp.storageRepositoryMaintenance as $st
       | if $st == "OK" then
-          "  @C_GREEN@[OK]@C_RESET@ Repository maintenance: @C_GREEN@OK@C_RESET@ - \($sr.verdictGloss)\($tail)"
+          "  \(bp_tag($cat; "storageRepositoryMaintenance"; $st))Repository maintenance: @C_GREEN@OK@C_RESET@ - \($sr.verdictGloss)\($tail)"
         elif $st == "FAILING" then
-          "  @C_RED@[FAIL]@C_RESET@ Repository maintenance: @C_RED@FAILING@C_RESET@ - \($sr.verdictGloss)\($tail)"
+          "  \(bp_tag($cat; "storageRepositoryMaintenance"; $st))Repository maintenance: @C_RED@FAILING@C_RESET@ - \($sr.verdictGloss)\($tail)"
         elif $st == "FAILING_INACTIVE" then
-          "  @C_YELLOW@[WARN]@C_RESET@  Repository maintenance: @C_YELLOW@FAILING_INACTIVE@C_RESET@ - \($sr.verdictGloss)\($tail)"
+          "  \(bp_tag($cat; "storageRepositoryMaintenance"; $st))Repository maintenance: @C_YELLOW@FAILING_INACTIVE@C_RESET@ - \($sr.verdictGloss)\($tail)"
         elif $st == "PARTIAL" then
-          "  @C_YELLOW@[WARN]@C_RESET@  Repository maintenance: @C_YELLOW@PARTIAL@C_RESET@ - \($sr.verdictGloss)\($tail)"
+          "  \(bp_tag($cat; "storageRepositoryMaintenance"; $st))Repository maintenance: @C_YELLOW@PARTIAL@C_RESET@ - \($sr.verdictGloss)\($tail)"
         elif $st == "BLOCKED_DR_OWNERSHIP" then
-          "  @C_YELLOW@[WARN]@C_RESET@  Repository maintenance: @C_YELLOW@BLOCKED_DR_OWNERSHIP@C_RESET@ - \($sr.verdictGloss)\($tail)"
+          "  \(bp_tag($cat; "storageRepositoryMaintenance"; $st))Repository maintenance: @C_YELLOW@BLOCKED_DR_OWNERSHIP@C_RESET@ - \($sr.verdictGloss)\($tail)"
         elif $st == "DISABLED_BY_CONFIG" then
-          "  @C_YELLOW@[WARN]@C_RESET@  Repository maintenance: @C_YELLOW@DISABLED_BY_CONFIG@C_RESET@ - \($sr.verdictGloss)\($tail)"
+          "  \(bp_tag($cat; "storageRepositoryMaintenance"; $st))Repository maintenance: @C_YELLOW@DISABLED_BY_CONFIG@C_RESET@ - \($sr.verdictGloss)\($tail)"
         elif $st == "NOT_ASSESSED" then
-          "  @C_CYAN@[INFO]@C_RESET@  Repository maintenance: NOT_ASSESSED - \($sr.verdictGloss)\($tail)"
+          "  \(bp_tag($cat; "storageRepositoryMaintenance"; $st))Repository maintenance: NOT_ASSESSED - \($sr.verdictGloss)\($tail)"
         elif $st == "NOT_CONFIGURED" then
-          "  @C_CYAN@[INFO]@C_RESET@  Repository maintenance: NOT_CONFIGURED - \($sr.verdictGloss)\($tail)"
+          "  \(bp_tag($cat; "storageRepositoryMaintenance"; $st))Repository maintenance: NOT_CONFIGURED - \($sr.verdictGloss)\($tail)"
         else
-          "  @C_YELLOW@[WARN]@C_RESET@  Repository maintenance: \($st)"
+          "  \(bp_tag($cat; "storageRepositoryMaintenance"; $st))Repository maintenance: \($st)"
         end ),
-    ( $sr.verdictNotes[]? | select(. != "") | "          " + . );
+    ( $sr.verdictNotes[]? | select(. != "") | "          " + . ),
+    ( .residualSnapshots as $rs
+      | $bp.residualSnapshots as $v
+      | if $v == "OK" then
+          "  \(bp_tag($cat; "residualSnapshots"; $v))Residual snapshots:  @C_GREEN@OK@C_RESET@ (no local snapshot is retained by no live policy past \($rs.thresholdDays // 7)d)"
+        elif $v == "PARTIAL" then
+          "  \(bp_tag($cat; "residualSnapshots"; $v))Residual snapshots:  @C_YELLOW@PARTIAL@C_RESET@ (\($rs.unretained // 0) unretained past \($rs.thresholdDays // 7)d)"
+        elif $v == "NOT_ASSESSED" then
+          "  \(bp_tag($cat; "residualSnapshots"; $v))Residual snapshots:  NOT ASSESSED (a snapshot could not be assessed, or the ClusterRestorePoints could not be read)"
+        elif $v == null then empty
+        else
+          "  \(bp_tag($cat; "residualSnapshots"; $v))Residual snapshots:  \($v)"
+        end );
 
 def sec_footer:
   ( .discoveryDurationSeconds ) as $e
@@ -14838,7 +15043,30 @@ _C_CYAN=$(printf '%b' "$COLOR_CYAN")
 _C_BOLD=$(printf '%b' "$COLOR_BOLD")
 _C_RESET=$(printf '%b' "$COLOR_RESET")
 
-if ! jq -r -f "$RENDER_PROGRAM" "$REPORT_JSON" > "$TEMP_DIR/kdl-render.txt"; then
+# Data is text, never markup: a value that reads like a colour marker (a policy
+# called "@C_RED@") must print as typed, not turn the rest of the line red. The
+# markers are plain text and one sed turns them into escapes over the WHOLE
+# render, so the sequence "@C_" is neutralised in the DATA first (an SOH byte
+# after the "@", which a JSON report cannot carry unescaped) and restored after
+# the sed. A report without that sequence (every real one) is rendered as is.
+_SOH=$(printf '\001')
+RENDER_INPUT="$REPORT_JSON"
+if grep -q '@C_' "$REPORT_JSON" 2>/dev/null; then
+  RENDER_INPUT="$TEMP_DIR/kdl-render-input.json"
+  # shellcheck disable=SC2016  # jq program: $vars are jq variables
+  if ! jq -c --arg soh "$_SOH" '
+      def neutral: gsub("@C_"; "@" + $soh + "C_");
+      def esc: if type == "string" then neutral
+               elif type == "array" then map(esc)
+               elif type == "object" then with_entries(.key |= neutral | .value |= esc)
+               else . end;
+      esc' "$REPORT_JSON" > "$RENDER_INPUT"; then
+    error "The terminal report could not be prepared from the JSON (jq error)."
+    exit 1
+  fi
+fi
+
+if ! jq -r -f "$RENDER_PROGRAM" "$RENDER_INPUT" > "$TEMP_DIR/kdl-render.txt"; then
   error "The terminal report could not be rendered from the JSON (jq error)."
   exit 1
 fi
@@ -14852,6 +15080,7 @@ kdl_colorize() {
     -e "s/@C_CYAN@/${_C_CYAN}/g" \
     -e "s/@C_BOLD@/${_C_BOLD}/g" \
     -e "s/@C_RESET@/${_C_RESET}/g" \
+    -e "s/@${_SOH}C_/@C_/g" \
     "$TEMP_DIR/kdl-render.txt"
 }
 
@@ -14859,5 +15088,5 @@ if [ -n "$OUTPUT_FILE" ]; then
   kdl_colorize > "$OUTPUT_FILE"
   echo "Output written to $OUTPUT_FILE" >&2
 else
-  kdl_colorize
+  kdl_colorize >&3
 fi
