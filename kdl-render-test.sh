@@ -1,0 +1,146 @@
+#!/bin/sh
+# kdl-render-test.sh -- offline regression test of the three outputs (JSON,
+# terminal, HTML) on states the lab cannot reach.
+#
+# MAINTAINER TOOLING, not part of the deliverable: kept off `main`, committed on
+# the dev branches with `git add -f`, like the other kdl-*-test.sh harnesses.
+#
+# The terminal renderer is a jq program inside KDL.sh. This harness runs the
+# SHIPPED tail of KDL.sh (from `RENDER_PROGRAM=` to the end) on a JSON report of
+# its choosing, so the terminal text of a mutated report is the text a user sees,
+# without collecting a cluster. The HTML is rendered by kdl-json-to-html.sh.
+# Two cases (stdout cleanliness, --anonymize leaks) run KDL.sh itself against a
+# fake CLI.
+#
+# Usage:  sh kdl-render-test.sh [REPO [WORKDIR [BASE.json]]]
+#         REPO defaults to this directory. BASE.json is a real report to mutate
+#         (default: built from an empty fake cluster, ~40 s; a replay report is better).
+set -u
+
+REPO=${1:-$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)}
+WORK=${2:-}
+[ -n "$WORK" ] || WORK=$(mktemp -d "${TMPDIR:-/tmp}/kdlrender.XXXXXX")
+mkdir -p "$WORK"
+KDL="$REPO/KDL.sh"; HTML="$REPO/kdl-json-to-html.sh"
+[ -f "$KDL" ] && [ -f "$HTML" ] || { echo "KDL.sh / kdl-json-to-html.sh not found in $REPO" >&2; exit 3; }
+command -v jq >/dev/null 2>&1 || { echo "jq is required" >&2; exit 3; }
+
+PASS=0; FAIL=0
+ok()   { PASS=$((PASS+1)); printf '  [PASS] %s\n' "$1"; }
+bad()  { FAIL=$((FAIL+1)); printf '  [FAIL] %s\n         %s\n' "$1" "$2"; }
+has()  { if grep -q -F -- "$3" "$2"; then ok "$1"; else bad "$1" "missing: $3"; fi; }
+hasnt(){ if grep -q -F -- "$3" "$2"; then bad "$1" "must not contain: $3"; else ok "$1"; fi; }
+
+# --- the shipped terminal renderer ------------------------------------------------
+# libs: the two jq libraries the render program is prefixed with
+awk '/^JQ_(PRESET|POLICY_KEY)_LIB=\047$/ {p=1} p {print} p && /^\047;?$/ {p=0}' "$KDL" > "$WORK/libs.sh"
+awk '/^RENDER_PROGRAM=/ {p=1} p {print}' "$KDL" > "$WORK/tail.sh"
+[ -s "$WORK/libs.sh" ] && [ -s "$WORK/tail.sh" ] || { echo "cannot extract the renderer from KDL.sh" >&2; exit 3; }
+
+# render JSON OUT [color]   terminal text of a report (no colour unless 3rd arg)
+render() {
+  _rj=$1; _ro=$2; _rc=${3-}
+  _rt="$WORK/rt.$$.$RANDOM"; mkdir -p "$_rt"
+  {
+    echo 'set -eu'
+    echo 'exec 3>&1'
+    printf 'TEMP_DIR=%s\nREPORT_JSON=%s\nOUTPUT_FILE=\nNAMESPACE=kasten-io\n' "$_rt" "$_rj"
+    if [ -n "$_rc" ]; then
+      echo "COLOR_RESET='\\033[0m'; COLOR_BOLD='\\033[1m'; COLOR_GREEN='\\033[0;32m'; COLOR_YELLOW='\\033[0;33m'; COLOR_BLUE='\\033[0;34m'; COLOR_RED='\\033[0;31m'; COLOR_CYAN='\\033[0;36m'"
+    else
+      echo "COLOR_RESET=; COLOR_BOLD=; COLOR_GREEN=; COLOR_YELLOW=; COLOR_BLUE=; COLOR_RED=; COLOR_CYAN="
+    fi
+    echo 'error() { echo "ERROR: $*" >&2; }; debug() { :; }'
+    cat "$WORK/libs.sh" "$WORK/tail.sh"
+  } > "$_rt/run.sh"
+  sh "$_rt/run.sh" > "$_ro" 2> "$_ro.err"
+  _rrc=$?
+  rm -rf "$_rt"
+  return $_rrc
+}
+
+# base report
+BASE=${3:-${KDL_RENDER_BASE:-$WORK/base.json}}
+if [ ! -s "$BASE" ]; then
+  mkdir -p "$WORK/bin"
+  printf '%s\n' '{"clientVersion":{"g''itVersion":"v1.30.0"},"serverVersion":{"g''itVersion":"v1.30.0"}}' > "$WORK/ver.json"
+  for cli in kubectl oc; do
+    cat > "$WORK/bin/$cli" <<EOF
+#!/bin/sh
+for a in "\$@"; do
+  case "\$a" in
+    version) cat "$WORK/ver.json"; exit 0 ;;
+    api-resources) exit 0 ;;
+    can-i) echo yes; exit 0 ;;
+  esac
+done
+printf '%s\n' '{"items":[]}'
+EOF
+    chmod +x "$WORK/bin/$cli"
+  done
+  PATH="$WORK/bin:$PATH" sh "$KDL" kasten-io --json --output "$BASE" > "$WORK/base.out" 2> "$WORK/base.err" \
+    || { echo "cannot build the base report" >&2; cat "$WORK/base.err" >&2; exit 3; }
+fi
+jq -e . "$BASE" >/dev/null 2>&1 || { echo "base report is not valid JSON" >&2; exit 3; }
+
+# mutate NAME 'jq filter'   -> $WORK/NAME.json (the base report, mutated)
+mutate() { jq -c "$2" "$BASE" > "$WORK/$1.json" || { echo "bad mutation $1" >&2; exit 3; }; }
+# html NAME   -> $WORK/NAME.html, exit status of kdl-json-to-html.sh in $WORK/NAME.html.rc
+html() { sh "$HTML" "$WORK/$1.json" "$WORK/$1.html" > "$WORK/$1.html.out" 2> "$WORK/$1.html.err"; echo $? > "$WORK/$1.html.rc"; }
+# txt NAME [color]
+txt() { render "$WORK/$1.json" "$WORK/$1.txt" "${2-}"; echo $? > "$WORK/$1.txt.rc"; }
+
+# --- a small fake cluster for the cases that run KDL.sh itself ------------------------
+# The CLI serves $KDL_CL/{namespaces,policies,profiles}.json when present; every
+# other list is empty.
+mkdir -p "$WORK/cl" "$WORK/clbin"
+printf '%s\n' '{"clientVersion":{"g''itVersion":"v1.30.0"},"serverVersion":{"g''itVersion":"v1.30.0"}}' > "$WORK/ver.json"
+for cli in kubectl oc; do
+  cat > "$WORK/clbin/$cli" <<EOF
+#!/bin/sh
+for a in "\$@"; do
+  case "\$a" in
+    version) cat "$WORK/ver.json"; exit 0 ;;
+    api-resources) exit 0 ;;
+    can-i) echo yes; exit 0 ;;
+    namespaces|namespace) if [ -f "\$KDL_CL/namespaces.json" ]; then cat "\$KDL_CL/namespaces.json"; exit 0; fi ;;
+    policies.config.kio.kasten.io) if [ -f "\$KDL_CL/policies.json" ]; then cat "\$KDL_CL/policies.json"; exit 0; fi ;;
+    profiles.config.kio.kasten.io) if [ -f "\$KDL_CL/profiles.json" ]; then cat "\$KDL_CL/profiles.json"; exit 0; fi ;;
+  esac
+done
+printf '%s\n' '{"items":[]}'
+EOF
+  chmod +x "$WORK/clbin/$cli"
+done
+cat > "$WORK/cl/namespaces.json" <<'EOF'
+{"items": [
+ {"metadata": {"name": "foo-bit", "labels": {"kubernetes.io/metadata.name": "foo-bit"}}},
+ {"metadata": {"name": "kasten-io", "labels": {"kubernetes.io/metadata.name": "kasten-io"}}}
+]}
+EOF
+cat > "$WORK/cl/policies.json" <<'EOF'
+{"items": [
+ {"metadata": {"name": "wild-bit-policy", "namespace": "kasten-io"},
+  "spec": {"frequency": "@daily", "retention": {"daily": 7},
+           "selector": {"matchExpressions": [{"key": "k10.kasten.io/appNamespace", "operator": "In", "values": ["*-bit"]}]},
+           "actions": [{"action": "backup"}]}}
+]}
+EOF
+# kdl ARGS... : run KDL.sh against the fake cluster, stdout in $WORK/k.out, stderr in $WORK/k.err
+kdl() { KDL_CL="$WORK/cl" PATH="$WORK/clbin:$PATH" sh "$KDL" kasten-io "$@" > "$WORK/k.out" 2> "$WORK/k.err"; echo $? > "$WORK/k.rc"; }
+
+#### TEST item 2: stdout is the report and nothing else
+# A non-standard wildcard selector warns on stderr; --json on stdout is exactly
+# one JSON document (with and without --anonymize).
+kdl --json
+if jq -e '.kdlVersion' "$WORK/k.out" >/dev/null 2>&1; then ok "--json: stdout is one valid JSON document with a non-standard wildcard selector"
+else bad "--json: stdout is not valid JSON" "$(head -c 200 "$WORK/k.out")"; fi
+has "wildcard warning is on stderr" "$WORK/k.err" "wild-bit-policy: *-bit"
+kdl --json --anonymize
+if jq -e '.anonymized.enabled' "$WORK/k.out" >/dev/null 2>&1; then ok "--json --anonymize: stdout is valid JSON"
+else bad "--json --anonymize: stdout is not valid JSON" "$(head -c 200 "$WORK/k.out")"; fi
+kdl --no-color --anonymize
+hasnt "--anonymize terminal report: no raw policy name on stdout" "$WORK/k.out" "wild-bit-policy"
+
+printf '\nPASS=%s FAIL=%s\n' "$PASS" "$FAIL"
+[ "$FAIL" -eq 0 ]

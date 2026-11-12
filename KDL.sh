@@ -609,6 +609,16 @@ else
 fi
 
 ### -------------------------
+### Standard output is the report, and only the report
+### -------------------------
+# From here on, every write to stdout goes to stderr (fd 1 is the old fd 2); the
+# real stdout is kept on fd 3 and used ONLY by the final emission of the report
+# (--json, or the terminal text). A stray echo, printf or jq -r in a collection
+# section can no longer corrupt `--json > report.json`, or print a raw name in
+# front of an --anonymize report.
+exec 3>&1 1>&2
+
+### -------------------------
 ### Helper functions
 ### -------------------------
 debug() {
@@ -3520,7 +3530,8 @@ fi
 PROTECTION_NONSTANDARD_COUNT=$(safe_int "$(_ep "$PROTECTION_NONSTANDARD_PATTERNS" | jq 'length // 0')")
 if [ "$PROTECTION_NONSTANDARD_COUNT" -gt 0 ] 2>/dev/null; then
   warn "$PROTECTION_NONSTANDARD_COUNT policy selector(s) put a wildcard where Kasten documents none:"
-  _ep "$PROTECTION_NONSTANDARD_PATTERNS" | jq -r '.[] | "    - \(.policy): \(.patterns | join(", "))"' 2>/dev/null
+  # stderr: this is a warning, not report output (stdout carries the report only).
+  _ep "$PROTECTION_NONSTANDARD_PATTERNS" | jq -r '.[] | "    - \(.policy): \(.patterns | join(", "))"' >&2 2>/dev/null
   warn "Kasten documents only \"*\" (all applications) and a trailing wildcard (prefix match)."
   warn "Namespace coverage for these policies is reported as NOT ASSESSED rather than guessed."
 fi
@@ -13253,7 +13264,7 @@ if [ "$MODE" = "json" ]; then
     cat "$REPORT_JSON" > "$OUTPUT_FILE"
     echo "Output written to $OUTPUT_FILE" >&2
   else
-    cat "$REPORT_JSON"
+    cat "$REPORT_JSON" >&3
   fi
   exit 0
 fi
@@ -14821,5 +14832,5 @@ if [ -n "$OUTPUT_FILE" ]; then
   kdl_colorize > "$OUTPUT_FILE"
   echo "Output written to $OUTPUT_FILE" >&2
 else
-  kdl_colorize
+  kdl_colorize >&3
 fi
