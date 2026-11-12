@@ -40,7 +40,7 @@ awk '/^RENDER_PROGRAM=/ {p=1} p {print}' "$KDL" > "$WORK/tail.sh"
 # render JSON OUT [color]   terminal text of a report (no colour unless 3rd arg)
 render() {
   _rj=$1; _ro=$2; _rc=${3-}
-  _rt="$WORK/rt.$$.$RANDOM"; mkdir -p "$_rt"
+  _rn=$((${_rn:-0} + 1)); _rt="$WORK/rt.$$.$_rn"; mkdir -p "$_rt"
   {
     echo 'set -eu'
     echo 'exec 3>&1'
@@ -222,6 +222,69 @@ for pair in FAILING:FAIL FAILING_INACTIVE:WARN BLOCKED_DR_OWNERSHIP:WARN DISABLE
   txt "srm-$_v"
   if grep -qE "^  \\[$_lv\\] +Repository maintenance:" "$WORK/srm-$_v.txt"; then ok "Repository maintenance $_v is [$_lv]"; else bad "Repository maintenance $_v" "expected [$_lv]: $(grep 'Repository maintenance:' "$WORK/srm-$_v.txt")"; fi
 done
+
+#### TEST item 5: a computation that fell back is NOT_ASSESSED in the three outputs
+# 5a. the fallback injected in the JSON: five sections, terminal and HTML
+mutate na0 '.policyAnalysis += {status: "NOT_ASSESSED", reason: "r1"}
+  | .coverage.unprotectedNamespaces += {status: "NOT_ASSESSED", reason: "r2"}
+  | .k10Configuration.policyExclusions += {status: "NOT_ASSESSED", reason: "r3"}
+  | .namespaceProtectionStatus += {status: "NOT_ASSESSED", reason: "r4"}
+  | .virtualization += {crdPresent: true, platform: "KubeVirt", version: "1.0", totalVMs: 2, vmsRunning: 1, vmsStopped: 1}
+  | .virtualization.protection += {status: "NOT_ASSESSED", reason: "r5"}'
+txt na0; html na0; render "$BASE" "$WORK/na-base.txt"
+has "terminal: policy analysis not assessed" "$WORK/na0.txt" "Not assessed: the policy analysis could not be computed (r1)"
+hasnt "terminal: no 'Empty policies: 0' for a failed analysis" "$WORK/na0.txt" "Empty policies:"
+has "terminal: unprotected namespaces not assessed" "$WORK/na0.txt" "Not assessed: the list of unprotected namespaces could not be computed (r2)"
+hasnt "terminal: no 'all application namespaces are protected'" "$WORK/na0.txt" "All application namespaces are protected"
+has "terminal: policy exclusions not assessed" "$WORK/na0.txt" "Policy-level Exclusions (selector NotIn): not assessed (r3)"
+has "terminal: namespace status not assessed" "$WORK/na0.txt" "Not assessed: the per-namespace protection status could not be computed (r4)"
+hasnt "terminal: no namespace count for a failed status" "$WORK/na0.txt" "Application namespaces analyzed"
+has "terminal: VM protection not assessed" "$WORK/na0.txt" "Protected VMs:      not assessed (r5)"
+has "html: policy analysis not assessed" "$WORK/na0.html" "The policy analysis could not be computed (r1)"
+hasnt "html: no analysis cards for a failed analysis" "$WORK/na0.html" "Total policies analysed"
+has "html: unprotected namespaces not assessed" "$WORK/na0.html" "The list of unprotected namespaces could not be computed (r2)"
+has "html: policy exclusions not assessed" "$WORK/na0.html" "The policy-level exclusions could not be computed (r3)"
+has "html: namespace status not assessed" "$WORK/na0.html" "The per-namespace protection status could not be computed (r4)"
+hasnt "html: no namespace cards for a failed status" "$WORK/na0.html" "Namespaces Analyzed"
+has "html: VM protection not assessed" "$WORK/na0.html" "not assessed</span> <small>r5</small>"
+hasnt "terminal, status OK: no 'Not assessed: the policy analysis'" "$WORK/na-base.txt" "Not assessed: the policy analysis"
+# 5b. the failure provoked: a jq that fails on the call that computes the section
+mkdir -p "$WORK/jqfail"
+_realjq=$(command -v jq)
+cat > "$WORK/jqfail/jq" <<EOS
+#!/bin/sh
+for a in "\$@"; do
+  case "\$a" in *"\${KDL_JQ_FAIL:-@@never@@}"*) echo "jq: injected failure" >&2; exit 5 ;; esac
+done
+exec "$_realjq" "\$@"
+EOS
+chmod +x "$WORK/jqfail/jq"
+kdl_fail() { # $1 = a string that only the failing call carries; $2 = output name
+  KDL_JQ_FAIL="$1" KDL_CL="$WORK/cl" PATH="$WORK/jqfail:$WORK/clbin:$PATH" sh "$KDL" kasten-io --json --output "$WORK/$2.json" > "$WORK/$2.out" 2> "$WORK/$2.err"
+}
+kdl_fail pa_nslabeled.json fl-pa
+kdl_fail pe_nslist.json fl-pe
+kdl_fail unp_protected.json fl-unp
+kdl_fail nsps_appns.json fl-nsp
+for spec in 'fl-pa:.policyAnalysis' 'fl-pe:.k10Configuration.policyExclusions' 'fl-unp:.coverage.unprotectedNamespaces' 'fl-nsp:.namespaceProtectionStatus'; do
+  _f=${spec%%:*}; _p=${spec#*:}
+  if [ "$(jq -r "$_p.status" "$WORK/$_f.json" 2>/dev/null)" = NOT_ASSESSED ] && [ "$(jq -r "$_p.reason | length > 0" "$WORK/$_f.json" 2>/dev/null)" = true ]; then
+    ok "json: a failed computation publishes $_p.status NOT_ASSESSED with a reason"
+  else bad "json: $_p after a failed computation" "status $(jq -r "$_p.status" "$WORK/$_f.json" 2>&1 | head -c 80)"; fi
+  txt "$_f"; html "$_f"
+done
+has "failed analysis, terminal" "$WORK/fl-pa.txt" "Not assessed: the policy analysis could not be computed"
+has "failed analysis, html" "$WORK/fl-pa.html" "The policy analysis could not be computed"
+has "failed exclusions, terminal" "$WORK/fl-pe.txt" "Policy-level Exclusions (selector NotIn): not assessed"
+has "failed exclusions, html" "$WORK/fl-pe.html" "The policy-level exclusions could not be computed"
+has "failed unprotected list, terminal" "$WORK/fl-unp.txt" "Not assessed: the list of unprotected namespaces could not be computed"
+has "failed unprotected list, html" "$WORK/fl-unp.html" "The list of unprotected namespaces could not be computed"
+if [ "$(jq -r '.bestPractices.namespaceProtection' "$WORK/fl-unp.json")" = NOT_ASSESSED ]; then ok "failed unprotected list: bestPractices.namespaceProtection is NOT_ASSESSED, not COMPLETE"; else bad "namespaceProtection after a failed list" "$(jq -r '.bestPractices.namespaceProtection' "$WORK/fl-unp.json")"; fi
+if [ "$(jq -r '.coverage.protection.status' "$WORK/fl-unp.json")" = NOT_ASSESSED ]; then ok "failed unprotected list: coverage.protection.status is NOT_ASSESSED"; else bad "coverage.protection.status after a failed list" "$(jq -r '.coverage.protection.status' "$WORK/fl-unp.json")"; fi
+has "failed namespace status, terminal" "$WORK/fl-nsp.txt" "Not assessed: the per-namespace protection status could not be computed"
+has "failed namespace status, html" "$WORK/fl-nsp.html" "The per-namespace protection status could not be computed"
+# the other sections of a failed run keep status OK
+if [ "$(jq -r '.policyAnalysis.status + .namespaceProtectionStatus.status' "$WORK/fl-pe.json")" = OKOK ]; then ok "a failure in one computation does not mark the others"; else bad "isolation of the statuses" "$(jq -c '[.policyAnalysis.status, .namespaceProtectionStatus.status]' "$WORK/fl-pe.json")"; fi
 
 printf '\nPASS=%s FAIL=%s\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

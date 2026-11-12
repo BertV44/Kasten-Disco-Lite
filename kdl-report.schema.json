@@ -1260,6 +1260,12 @@
             },
             "unprotectedVmList": {
               "$ref": "#/$defs/stringList"
+            },
+            "status": {
+              "$ref": "#/$defs/okOrNotAssessed"
+            },
+            "reason": {
+              "$ref": "#/$defs/nullableString"
             }
           },
           "required": [
@@ -1605,6 +1611,12 @@
             },
             "items": {
               "$ref": "#/$defs/stringList"
+            },
+            "status": {
+              "$ref": "#/$defs/okOrNotAssessed"
+            },
+            "reason": {
+              "$ref": "#/$defs/nullableString"
             }
           },
           "required": [
@@ -2065,14 +2077,22 @@
               }
             }
           }
+        },
+        "status": {
+          "$ref": "#/$defs/okOrNotAssessed"
+        },
+        "reason": {
+          "$ref": "#/$defs/nullableString"
         }
       },
       "required": [
         "emptyPolicies",
         "note",
         "policiesWithNonExistingReferences",
+        "reason",
         "redundantPairs",
         "resolved",
+        "status",
         "summary",
         "unresolvablePolicies"
       ],
@@ -3263,6 +3283,12 @@
             },
             "count": {
               "$ref": "#/$defs/count"
+            },
+            "status": {
+              "$ref": "#/$defs/okOrNotAssessed"
+            },
+            "reason": {
+              "$ref": "#/$defs/nullableString"
             }
           },
           "required": [
@@ -4334,13 +4360,21 @@
         },
         "total": {
           "$ref": "#/$defs/count"
+        },
+        "status": {
+          "$ref": "#/$defs/okOrNotAssessed"
+        },
+        "reason": {
+          "$ref": "#/$defs/nullableString"
         }
       },
       "required": [
         "items",
         "neverBackedUp",
         "note",
+        "reason",
         "stale",
+        "status",
         "thresholdDays",
         "total"
       ],

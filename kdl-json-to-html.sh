@@ -1373,7 +1373,9 @@ else "" end) + "
 <h2>\uD83D\uDEE1\uFE0F Namespace Protection</h2>"
 + (if .coverage then
     "<p class=\"section-description\">Based on app policies only (excludes DR/report system policies)</p>" +
-    (if .coverage.hasCatchallPolicy then
+    (if ((.coverage.unprotectedNamespaces.status // "OK") == "NOT_ASSESSED") then
+      "<div class=\"info-box\">\u2139 <strong>Not assessed.</strong> The list of unprotected namespaces could not be computed (" + (.coverage.unprotectedNamespaces.reason | tostring) + "); this is <em>not</em> the same as &ldquo;all namespaces are protected&rdquo;.</div>"
+    elif .coverage.hasCatchallPolicy then
       "<div class=\"success-box\">\u2713 <strong>Catch-all policy detected</strong> - All namespaces are protected.</div>"
     elif ((.bestPractices.namespaceProtection // "N/A") == "NOT_ASSESSED"
           and (([(.rbacLimited.denied // [])[] | select(test("^list namespaces"; "i"))] | length) > 0)) then
@@ -1477,7 +1479,9 @@ else "" end) + "
         <strong>Protection</strong>
         <div class=\"stat-row\"><span class=\"stat-label\">VM Policies</span><span class=\"stat-value\">" + (.virtualization.vmPolicies.count | tostring) + "</span></div>
         <div class=\"stat-row\"><span class=\"stat-label\">Protected VMs</span><span class=\"stat-value\">" +
-          (if .virtualization.protection.unprotectedVMs == 0 then
+          (if ((.virtualization.protection.status // "OK") == "NOT_ASSESSED") then
+            "<span class=\"badge info\">\u2139 not assessed</span> <small>" + (.virtualization.protection.reason | tostring) + "</small>"
+          elif .virtualization.protection.unprotectedVMs == 0 then
             "<span class=\"badge ok\">" + (.virtualization.protection.protectedVMs | tostring) + " / " + (.virtualization.totalVMs | tostring) + "</span>"
           elif .virtualization.protection.protectedVMs > 0 then
             "<span class=\"badge warn\">" + (.virtualization.protection.protectedVMs | tostring) + " / " + (.virtualization.totalVMs | tostring) + "</span>"
@@ -1486,8 +1490,9 @@ else "" end) + "
           end) +
         "</span></div>
         <div class=\"stat-row\"><span class=\"stat-label\">via VM / namespace policies</span><span class=\"stat-value\">" +
-          ((.virtualization.protection.coveredByVmPolicies // 0) | tostring) + " / " +
-          ((.virtualization.protection.coveredByNamespacePolicies // 0) | tostring) + "</span></div>
+          (if ((.virtualization.protection.status // "OK") == "NOT_ASSESSED") then "not assessed"
+           else ((.virtualization.protection.coveredByVmPolicies // 0) | tostring) + " / " +
+                ((.virtualization.protection.coveredByNamespacePolicies // 0) | tostring) end) + "</span></div>
         <div class=\"stat-row\"><span class=\"stat-label\">VM RestorePoints</span><span class=\"stat-value\">" + (.virtualization.vmRestorePoints | tostring) + "</span></div>" +
         # Snapshot consistency (Kasten 9.0 era): a crash-consistent VM restore
         # point means the guest was not quiesced and may need app-level recovery.
@@ -2893,7 +2898,10 @@ else "" end) + "
         (if ($exAppItems | length) > 15 then ", <em>... and " + (($exAppItems | length) - 15 | tostring) + " more</em>" else "" end) +
       "</div>"
     else "" end)
-    + (if (.k10Configuration.policyExclusions.count // 0) > 0 then
+    + (if ((.k10Configuration.policyExclusions.status // "OK") == "NOT_ASSESSED") then
+      "<h3>Policy-level Exclusions</h3>
+      <div class=\"info-box\">\u2139 <strong>Not assessed.</strong> The policy-level exclusions could not be computed (" + (.k10Configuration.policyExclusions.reason | tostring) + "); this is <em>not</em> the same as &ldquo;no exclusion&rdquo;.</div>"
+    elif (.k10Configuration.policyExclusions.count // 0) > 0 then
       "<h3>Policy-level Exclusions</h3>
       <div class=\"info-box\">\u2139 <strong>" + (.k10Configuration.policyExclusions.count | tostring) + " policy(ies)</strong> exclude namespaces via a selector exception (<code>!pattern</code>, stored as <code>NotIn</code>). This is <em>not</em> the same as a globally excluded application: another policy may still protect these namespaces.</div>"
       + ([ .k10Configuration.policyExclusions.byPolicy[]? |
@@ -3023,7 +3031,9 @@ else "" end) + "
 
 <!-- Policy Analysis: Empty + Redundant (NEW v2.0) -->
 <h2>\uD83D\uDD0D Policy Analysis<span class=\"new-badge\">v2.0</span></h2>"
-+ (if (.policyAnalysis.summary // null) != null then
++ (if ((.policyAnalysis.status // "OK") == "NOT_ASSESSED") then
+    "<div class=\"info-box\">\u2139 <strong>Not assessed.</strong> The policy analysis could not be computed (" + (.policyAnalysis.reason | tostring) + "); this is <em>not</em> the same as &ldquo;no empty policy and no redundant pair&rdquo;.</div>"
+  elif (.policyAnalysis.summary // null) != null then
     (.policyAnalysis.summary) as $s |
     "<p class=\"section-description\">App policies only (system DR/reports policies excluded). Selectors are resolved against the live namespace inventory to compute the effective coverage.</p>
      <div class=\"grid\">
@@ -3276,7 +3286,9 @@ else "" end) + "
 
 <!-- Per-Namespace Protection Status -->
 <h2>📅 Per-Namespace Protection Status</h2>"
-+ (if .namespaceProtectionStatus then
++ (if ((.namespaceProtectionStatus.status // "OK") == "NOT_ASSESSED") then
+    "<div class=\"info-box\">\u2139 <strong>Not assessed.</strong> The per-namespace protection status could not be computed (" + (.namespaceProtectionStatus.reason | tostring) + "); this is <em>not</em> the same as &ldquo;every namespace has a recent backup&rdquo;.</div>"
+  elif .namespaceProtectionStatus then
     "<p class=\"section-description\">Last successful backup / export / restore per application namespace. Stale = backup older than " + ((.namespaceProtectionStatus.thresholdDays // 7) | tostring) + " days.</p>
     <div class=\"grid\">
       <div class=\"card\"><strong>Namespaces Analyzed</strong><div class=\"card-value\">" + (.namespaceProtectionStatus.total | tostring) + "</div></div>

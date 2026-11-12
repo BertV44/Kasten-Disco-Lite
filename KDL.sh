@@ -3287,9 +3287,10 @@ POLICY_EXCLUSIONS_JSON=$(_ep "$APP_POLICIES_JSON" | jq -c --slurpfile nsList "$T
               [ $nsList[] | . as $ns
                 | select( any($pats[]; . as $p
                     | $ns | test("^" + ($p | gsub("\\."; "\\\\.") | gsub("\\*"; ".*") | gsub("\\?"; ".")) + "$") ) ) ] }
-  ]' 2>/dev/null) || { _jq_fail "policy exclusions"; POLICY_EXCLUSIONS_JSON='[]'; }
+  ]' 2>/dev/null) || { _jq_fail "policy exclusions"; POLICY_EXCLUSIONS_JSON='[]'; PEX_STATUS=NOT_ASSESSED; }
 if ! _ep "$POLICY_EXCLUSIONS_JSON" | jq -e '.' >/dev/null 2>&1; then
   POLICY_EXCLUSIONS_JSON='[]'
+  PEX_STATUS=NOT_ASSESSED
 fi
 POLICY_EXCLUSIONS_COUNT=$(_ep "$POLICY_EXCLUSIONS_JSON" | jq 'length' 2>/dev/null || echo 0)
 [ -z "$POLICY_EXCLUSIONS_COUNT" ] || [ "$POLICY_EXCLUSIONS_COUNT" = "null" ] && POLICY_EXCLUSIONS_COUNT=0
@@ -3574,7 +3575,7 @@ else
     [.[]? | select(. as $ns |
       (($protected // []) | index($ns) | not)
     )] // []
-  ' 2>/dev/null) || { _jq_fail "unprotected namespaces"; UNPROTECTED_NS_JSON='[]'; }
+  ' 2>/dev/null) || { _jq_fail "unprotected namespaces"; UNPROTECTED_NS_JSON='[]'; UNP_STATUS=NOT_ASSESSED; PROTECTION_STATUS="NOT_ASSESSED"; }
   UNPROTECTED_COUNT=$(_ep "$UNPROTECTED_NS_JSON" | jq 'length // 0')
   [ -z "$UNPROTECTED_COUNT" ] && UNPROTECTED_COUNT=0
 fi
@@ -3735,10 +3736,11 @@ POLICY_ANALYSIS=$(_ep "$APP_POLICIES_JSON" | jq -c --arg k10ns "$NAMESPACE" --sl
       pausedSchemaStatus: $schemaStatus
     }
   }
-' 2>/dev/null) || { _jq_fail "policy analysis"; POLICY_ANALYSIS='{"resolved":[],"empty":[],"unresolvable":[],"withNonExistingNs":[],"redundantPairs":[],"summary":{"totalPolicies":0,"emptyCount":0,"unresolvableCount":0,"withNonExistingNsCount":0,"redundantPairCount":0,"redundantPairsGenuine":0,"redundantPairsWithCatchall":0,"pausedCount":0,"enabledCount":0,"pausedStateUnknownCount":0,"pausedSchemaStatus":"probe_refused"}}'; }
+' 2>/dev/null) || { _jq_fail "policy analysis"; POLICY_ANALYSIS='{"resolved":[],"empty":[],"unresolvable":[],"withNonExistingNs":[],"redundantPairs":[],"summary":{"totalPolicies":0,"emptyCount":0,"unresolvableCount":0,"withNonExistingNsCount":0,"redundantPairCount":0,"redundantPairsGenuine":0,"redundantPairsWithCatchall":0,"pausedCount":0,"enabledCount":0,"pausedStateUnknownCount":0,"pausedSchemaStatus":"probe_refused"}}'; PA_STATUS=NOT_ASSESSED; }
 
 # Validate
 if ! _ep "$POLICY_ANALYSIS" | jq -e '.summary' >/dev/null 2>&1; then
+  PA_STATUS=NOT_ASSESSED
   POLICY_ANALYSIS='{"resolved":[],"empty":[],"unresolvable":[],"withNonExistingNs":[],"redundantPairs":[],"summary":{"totalPolicies":0,"emptyCount":0,"unresolvableCount":0,"withNonExistingNsCount":0,"redundantPairCount":0,"redundantPairsGenuine":0,"redundantPairsWithCatchall":0,"pausedCount":0,"enabledCount":0,"pausedStateUnknownCount":0,"pausedSchemaStatus":"probe_refused"}}'
 fi
 
@@ -4976,10 +4978,11 @@ NS_PROTECTION_STATUS=$(jq -cn --argjson threshold "$STALE_DAYS_THRESHOLD" '
   --slurpfile backupArr "$TEMP_DIR/backupactions_clean.json" \
   --slurpfile exportArr "$TEMP_DIR/exportactions_clean.json" \
   --slurpfile restoreArr "$TEMP_DIR/restoreactions_clean.json" \
-  2>/dev/null) || { _jq_fail "namespace protection status"; NS_PROTECTION_STATUS='[]'; }
+  2>/dev/null) || { _jq_fail "namespace protection status"; NS_PROTECTION_STATUS='[]'; NSP_STATUS=NOT_ASSESSED; }
 
 if ! _ep "$NS_PROTECTION_STATUS" | jq -e '.' >/dev/null 2>&1; then
   NS_PROTECTION_STATUS='[]'
+  NSP_STATUS=NOT_ASSESSED
 fi
 
 NS_PROTECTION_TOTAL=$(safe_int "$(_ep "$NS_PROTECTION_STATUS" | jq 'length // 0')")
@@ -5425,10 +5428,11 @@ if [ "$VM_CRD_EXISTS" = "true" ]; then
         protectedByNsPolicy: (([$matches[] | select(.k == "namespace")] | length) > 0)
       }
     ]
-  ' 2>/dev/null)" || { _jq_fail "VM protection coverage"; VM_COVERAGE_JSON='[]'; }
+  ' 2>/dev/null)" || { _jq_fail "VM protection coverage"; VM_COVERAGE_JSON='[]'; VMC_STATUS=NOT_ASSESSED; }
   if ! _ep "$VM_COVERAGE_JSON" | jq -e 'type == "array"' >/dev/null 2>&1; then
     _jq_fail "VM protection coverage"
     VM_COVERAGE_JSON='[]'
+    VMC_STATUS=NOT_ASSESSED
   fi
 
   PROTECTED_VM_COUNT=$(safe_int "$(_ep "$VM_COVERAGE_JSON" | jq '[.[] | select((.protectedBy | length) > 0)] | length // 0')")
@@ -6363,7 +6367,9 @@ if [ "$POLICY_COLLECTION_PARTIAL" = "true" ] && [ "$HAS_CATCHALL_POLICY" != "tru
   PROTECTION_POLICY_SET_PARTIAL=true
   PROTECTION_STATUS="NOT_ASSESSED"
 fi
-if [ "$RBAC_NS_DENIED" = "true" ]; then
+# A failed unprotected-namespace computation leaves the list empty, which is not
+# COMPLETE: UNP_STATUS says so.
+if [ "$RBAC_NS_DENIED" = "true" ] || [ "${UNP_STATUS:-OK}" = "NOT_ASSESSED" ]; then
   BP_COVERAGE_STATUS="NOT_ASSESSED"
 elif [ "$HAS_CATCHALL_POLICY" = "true" ] || [ "${UNPROTECTED_ACTIONABLE_COUNT:-$UNPROTECTED_COUNT}" -eq 0 ]; then
   BP_COVERAGE_STATUS="COMPLETE"
@@ -6384,6 +6390,11 @@ if [ "$TOTAL_VMS" -gt 0 ]; then
   fi
 else
   BP_VM_PROTECTION_STATUS="N/A"
+fi
+# A failed coverage computation leaves every VM "unprotected", which is not a finding
+# about the cluster.
+if [ "${VMC_STATUS:-OK}" = "NOT_ASSESSED" ] && [ "$TOTAL_VMS" -gt 0 ] 2>/dev/null; then
+  BP_VM_PROTECTION_STATUS="NOT_ASSESSED"
 fi
 # #58: PARTIAL / NOT_CONFIGURED claim that VMs lack a policy; with a partial
 # policy set the policy may be one we could not read.
@@ -13327,6 +13338,25 @@ printf '%s' "$(_safe_arg "$PROTECTED_NAMESPACES" '[]')" > "$TEMP_DIR/protectedNa
       }
     }' > "$TEMP_DIR/kdl-report.json"
 
+# A computation that fell back to an empty or zero value (a failed jq call) is published
+# as NOT_ASSESSED with a reason, never as a clean zero: every output reads these keys.
+# The status variables are set at the fallback sites (PA_STATUS, UNP_STATUS, PEX_STATUS,
+# NSP_STATUS, VMC_STATUS) and default to OK.
+# shellcheck disable=SC2016  # jq program: $vars are jq variables
+if ! jq -c --arg pa "${PA_STATUS:-OK}" --arg unp "${UNP_STATUS:-OK}" --arg pex "${PEX_STATUS:-OK}" \
+     --arg nsp "${NSP_STATUS:-OK}" --arg vmc "${VMC_STATUS:-OK}" '
+    def st($s): {status: $s, reason: (if $s == "OK" then null else "the computation failed (jq error); the values published here are placeholders, not a measurement" end)};
+    .policyAnalysis += st($pa)
+    | .coverage.unprotectedNamespaces += st($unp)
+    | .k10Configuration.policyExclusions += st($pex)
+    | .namespaceProtectionStatus += st($nsp)
+    | .virtualization.protection += st($vmc)' \
+     "$TEMP_DIR/kdl-report.json" > "$TEMP_DIR/kdl-report.status.json"; then
+  error "Could not record the status of the computations in the report (jq error)."
+  exit 1
+fi
+mv "$TEMP_DIR/kdl-report.status.json" "$TEMP_DIR/kdl-report.json"
+
 ##############################################################################
 # FINAL REPORT
 ##############################################################################
@@ -13897,7 +13927,7 @@ def sec_rpo:
         ( if $notan > 10 then "    ... and \($notan - 10) more" else empty end )
       else empty end );
 
-def sec_nsprotection:
+def sec_nsprotection_body:
   .coverage as $c
   | .policies as $pol
   | .policyAnalysis.summary as $ps
@@ -13963,7 +13993,7 @@ def sec_nsprotection:
         "  @C_YELLOW@    (May protect additional namespaces based on labels)@C_RESET@"
       else empty end );
 
-def sec_policyanalysis:
+def sec_policyanalysis_body:
   .k10InfraVolumes.namespace as $ns
   | .policyAnalysis as $pa
   | $pa.summary as $s
@@ -14022,7 +14052,7 @@ def sec_policyanalysis:
           else empty end )
       end );
 
-def sec_nsstatus:
+def sec_nsstatus_body:
   .namespaceProtectionStatus as $n
   | "",
     "@C_BOLD@[NS-STATUS] Per-Namespace Protection Status@C_RESET@ @C_CYAN@(NEW v1.9)@C_RESET@",
@@ -14055,6 +14085,27 @@ def sec_nsstatus:
             + (if .lastRestore then "  last_restore=" + (.lastRestore | split("T")[0]) else "" end) ),
         ( if $n.total > 20 then "    ... and \($n.total - 20) more (use --json for the full list)" else empty end )
       end );
+def sec_nsprotection:
+  if ((.coverage.unprotectedNamespaces.status // "OK") == "NOT_ASSESSED") then
+    "",
+    "@C_BOLD@[SHIELD] Namespace Protection@C_RESET@ @C_CYAN@(NEW)@C_RESET@",
+    "  @C_YELLOW@[INFO]@C_RESET@  Not assessed: the list of unprotected namespaces could not be computed (\(.coverage.unprotectedNamespaces.reason)); this is NOT 'all namespaces are protected'"
+  else sec_nsprotection_body end;
+
+def sec_policyanalysis:
+  if ((.policyAnalysis.status // "OK") == "NOT_ASSESSED") then
+    "",
+    "@C_BOLD@[POLICY-ANALYSIS] Policy Analysis@C_RESET@ @C_CYAN@(NEW v2.0)@C_RESET@",
+    "  @C_YELLOW@[INFO]@C_RESET@  Not assessed: the policy analysis could not be computed (\(.policyAnalysis.reason)); this is NOT 'no empty policy and no redundant pair'"
+  else sec_policyanalysis_body end;
+
+def sec_nsstatus:
+  if ((.namespaceProtectionStatus.status // "OK") == "NOT_ASSESSED") then
+    "",
+    "@C_BOLD@[NS-STATUS] Per-Namespace Protection Status@C_RESET@ @C_CYAN@(NEW v1.9)@C_RESET@",
+    "  @C_YELLOW@[INFO]@C_RESET@  Not assessed: the per-namespace protection status could not be computed (\(.namespaceProtectionStatus.reason)); this is NOT 'every namespace has a recent backup'"
+  else sec_nsstatus_body end;
+
 def sec_k10resources:
   .k10Resources as $k
   | $k.summary as $s
@@ -14407,15 +14458,19 @@ def sec_virtualization:
                   ) )
               else empty end ),
             ( $v.protection as $p
-              | if $p.unprotectedVMs == 0 then
+              | if ($p.status // "OK") == "NOT_ASSESSED" then
+                  "  Protected VMs:      @C_YELLOW@not assessed@C_RESET@ (\($p.reason)); this is NOT 'every VM is protected'"
+                elif $p.unprotectedVMs == 0 then
                   "  Protected VMs:      @C_GREEN@\($p.protectedVMs) / \($v.totalVMs)@C_RESET@"
                 elif $p.protectedVMs > 0 then
                   "  Protected VMs:      @C_YELLOW@\($p.protectedVMs) / \($v.totalVMs)@C_RESET@ (\($p.unprotectedVMs) unprotected)"
                 else
                   "  Protected VMs:      @C_RED@0 / \($v.totalVMs)@C_RESET@ (no coverage detected)"
                 end ),
-            "    via VM policies: \($v.protection.coveredByVmPolicies) | via namespace policies: \($v.protection.coveredByNamespacePolicies)",
-            ( if $v.protection.unprotectedVMs > 0 then
+            ( if ($v.protection.status // "OK") == "NOT_ASSESSED" then empty else
+                "    via VM policies: \($v.protection.coveredByVmPolicies) | via namespace policies: \($v.protection.coveredByNamespacePolicies)" end ),
+            ( if ($v.protection.status // "OK") == "NOT_ASSESSED" then empty
+              elif $v.protection.unprotectedVMs > 0 then
                 "  @C_YELLOW@Unprotected:@C_RESET@        "
                 + ( $v.protection.unprotectedVmList
                     | if length > 10 then (.[0:10] | join(", ")) + " (+\(length - 10) more)" else join(", ") end )
@@ -14513,7 +14568,11 @@ def sec_k10config:
         ( if $c.excludedApps.count > 10 then "    ... and \($c.excludedApps.count - 10) more" else empty end )
       else empty end ),
     "",
-    "  @C_BOLD@Policy-level Exclusions (selector NotIn):@C_RESET@ \($c.policyExclusions.count) policy(ies)",
+    ( if ($c.policyExclusions.status // "OK") == "NOT_ASSESSED" then
+        "  @C_BOLD@Policy-level Exclusions (selector NotIn):@C_RESET@ @C_YELLOW@not assessed@C_RESET@ (\($c.policyExclusions.reason)); this is NOT 'no exclusion'"
+      else
+        "  @C_BOLD@Policy-level Exclusions (selector NotIn):@C_RESET@ \($c.policyExclusions.count) policy(ies)"
+      end ),
     ( if $c.policyExclusions.count > 0 then
         "  @C_CYAN@(A policy-level exclusion only means that policy skips these namespaces; another policy may still protect them.)@C_RESET@",
         ( $c.policyExclusions.byPolicy[] | "    - \(.policy): patterns [\(.patterns | join(", "))] -> \(.matchedNamespaces | length) namespace(s)" + (if (.matchedNamespaces | length) > 0 then " (\(.matchedNamespaces[:10] | join(", ")))" else "" end) )
