@@ -44,3 +44,4 @@ kdl-gate-rules-test.sh
 kdl-selector-combined-test.sh
 kdl-render-test.sh
 .scratch/
+kdl-argsize-test.sh
