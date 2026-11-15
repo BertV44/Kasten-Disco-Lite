@@ -39,6 +39,20 @@ Format loosely follows [Keep a Changelog]; this is a community, non-official too
   `k10SchedulerState` are unchanged and each resolves to an entry. The HTML
   shows the summaries of the codes in use, with the detail folded.
 
+### Terminal report rendered from the JSON
+- **The terminal report is now a render of the final JSON.** `KDL.sh` always
+  builds the JSON and prints the text by running a jq program over it, so the
+  terminal can no longer print a number or a sentence the JSON and the HTML do
+  not carry. Twelve values the terminal printed and the JSON lacked are now
+  published (`discoveryDurationSeconds`, `immutabilityProtectionPeriod`,
+  `policies.appCount`/`systemCount`, `coverage.protectedNamespaces`, ...). The
+  text is byte-identical to the previous build on the lab, colours included,
+  except where the old text contradicted the JSON. The best-practices list now
+  takes its checks and levels from the catalog: all 19 checks, at the HTML's
+  levels.
+- `--anonymize` works without `--json`: the text is rendered from the
+  anonymized JSON.
+
 ### New
 - **Kasten schema drift probe** (`kastenCompatibility.schemaDrift`). 113
   Kasten fields KDL reads are checked against the OpenAPI v3 schema the
@@ -82,6 +96,39 @@ Format loosely follows [Keep a Changelog]; this is a community, non-official too
   literals of the JSON and terminal output (em dash, multiplication sign, `>=`)
   are now ASCII.
 - **`kdl-diff.sh --help`** no longer prints the whole script tail.
+- **VM protection overstated coverage.** It resolved `matchNames` alone, so a
+  policy with `matchNames` and an `appNamespace` expression or `matchLabels`
+  reported VMs outside the intersection as protected; the forms are now ANDed.
+  A selector with no known form (a key from a newer Kasten) was published as
+  `"all"` and counted as a catch-all, also protecting every VM: it is now
+  `{"unrecognised": true, "keys": [...]}` and never a catch-all.
+  `policies.items[].selector` publishes every form a policy carries.
+- **Computations that failed rendered as clean zeros.** The policy analysis,
+  unprotected namespaces, exclusions, namespace protection status, VM coverage
+  and the unprotected breakdown publish `NOT_ASSESSED` with a reason instead of
+  a fallback zero, and the three outputs say so. A refused read of policy
+  presets is `NOT_ASSESSED`, not "0 presets".
+- **`--anonymize` hardening** (three independent audits): values are rewritten
+  by position only, never enumerations, codes or KDL's own tables; customer
+  names equal to K10 service words, names with punctuation (`Acme Inc.`),
+  IPv6, ARN account ids, custom regions and unknown-TLD hosts are replaced;
+  every key carrying a name is covered, and a post-check refuses to write a
+  report in which an identifier survives or a non-identifier position
+  changed. `--anonymize-map` is owner-only and refuses a symbolic link.
+  `kdl-diff` marks names of reports anonymized with different salts as not
+  comparable instead of reporting regressions.
+- **The schema probe compares types**, not only presence (`typeMismatch`).
+- **Standard output carries the report and nothing else**: a warning about a
+  non-standard selector wildcard was printed to stdout and broke `--json`.
+- **HTML**: every string from the cluster is escaped; a failed license
+  computation is no longer shown as "Secrets found 0"; the tables of empty
+  policies and of policies with non-existing namespaces read the keys the JSON
+  publishes (they were always empty); the hero no longer counts N/A checks as
+  warnings; the header shows `generatedAt`; a long action message is cut
+  before escaping.
+- **No jq program is passed as a command-line argument above 32 KB** (the
+  report builder was 91 KB, close to the 128 KiB Linux limit that macOS does
+  not have); CI fails above 64 KB.
 
 ### Internal
 - `shellcheck -s sh` is clean on the three scripts. A GitHub Actions workflow
