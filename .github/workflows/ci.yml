@@ -27,7 +27,14 @@ jobs:
       - name: CI gate
         env:
           KDL_PYTHON: /tmp/venv/bin/python
+          KDL_CI_KEEP: /tmp/kdl-ci-keep
         run: sh .github/scripts/ci.sh
+      - name: Keep the reports of a failed run
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: kdl-ci-ubuntu
+          path: /tmp/kdl-ci-keep
 
   # BusyBox sh and the jq shipped by Alpine (1.7). shellcheck is enforced by the
   # ubuntu job, so it is not installed here.

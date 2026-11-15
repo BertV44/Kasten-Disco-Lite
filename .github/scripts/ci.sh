@@ -28,7 +28,9 @@ command -v "$SH_BIN" >/dev/null 2>&1 || fail "shell '$SH_BIN' not found"
 printf 'shell: %s | %s\n' "$SH_BIN" "$(jq --version 2>&1)"
 
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/kdl-ci.XXXXXX")
-trap 'rm -rf "$WORK"' EXIT INT TERM
+# KDL_CI_KEEP=<dir>: copy the work directory (reports, logs) there on exit, so
+# a CI failure on another platform can be compared with a local run.
+trap 'if [ -n "${KDL_CI_KEEP:-}" ]; then mkdir -p "$KDL_CI_KEEP" && cp -R "$WORK"/. "$KDL_CI_KEEP"/; fi; rm -rf "$WORK"' EXIT INT TERM
 cd "$ROOT"
 
 ### 1. Syntax and shellcheck -------------------------------------------------

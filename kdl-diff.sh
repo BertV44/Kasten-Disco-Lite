@@ -368,8 +368,8 @@ def analyse($row; $majors):
 | (reduce ($rr[][]) as $d ({ids: [], defs: {}};
      if .defs[$d.id] != null then . else (.defs[$d.id] = ($d | del(.v))) | (.ids += [$d.id]) end)) as $reg
 | [$rr[] | (map({key: .id, value: .v}) | from_entries)] as $vm
-| [$reg.ids[] | . as $id | $reg.defs[$id] as $def
-   | $def + {series: [range(0; $n) as $i | $vm[$i][$id]]}] as $raw
+| [$reg.ids[] | . as $id | $reg.defs[$id] as $rowdef
+   | $rowdef + {series: [range(0; $n) as $i | $vm[$i][$id]]}] as $raw
 # -- expand sets into one row per member (cap 40 per set) ---------------------
 | [$raw[] | if .kind != "set" then .
     else . as $s

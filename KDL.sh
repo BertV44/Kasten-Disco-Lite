@@ -14881,13 +14881,13 @@ def spaces($n): if $n <= 0 then "" else (" " * $n) end;
 def padr($n): tostring | . + spaces($n - length);
 def padl($n): tostring | spaces($n - length) + .;
 
-def pillar_line($label; $score; $max; $evidence):
+def pillar_line($plabel; $score; $max; $evidence):
   if $score >= $max then
-    "    @C_GREEN@[OK]@C_RESET@   \($label | padr(22)) \($score | padl(2))/\($max | padr(2))  \($evidence)"
+    "    @C_GREEN@[OK]@C_RESET@   \($plabel | padr(22)) \($score | padl(2))/\($max | padr(2))  \($evidence)"
   elif $score > 0 then
-    "    @C_YELLOW@[PARTIAL]@C_RESET@ \($label | padr(22)) \($score | padl(2))/\($max | padr(2))  \($evidence)"
+    "    @C_YELLOW@[PARTIAL]@C_RESET@ \($plabel | padr(22)) \($score | padl(2))/\($max | padr(2))  \($evidence)"
   else
-    "    @C_RED@[FAIL]@C_RESET@ \($label | padr(22)) \($score | padl(2))/\($max | padr(2))  \($evidence)"
+    "    @C_RED@[FAIL]@C_RESET@ \($plabel | padr(22)) \($score | padl(2))/\($max | padr(2))  \($evidence)"
   end;
 
 def sec_ransomware:
