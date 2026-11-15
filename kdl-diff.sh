@@ -390,7 +390,7 @@ def analyse($row; $majors):
 | ([$expanded[] | select(all(.series[]; . == null))] | length) as $droppedAbsent
 | [$expanded[] | select(all(.series[]; . == null) | not)] as $kept
 | [$kept[] | . as $row | (analyse($row; $majors)) as $a
-   | {id, group, label, kind, direction: (.dir // null), member: (.member // false),
+   | {id, group, label: .label, kind, direction: (.dir // null), member: (.member // false),
       values: .series,
       assessment: [.series[] | cls($row) | if . == "val" then "assessed" elif . == "na" then "not_assessed" else "absent" end]}
      + $a
