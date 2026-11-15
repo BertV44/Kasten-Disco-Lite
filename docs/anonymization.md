@@ -95,6 +95,18 @@ has no backup" does not name the customer. A bare use of such a word as a name
 price of never breaking KDL's own text. Names that are not KDL words are replaced
 wherever they appear.
 
+The vocabulary includes every value of an enumeration of `kdl-report.schema.json`
+(`S3`, `Azure`, `GCS`, `NFS`, `error`, `warn`, `OK`, `NOT_ASSESSED`, ...) and the
+values KDL passes through from the cluster at a free-string key (`backend`,
+`locationType`). A profile called `S3` or `error` is therefore legitimate: its
+name is pseudonymized at the name position, `backend: "S3"` stays, and the leak
+guard does not mistake that enumeration for the name. A dotted path made only of
+the report's own field names (`protection.status`, `status.details.modifiedTime`)
+is KDL's text, not a use of a name: a customer called `status` does not rename the
+field. The list of enumeration values is kept by hand in `KDL.sh`
+(`ENUMV-BEGIN` / `ENUMV-END`); `kdl-anonymize-test.sh` fails when the schema has an
+enumeration it lacks.
+
 ## What is replaced
 
 An identifier is collected from three sources:

@@ -232,6 +232,12 @@ def badge(v):
 # an object printed as JSON) becomes text with its quotes escaped.
 def h: if type == "string" then . else tostring | gsub("\""; "&quot;") end;
 
+# The split of the unprotected namespaces reads the policy exclusions: when they could not
+# be computed the figures derived from them (excludedByPolicy, deliberatelyExcluded,
+# actionable) are null and the breakdown says NOT_ASSESSED.
+def bdNotAssessed:
+  ((.coverage.unprotectedBreakdown.status // "OK") == "NOT_ASSESSED");
+
 def licenseNodeConsumptionNotAssessed(nc):
   ((nc.status // "") == "NOT_ASSESSED") or ((nc.assessed // true) == false);
 
@@ -517,6 +523,10 @@ def bpFindings:
     ($bp[$e.key]) as $v |
     if $v == null then .
     elif $v == "NOT_ASSESSED" then .total += 1 | .notAssessed += 1
+    # N/A (no VM to protect, no VM restore point to judge) is not a finding: it stays in the
+    # total and lands in Passing, like the repository check that does not apply, and the
+    # terminal prints it [INFO], never [WARN].
+    elif $v == "N/A" then .total += 1
     else .total += 1
       | (bpSeverityOf($e.key; $v)) as $sev
       | if bpIsOk($v) then .
@@ -904,7 +914,9 @@ else "" end) + "
         <td>" + severityBadge("warning"; (.bestPractices.namespaceProtection // "N/A")) + "</td>
         <td>" + badge(.bestPractices.namespaceProtection // "N/A") +
           (if (.bestPractices.namespaceProtection // "N/A") != "NOT_ASSESSED" and .coverage.unprotectedNamespaces.count > 0 then
-            (if (.coverage.unprotectedBreakdown // null) != null then
+            (if bdNotAssessed then
+              " (" + (.coverage.unprotectedNamespaces.count | tostring) + " total, actionable not assessed)"
+            elif (.coverage.unprotectedBreakdown // null) != null then
               " (" + (.coverage.unprotectedBreakdown.actionable // 0 | tostring) + " actionable / " + (.coverage.unprotectedNamespaces.count | tostring) + " total)"
             else
               " (" + (.coverage.unprotectedNamespaces.count | tostring) + " gaps)"
@@ -962,8 +974,8 @@ else "" end) + "
       "
       <tr>
         <td><strong>Snapshot Retention (high)</strong></td>
-        <td class=\"sev-warning\">Warning</td>
-        <td>" + severityBadge("warning"; .bestPractices.snapshotRetentionHigh) + "</td>
+        <td class=\"sev-optional\">Info</td>
+        <td>" + severityBadge("optional"; .bestPractices.snapshotRetentionHigh) + "</td>
         <td>" + badge(.bestPractices.snapshotRetentionHigh) +
           (if (.retentionAnalysis.snapshotRetentionHigh.count // 0) > 0 then
             " (" + (.retentionAnalysis.snapshotRetentionHigh.count | tostring) + " policy/policies with snapshot retention >7)"
@@ -1420,7 +1432,9 @@ else "" end) + "
     elif .coverage.unprotectedNamespaces.count == 0 then
       "<div class=\"success-box\">\u2713 <strong>All application namespaces are protected</strong></div>"
     else
-      (if (.coverage.unprotectedBreakdown // null) != null then
+      (if bdNotAssessed then
+        "<div class=\"warning-box\">\u26a0 <strong>" + (.coverage.unprotectedNamespaces.count | tostring) + " unprotected namespace(s) detected</strong> &mdash; how many of them are deliberately excluded and how many are actionable is <strong>not assessed</strong>: " + ((.coverage.unprotectedBreakdown.reason // "the exclusions could not be computed") | h) + ". This is <em>not</em> &ldquo;0 deliberately excluded&rdquo;.</div>"
+      elif (.coverage.unprotectedBreakdown // null) != null then
         (.coverage.unprotectedBreakdown) as $b |
         (if ($b.actionable // 0) == 0 then
           # "all deliberately excluded" is only true when no namespace landed
@@ -1453,13 +1467,13 @@ else "" end) + "
       elif ((.namespaceProtectionStatus.neverBackedUp // null) != null and (.namespaceProtectionStatus.neverBackedUp != .coverage.unprotectedNamespaces.count)) then
         "<div class=\"info-box\"><strong>Note &mdash; two methods, two counts:</strong> this figure (" + (.coverage.unprotectedNamespaces.count | tostring) + ") is <em>selector-based</em> (namespaces not matched by any app policy). The Health/protection view counts <em>" + (.namespaceProtectionStatus.neverBackedUp | tostring) + " namespace(s) never actually backed up</em> &mdash; a namespace can be targeted by a policy selector yet still have no successful backup, which is why the two numbers differ.</div>"
       else "" end) +
-      (if (.coverage.unprotectedBreakdown // null) != null and ((.coverage.unprotectedBreakdown.actionable // 0) == 0) then
+      (if ((.coverage.unprotectedBreakdown // null) != null) and (bdNotAssessed | not) and ((.coverage.unprotectedBreakdown.actionable // 0) == 0) then
         ""
       else
         "<table>
-        <thead><tr><th>" + (if (.coverage.unprotectedBreakdown // null) != null then "Actionable Unprotected Namespaces" else "Unprotected Namespaces" end) + "</th></tr></thead>
+        <thead><tr><th>" + (if ((.coverage.unprotectedBreakdown // null) != null) and (bdNotAssessed | not) then "Actionable Unprotected Namespaces" else "Unprotected Namespaces" end) + "</th></tr></thead>
         <tbody>" +
-        (if (.coverage.unprotectedBreakdown // null) != null then
+        (if ((.coverage.unprotectedBreakdown // null) != null) and (bdNotAssessed | not) then
           ((.coverage.unprotectedBreakdown.actionableNamespaces // []) as $ans |
             ([$ans[:15][]? | "<tr><td>" + . + "</td></tr>"] | join(""))
             + (if ($ans | length) > 15 then "<tr><td><em>... and " + (($ans | length) - 15 | tostring) + " more</em></td></tr>" else "" end))
@@ -2585,7 +2599,7 @@ else "" end) + "
           <td>" + (if ((.namespace // "") == "") or (.namespace == "N/A") then "<em>\u2014</em>" else (.namespace | h) end) + "</td>
           <td>" + (if (.policy // "") == "" then "<em>\u2014</em>" else (.policy | h) end) + "</td>
           <td>" + (if (.timestamp // "") == "" then "\u2014" else (.timestamp | split("T")[0]) end) + "</td>
-          <td><code>" + ((.message // "") | .[0:400] | h) + (if ((.message // "") | length) > 400 then "\u2026" else "" end) + "</code></td>
+          <td><code>" + ((.message // "") | h) + (if (.messageCut // false) then "\u2026" else "" end) + "</code></td>
         </tr>"
      ] | join("")) +
      "</tbody></table>"
@@ -2747,8 +2761,11 @@ else "" end) + "
 # is not "no preset". Quiet when everything was read.
 + (if ((.policyPresets.status // "OK") != "OK") then
     "<div class=\"warning-box\">\u26a0 <strong>Policy presets: " + (.policyPresets.status | tostring)
-    + "</strong> &mdash; " + ((.policyPresets.count // 0) | tostring) + " listed, " + ((.policyPresets.unreadable // 0) | tostring) + " unreadable. "
-    + (if .policyPresets.status == "NOT_ASSESSED" then "The preset details could not be read; this is NOT &lsquo;no presets&rsquo;."
+    + "</strong> &mdash; "
+    + (if (.policyPresets.count // null) == null then ((.policyPresets.reason // "the list of policy presets could not be read") | h) + ". "
+       else ((.policyPresets.count // 0) | tostring) + " listed, " + ((.policyPresets.unreadable // 0) | tostring) + " unreadable. " end)
+    + (if (.policyPresets.status == "NOT_ASSESSED") and ((.policyPresets.count // null) == null) then "This is NOT &lsquo;no presets&rsquo;."
+       elif .policyPresets.status == "NOT_ASSESSED" then "The preset details could not be read; this is NOT &lsquo;no presets&rsquo;."
        else "The preset details are partial." end)
     + "</div>"
   else "" end)
@@ -3090,7 +3107,7 @@ else "" end) + "
        <table>
          <thead><tr><th>Policy</th><th>Selector kind</th><th>Targeted</th><th>Effective</th></tr></thead>
          <tbody>" +
-       ([.policyAnalysis.empty[]? |
+       ([.policyAnalysis.emptyPolicies[]? |
          "<tr>
             <td><strong>" + ((.displayName // .name) | h) + "</strong></td>
             <td><code>" + .selectorKind + "</code></td>
@@ -3124,7 +3141,7 @@ else "" end) + "
        <table>
          <thead><tr><th>Policy</th><th>Non-existing references</th></tr></thead>
          <tbody>" +
-       ([.policyAnalysis.withNonExistingNs[]? |
+       ([.policyAnalysis.policiesWithNonExistingReferences[]? |
          "<tr>
             <td><strong>" + .name + "</strong></td>
             <td>" + ([.nonExistingReferences[]? | "<code>" + . + "</code>"] | join(", ")) + "</td>
@@ -3756,12 +3773,23 @@ KDL_RENDER_JQ
 # file is never touched. The render therefore needs no per-field escaping; a field
 # added later is safe without anyone remembering to wrap it.
 cat > "$_jq_tmpdir/escape.jq" <<'KDL_ESCAPE_JQ'
+# A length or a cut is applied to the RAW text, before the escape: after it a quote
+# is 6 characters and the cut can land inside an entity (a&l...). The failed-action
+# message is cut to 400 characters here and flagged (messageCut); the render only
+# prints it. Any other cut or length on a report string belongs in this step too.
+def precut:
+  if (type == "object") and ((.failedActionsTop5 | type) == "object") and ((.failedActionsTop5.items | type) == "array") then
+    .failedActionsTop5.items |= map(
+      if (type == "object") and ((.message | type) == "string") and ((.message | length) > 400)
+      then .message |= .[0:400] | .messageCut = true
+      else . end)
+  else . end;
 def esc:
   if type == "string" then @html
   elif type == "array" then map(esc)
   elif type == "object" then with_entries(.key |= @html | .value |= esc)
   else . end;
-esc
+precut | esc
 KDL_ESCAPE_JQ
 if ! jq -c -f "$_jq_tmpdir/escape.jq" "$INPUT_JSON" > "$_jq_tmpdir/input.escaped.json"; then
   echo "ERROR: could not prepare the report for rendering (jq error)." >&2

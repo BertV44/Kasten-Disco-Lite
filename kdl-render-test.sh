@@ -313,5 +313,123 @@ has "failed namespace status, html" "$WORK/fl-nsp.html" "The per-namespace prote
 # the other sections of a failed run keep status OK
 if [ "$(jq -r '.policyAnalysis.status + .namespaceProtectionStatus.status' "$WORK/fl-pe.json")" = OKOK ]; then ok "a failure in one computation does not mark the others"; else bad "isolation of the statuses" "$(jq -c '[.policyAnalysis.status, .namespaceProtectionStatus.status]' "$WORK/fl-pe.json")"; fi
 
+#### D1: a failed-action message is cut on the raw text, never on the escaped one
+rep() { awk -v n="$2" -v s="$1" 'BEGIN { for (i = 0; i < n; i++) printf "%s", s }'; }
+_m301=$(rep '"' 301)
+_m500=$(rep 'a"' 250)
+for _fa in "fa1:$_m301" "fa2:$_m500"; do
+  jq -c --arg m "${_fa#*:}" '.failedActionsTop5 = {count: 1, items: [{kind: "BackupAction", namespace: "app", policy: "p", timestamp: "2026-01-01T00:00:00Z", message: $m}]}' "$BASE" > "$WORK/${_fa%%:*}.json"
+  html "${_fa%%:*}"
+done
+_q301=$(rep '&quot;' 301)
+has "html: a 301-character message of quotes is shown whole" "$WORK/fa1.html" "<code>${_q301}</code>"
+_a200=$(rep 'a&quot;' 200)
+has "html: a 500-character message is cut at 400 visible characters" "$WORK/fa2.html" "<code>${_a200}$(printf '\342\200\246')</code>"
+# no entity cut in the middle: every '&' of the cell opens a complete entity
+_cell=$(grep -o '<code>a&quot;[^<]*</code>' "$WORK/fa2.html" | head -n 1)
+_stray=$(printf '%s' "$_cell" | sed 's/&quot;//g' | grep -c '&')
+if [ "$_stray" = 0 ]; then ok "html: no entity cut in the middle (500-character message)"; else bad "html: a cut entity" "$_cell"; fi
+_cellv=$(printf '%s' "$_cell" | sed 's/<code>//; s/<\/code>//; s/&quot;/"/g')
+if [ "$(printf '%s' "$_cellv" | wc -c | tr -d ' ')" = 403 ]; then ok "html: 400 visible characters plus the 3-byte ellipsis"; else bad "html: visible length" "$(printf '%s' "$_cellv" | wc -c) bytes"; fi
+
+#### D4: the exclusions could not be computed: the figures derived from them are null, not a result
+# A NotIn value that is not a valid regular expression makes the exclusion computation fail; the
+# breakdown of the unprotected namespaces reads its result and must not print "0 excluded".
+eq() { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1" "expected $2, got $3"; fi; }
+mkdir -p "$WORK/cl-d4"
+jq '.items += [{"metadata": {"name": "bar-x", "labels": {"kubernetes.io/metadata.name": "bar-x"}}}]' "$WORK/cl/namespaces.json" > "$WORK/cl-d4/namespaces.json"
+cat > "$WORK/cl-d4/policies.json" <<'EOF'
+{"items": [
+ {"metadata": {"name": "p-excl", "namespace": "kasten-io"},
+  "spec": {"frequency": "@daily", "retention": {"daily": 7},
+           "selector": {"matchExpressions": [{"key": "k10.kasten.io/appNamespace", "operator": "In", "values": ["bar-*"]},
+                                             {"key": "k10.kasten.io/appNamespace", "operator": "NotIn", "values": ["("]}]},
+           "actions": [{"action": "backup"}]}}
+]}
+EOF
+KDL_CL="$WORK/cl-d4" PATH="$WORK/clbin:$PATH" sh "$KDL" kasten-io --json --output "$WORK/d4.json" > "$WORK/d4.out" 2> "$WORK/d4.err"
+if [ "$(jq -r '.k10Configuration.policyExclusions.status' "$WORK/d4.json" 2>/dev/null)" = NOT_ASSESSED ]; then
+  ok "D4: the invalid NotIn pattern makes the policy exclusions NOT_ASSESSED"
+  eq "D4: unprotectedBreakdown.status is NOT_ASSESSED" NOT_ASSESSED "$(jq -r '.coverage.unprotectedBreakdown.status' "$WORK/d4.json")"
+  eq "D4: excludedByPolicy, deliberatelyExcluded, actionable, actionableNamespaces are null" "null null null null" \
+     "$(jq -r '.coverage.unprotectedBreakdown | [.excludedByPolicy, .deliberatelyExcluded, .actionable, .actionableNamespaces] | map(tostring) | join(" ")' "$WORK/d4.json")"
+  eq "D4: the unprotected count itself is still published" "1" "$(jq -r '.coverage.unprotectedNamespaces.count' "$WORK/d4.json")"
+  txt d4; html d4
+  hasnt "D4: terminal never says 'N actionable of'" "$WORK/d4.txt" "actionable of"
+  hasnt "D4: terminal never prints a null actionable count" "$WORK/d4.txt" "Actionable: null"
+  has "D4: terminal says the split is not assessed" "$WORK/d4.txt" "Excluded and actionable: not assessed"
+  has "D4: terminal best practice line says actionable not assessed" "$WORK/d4.txt" "GAPS DETECTED (1 total, actionable not assessed)"
+  hasnt "D4: html never says 0 deliberately excluded" "$WORK/d4.html" "0 deliberately excluded"
+  hasnt "D4: html never says 0 actionable" "$WORK/d4.html" "0 actionable"
+  has "D4: html says the split is not assessed" "$WORK/d4.html" "is <strong>not assessed</strong>"
+  has "D4: html table row says actionable not assessed" "$WORK/d4.html" "actionable not assessed"
+else
+  bad "D4: the invalid NotIn pattern did not make the exclusions NOT_ASSESSED" "$(jq -r '.k10Configuration.policyExclusions.status' "$WORK/d4.json" 2>&1 | head -c 100); see $WORK/d4.err"
+fi
+
+#### D5: the HTML tables read the keys the JSON publishes
+mutate d5 '.policyAnalysis.emptyPolicies = [{name: "pol-empty-x", displayName: "pol-empty-x", namespace: "kasten-io", selectorKind: "matchNames", targetedCount: 1, effectiveCount: 0, nonExistingReferences: ["gone-ns"]}]
+  | .policyAnalysis.policiesWithNonExistingReferences = [{name: "pol-dead-y", nonExistingReferences: ["gone-ns-2"]}]
+  | .policyAnalysis.summary.emptyCount = 1 | .policyAnalysis.summary.withNonExistingNsCount = 1'
+html d5
+has "D5: the empty-policies table has its row" "$WORK/d5.html" "<td><strong>pol-empty-x</strong></td>"
+has "D5: the non-existing-references table has its row" "$WORK/d5.html" "<td><strong>pol-dead-y</strong></td>"
+has "D5: ... with the reference" "$WORK/d5.html" "<code>gone-ns-2</code>"
+
+#### D6: the hero counts what the terminal prints; N/A is not a finding
+bpcount() { # NAME -> "heroWarn heroCrit terminalWarn terminalFail"
+  _hw=$(sed -n 's/.*<div class="finding warn"><span class="n">\([0-9]*\)<\/span>.*/\1/p' "$WORK/$1.html" | head -n 1)
+  _hc=$(sed -n 's/.*<div class="finding crit"><span class="n">\([0-9]*\)<\/span>.*/\1/p' "$WORK/$1.html" | head -n 1)
+  _tw=$(awk '/Best Practices Compliance/ {p=1} /Discovery completed/ {p=0} p && /^  \[WARN\]/' "$WORK/$1.txt" | wc -l | tr -d ' ')
+  _tc=$(awk '/Best Practices Compliance/ {p=1} /Discovery completed/ {p=0} p && /^  \[FAIL\]/' "$WORK/$1.txt" | wc -l | tr -d ' ')
+  echo "$_hw $_hc $_tw $_tc"
+}
+html bp0
+_bc=$(bpcount bp0)
+if [ "$(echo "$_bc" | awk '{ print ($1 == $3 && $2 == $4) ? "same" : "differ" }')" = same ]; then ok "D6: hero Warnings and Critical equal the [WARN] and [FAIL] lines ($_bc)"; else bad "D6: hero and terminal count differently" "hero warn/crit, terminal warn/fail: $_bc"; fi
+mutate d6 '.bestPractices.vmProtection = "N/A" | .bestPractices.vmSnapshotConsistency = "N/A"'
+html d6; txt d6
+_bc=$(bpcount d6)
+if [ "$(echo "$_bc" | awk '{ print ($1 == $3 && $2 == $4) ? "same" : "differ" }')" = same ]; then ok "D6: two N/A checks: hero and terminal agree ($_bc)"; else bad "D6: two N/A checks counted as warnings" "hero warn/crit, terminal warn/fail: $_bc"; fi
+_nvm=$(awk '/Best Practices Compliance/ {p=1} p && /^  \[INFO\] +VM/ {n++} END {print n+0}' "$WORK/d6.txt")
+if [ "$_nvm" = 2 ]; then ok "D6: the terminal prints the two N/A VM checks as [INFO]"; else bad "D6: terminal level of the N/A VM checks" "$_nvm [INFO] lines"; fi
+
+#### D8: an unreadable preset has no name, and the report says null
+mutate d8 '.policyPresets = {count: 1, status: "PARTIAL", unreadable: 1, reason: null, items: [{name: null, frequency: null, retention: null, exports: [], unreadable: true}]}'
+txt d8; html d8
+has "D8: the terminal says the preset has no name, not null" "$WORK/d8.txt" "(unreadable preset, no name)"
+hasnt "D8: the terminal never prints '- null'" "$WORK/d8.txt" "- null"
+
+#### D9: a pod without a phase
+mutate d9 '.k10Resources.pods = [{name: "pod-nophase", status: null, containers: []}] | .k10Resources.summary.totalPods = 1'
+txt d9
+has "D9: a pod with no phase prints [unknown]" "$WORK/d9.txt" "- pod-nophase [unknown]"
+hasnt "D9: never [null]" "$WORK/d9.txt" "[null]"
+# the NOT_ASSESSED reason the shared fallback publishes carries no nested parentheses
+mutate d9b '.policyAnalysis += {status: "NOT_ASSESSED", reason: "the computation failed with a jq error; the values published here are placeholders, not a measurement"}'
+txt d9b
+if grep -q 'could not be computed (.*(.*)' "$WORK/d9b.txt"; then bad "D9: nested parentheses in the NOT_ASSESSED line" "$(grep 'could not be computed' "$WORK/d9b.txt")"; else ok "D9: no nested parentheses in the NOT_ASSESSED line"; fi
+
+#### D10: no text of a best-practice line contradicts its level
+# 'optional' is only ever written on an [INFO] line, in the terminal; the severity cell of the
+# HTML row is the catalog's level for every check
+txt bp0
+_opt=$(awk '/Best Practices Compliance/ {p=1} /Discovery completed/ {p=0} p && /optional/ && !/^  \[INFO\]/' "$WORK/bp0.txt" | head -n 3)
+if [ -z "$_opt" ]; then ok "D10: 'optional' appears only on [INFO] lines"; else bad "D10: 'optional' on a [WARN] or [FAIL] line" "$_opt"; fi
+has "D10: the Namespace Protection line carries the HTML's wording" "$WORK/bp0.txt" "GAPS DETECTED ("
+_sevbad=""
+for pair in 'Disaster Recovery:disasterRecovery' 'Authentication:authentication' 'Immutability:immutability' 'KMS Encryption:encryption' \
+            'Namespace Protection:namespaceProtection' 'Resource Limits:resourceLimits' 'Policy Presets:policyPresets' 'Monitoring:monitoring' \
+            'Audit Logging:auditLogging' 'Snapshot Retention (high):snapshotRetentionHigh' 'Fast Local Recovery:snapshotRetentionZero' \
+            'Export Retention:exportRetentionExplicit' 'Cluster-scoped Resources:clusterScopedResources' 'Export Coverage:policiesWithoutExport' \
+            'K10 Infrastructure Volumes:k10InfraVolumeAccessMode' 'Residual Snapshots:residualSnapshots'; do
+  _row=${pair%%:*}; _key=${pair#*:}
+  _want=$(jq -r --arg k "$_key" '.bestPracticesCatalog[] | select(.key == $k) | .severity' "$WORK/bp0.json")
+  case "$_want" in crit) _cls=sev-critical ;; warn) _cls=sev-warning ;; *) _cls=sev-optional ;; esac
+  _got=$(grep -F -A1 "<td><strong>$_row</strong></td>" "$WORK/bp0.html" | sed -n 's/.*<td class="\(sev-[a-z]*\)">.*/\1/p' | head -n 1)
+  if [ "$_got" != "$_cls" ]; then _sevbad="$_sevbad [$_row: $_got, catalog $_want]"; fi
+done
+if [ -z "$_sevbad" ]; then ok "D10: the severity cell of every HTML row is the catalog's level"; else bad "D10: severity cell differs from the catalog" "$_sevbad"; fi
+
 printf '\nPASS=%s FAIL=%s\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

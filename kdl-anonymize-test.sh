@@ -423,6 +423,62 @@ eq "license customers are customer-NNNNNN" 4 "$(jq '[.license.licenses[].custome
 has "in prose, the pseudonym replaces the name and the sentence goes on" "customer customer-" "$(jq -r '.coverage.note' "$WORK/edge.out")"
 has "a longer unrelated word is left alone (Acme Incorporated)" "Acme Incorporated" "$(jq -r '.coverage.note' "$WORK/edge.out")"
 eq "the vbr repository name is replaced" 1 "$(jq '[.profiles.items[0].vbrRepoName | select(test("^vbrrepo-[0-9]{6}$"))] | length' "$WORK/edge.out")"
+echo "== a name equal to a value of KDL's own vocabulary (enumerations, statuses, notes) =="
+# A profile called S3, Azure, GCS, NFS, error or OK is legitimate. The enumeration at a position
+# that is not an identifier (backend: "S3", statusLevel: "error", status: "OK") is not a leak, and
+# a constant text of KDL (labelNote: "colour: error, warn, info or ok") is not rewritten for it.
+cat > "$WORK/en.json" <<'EOF'
+{
+  "kdlVersion": "2.8.0",
+  "profiles": {"count": 6, "items": [
+    {"name": "S3", "profileType": "location", "backend": "S3", "locationType": "ObjectStore", "region": "us-east-1"},
+    {"name": "Azure", "profileType": "location", "backend": "Azure", "locationType": "ObjectStore"},
+    {"name": "GCS", "profileType": "location", "backend": "GCS", "locationType": "ObjectStore"},
+    {"name": "NFS", "profileType": "location", "backend": "NFS", "locationType": "FileStore"},
+    {"name": "error", "profileType": "location", "backend": "S3", "locationType": "ObjectStore"},
+    {"name": "OK", "profileType": "location", "backend": "S3", "locationType": "ObjectStore"},
+    {"name": "warn", "profileType": "location", "backend": "S3", "locationType": "ObjectStore"},
+    {"name": "info", "profileType": "location", "backend": "S3", "locationType": "ObjectStore"},
+    {"name": "status", "profileType": "location", "backend": "S3", "locationType": "ObjectStore"}]},
+  "profileValidation": {"total": 2, "items": [{"name": "error", "state": "Failed", "error": null}, {"name": "OK", "state": "Success", "error": null}]},
+  "k10Configuration": {"dashboardAccess": {"method": "Route"}, "security": {"encryption": {"provider": "none"}}},
+  "storageRepositories": {"items": [{"name": "kopia-volumedata-repository-aaaaaaaaaa", "profile": "S3", "status": "OK", "statusLevel": "error"},
+                                    {"name": "kopia-volumedata-repository-bbbbbbbbbb", "profile": "error", "status": "FAILING", "statusLevel": "warn"}],
+    "labelNote": "statusLabel is the status every output prints for a repository, and statusLevel its colour: error, warn, info or ok. The kinds are S3, Azure, GCS and NFS. Read protection.status first; the time comes from status.details.modifiedTime."}
+}
+EOF
+rc=0; anon "$WORK/en.json" "$WORK/en.out" "salt-en" || rc=$?
+eq "profiles named after an enumeration value: the report is written (exit 0)" 0 "$rc"
+if [ "$rc" = 0 ]; then
+  eq "the profile name S3 is pseudonymized at the name position" 1 "$(jq '[.profiles.items[0].name | select(test("^profile-[0-9]{6}$"))] | length' "$WORK/en.out")"
+  eq "the profile names Azure, GCS, NFS, error, OK, warn, info, status are pseudonymized" 8 "$(jq '[.profiles.items[1:][].name | select(test("^profile-[0-9]{6}$"))] | length' "$WORK/en.out")"
+  eq "the backend stays S3 / Azure / GCS / NFS" "S3 Azure GCS NFS S3 S3" "$(jq -r '[.profiles.items[].backend] | join(" ")' "$WORK/en.out")"
+  eq "the status and the level stay as they were" "OK error FAILING warn" "$(jq -r '[.storageRepositories.items[] | .status, .statusLevel] | join(" ")' "$WORK/en.out")"
+  eq "the validation state is untouched" "Failed Success" "$(jq -r '[.profileValidation.items[].state] | join(" ")' "$WORK/en.out")"
+  eq "the constant note of KDL is not rewritten for a name equal to one of its words" \
+     "$(jq -r '.storageRepositories.labelNote' "$WORK/en.json")" "$(jq -r '.storageRepositories.labelNote' "$WORK/en.out")"
+  eq "a repository's profile reference follows the pseudonym" "$(jq -r '.profiles.items[0].name' "$WORK/en.out")" "$(jq -r '.storageRepositories.items[0].profile' "$WORK/en.out")"
+fi
+# the guard still catches a real leak
+cat > "$WORK/en2.json" <<'EOF'
+{"kdlVersion": "2.8.0", "profiles": {"items": [{"name": "acme-s3-prod", "backend": "S3"}]},
+ "somethingAddedLater": {"tracked": "acme-s3-prod"}}
+EOF
+rc=0; anon "$WORK/en2.json" "$WORK/en2.out" "salt-en" || rc=$?
+eq "a real leak (not an enumeration) is still refused" 1 "$rc"
+# every string enumeration of the schema is in the guard's list (kept by hand in KDL.sh, between
+# the ENUMV-BEGIN and ENUMV-END markers)
+if [ -f "$SELF_DIR/kdl-report.schema.json" ]; then
+  jq -r '.. | objects | select(has("enum")) | .enum[] | select(type == "string") | select(. != "")' "$SELF_DIR/kdl-report.schema.json" | sort -u > "$WORK/schema.enums"
+  awk '/^# ENUMV-BEGIN/ {p=1; next} /^# ENUMV-END/ {p=0} p' "$KDL" > "$WORK/enumv.txt"
+  _miss=""
+  while IFS= read -r _e; do
+    case "$_e" in class-NNNN*) continue ;; esac
+    if ! grep -q -F -- "\"$_e\"" "$WORK/enumv.txt"; then _miss="$_miss $_e"; fi
+  done < "$WORK/schema.enums"
+  if [ -z "$_miss" ]; then ok "every string enumeration of the schema is in the leak guard's list"; else bad "enumerations missing from ENUMV" "none" "$_miss"; fi
+fi
+
 
 echo "== kdl-diff between two anonymizations with different salts =="
 # The same report, anonymized with two salts: every name differs, no number does. Every line

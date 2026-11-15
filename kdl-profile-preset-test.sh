@@ -73,7 +73,12 @@ for a in "$@"; do
     api-resources) exit 0 ;;
     can-i) printf 'yes\n'; exit 0 ;;
     profiles.config.kio.kasten.io) cat "$KDL_FX/profiles.json"; exit 0 ;;
-    policypresets.config.kio.kasten.io) cat "$KDL_FX/presets.json"; exit 0 ;;
+    policypresets.config.kio.kasten.io)
+      case "${KDL_PRESETS_MODE:-ok}" in
+        forbidden) echo 'Error from server (Forbidden): policypresets.config.kio.kasten.io is forbidden: User "kdl" cannot list resource "policypresets"' >&2; exit 1 ;;
+        garbage) echo 'upstream connect error or disconnect/reset before headers'; exit 0 ;;
+      esac
+      cat "$KDL_FX/presets.json"; exit 0 ;;
   esac
 done
 printf '%s\n' '{"items":[]}'
@@ -133,12 +138,32 @@ has "terminal: second export" "Export to loc-b: @weekly (retention weekly=5)" "$
 has "terminal: table retention summarised" "table=<1 entries>" "$T"
 has "terminal: empty preset says not set" "Frequency: not set" "$T"
 
+echo "PolicyPreset read refused, or not JSON: NOT_ASSESSED, never 'no presets'"
+for mode in forbidden garbage; do
+  KDL_PRESETS_MODE=$mode run "$REPO/KDL.sh" "pp-$mode"
+  sh "$REPO/kdl-json-to-html.sh" "$WORK/pp-$mode.json" "$WORK/pp-$mode.html" > "$WORK/pp-$mode.html.log" 2>&1 || true
+  J2=$WORK/pp-$mode.json; T2=$(cat "$WORK/pp-$mode.txt"); H2=$(cat "$WORK/pp-$mode.html")
+  eq "$mode: policyPresets.status is NOT_ASSESSED with a reason" "NOT_ASSESSED true" "$(jq -r '"\(.policyPresets.status) \((.policyPresets.reason // "") | length > 0)"' "$J2")"
+  eq "$mode: the count is null, not a zero" "null" "$(jq -c '.policyPresets.count' "$J2")"
+  eq "$mode: bestPractices.policyPresets is NOT_ASSESSED, not NOT_USED" "NOT_ASSESSED" "$(jq -r '.bestPractices.policyPresets' "$J2")"
+  eq "$mode: rbacLimited names the read" "true" "$(jq -r '[.rbacLimited.denied[] | select(test("policypresets"))] | length > 0' "$J2")"
+  has "$mode: terminal says not assessed" "Presets: NOT ASSESSED" "$T2"
+  has "$mode: terminal says it is not 'no presets'" "this is NOT 'no presets'" "$T2"
+  has "$mode: terminal best practice line is not assessed" "Policy Presets:       NOT ASSESSED" "$T2"
+  if printf '%s' "$T2" | grep -q -F 'Not used (optional - standardizes SLAs)'; then bad "$mode: terminal never says Not used" "no 'Not used'" "found"; else ok "$mode: terminal never says Not used"; fi
+  has "$mode: html says the presets are not assessed" "Policy presets: NOT_ASSESSED" "$H2"
+  has "$mode: html best practice row is not assessed" "Not assessed" "$H2"
+  if jq -e . "$J2" >/dev/null 2>&1; then ok "$mode: the report is still valid JSON"; else bad "$mode: valid JSON" "valid" "invalid"; fi
+done
+
 # ---------------------------------------------------------------- old script --
 echo "Old script (proves the fixtures expose the bugs)"
 if [ -f "$KDL_OLD" ]; then
   run "$KDL_OLD" old
   eq "old: profile summary lost (items [])" "0 0" "$(jq -r '"\(.profileValidation.items | length) \(.profileValidation.failedCount)"' "$WORK/old.json")"
   eq "old: preset frequency unread (null for the new layout)" "null" "$(jq -r '.policyPresets.items[] | select(.name=="pre-new") | .frequency' "$WORK/old.json")"
+  KDL_PRESETS_MODE=forbidden run "$KDL_OLD" old-forbidden
+  eq "old: a refused list reads NOT_USED with a count of 0 (no status key at all)" "null NOT_USED 0" "$(jq -r '"\(.policyPresets.status) \(.bestPractices.policyPresets) \(.policyPresets.count)"' "$WORK/old-forbidden.json")"
 else
   printf '  [SKIP] old script not found (%s)\n' "$KDL_OLD"
 fi

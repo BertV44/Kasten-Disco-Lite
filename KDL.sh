@@ -1449,7 +1449,11 @@ $CLI get restorepoints.apps.kio.kasten.io -A -o json > "$TEMP_DIR/restorepoints_
 # application ones. Same marker-file rule: a refused read is not an empty one.
 ( $CLI get clusterrestorepoints.apps.kio.kasten.io -o json > "$TEMP_DIR/crp_raw.json" 2>/dev/null \
     && : > "$TEMP_DIR/crp_read.ok" ) &
-$CLI -n "$NAMESPACE" get policypresets.config.kio.kasten.io -o json > "$TEMP_DIR/presets_raw.json" 2>/dev/null &
+# Policy presets: the exit status is recorded in a marker file, like the policy and
+# RestorePointContent reads. A refused list and an empty one are otherwise both an
+# empty file, and "no presets" would be reported for a read that never happened.
+( $CLI -n "$NAMESPACE" get policypresets.config.kio.kasten.io -o json > "$TEMP_DIR/presets_raw.json" 2>/dev/null \
+    && : > "$TEMP_DIR/presets_read.ok" ) &
 $CLI -n "$NAMESPACE" get transformsets.config.kio.kasten.io -o json > "$TEMP_DIR/transformsets_raw.json" 2>/dev/null &
 $CLI -n "$NAMESPACE" get reports.reporting.kio.kasten.io -o json > "$TEMP_DIR/reports_raw.json" 2>/dev/null &
 $CLI get namespaces -o json > "$TEMP_DIR/namespaces_raw.json" 2>/dev/null &
@@ -4605,6 +4609,25 @@ debug "RestorePoints top 5 namespaces collected"
 ### -------------------------
 PRESETS_JSON=$(safe_json "$(cat "$TEMP_DIR/presets_raw.json" 2>/dev/null)")
 PRESET_COUNT=$(safe_int "$(_ep "$PRESETS_JSON" | jq '.items | length // 0')")
+# A list that was refused, or that did not return a JSON list, is not "no presets":
+# the section and the best practice are NOT_ASSESSED with a reason, and the denied
+# read joins rbacLimited (the leading ';' is the documented RBAC_MISSING format).
+PRESETS_READ_OK=true
+PRESETS_READ_REASON=""
+if [ ! -f "$TEMP_DIR/presets_read.ok" ]; then
+  PRESETS_READ_OK=false
+  PRESETS_READ_REASON="the list of policy presets was refused or failed, so the presets in use are unknown"
+elif ! jq -e '(.items | type) == "array"' "$TEMP_DIR/presets_raw.json" >/dev/null 2>&1; then
+  PRESETS_READ_OK=false
+  PRESETS_READ_REASON="the list of policy presets did not return a JSON list, so the presets in use are unknown"
+fi
+if [ "$PRESETS_READ_OK" = false ]; then
+  PRESET_COUNT=0
+  RBAC_MISSING="$RBAC_MISSING;list policypresets (policy presets)"
+  RBAC_LIMITED_JSON=$(printf '%s' "$RBAC_MISSING" | jq -R -c 'split(";") | map(select(length>0)) | {any: (length>0), denied: .}' 2>/dev/null) || RBAC_LIMITED_JSON='{"any":false,"denied":[]}'
+  [ -n "$RBAC_LIMITED_JSON" ] || RBAC_LIMITED_JSON='{"any":false,"denied":[]}'
+  warn "Policy presets: $PRESETS_READ_REASON. The presets and their best practice are not assessed."
+fi
 
 debug "PolicyPresets: $PRESET_COUNT"
 
@@ -5982,11 +6005,13 @@ UNPROTECTED_BREAKDOWN_JSON=$(jq -cn \
   }
   ' 2>/dev/null) || {
     _jq_fail "unprotected breakdown"
+    BRK_STATUS=NOT_ASSESSED
     # Fail safe toward "everything actionable" (pre-fix behaviour) rather than
     # toward "everything excluded" — an error here must never hide real gaps.
     UNPROTECTED_BREAKDOWN_JSON="{\"total\":${UNPROTECTED_COUNT:-0},\"excludedByHelm\":0,\"excludedByPolicy\":0,\"deliberatelyExcluded\":0,\"backedUpDespiteSelector\":0,\"backedUpDespiteSelectorNamespaces\":[],\"actionable\":${UNPROTECTED_COUNT:-0},\"actionableNamespaces\":${UNPROTECTED_NS_JSON:-[]}}"
   }
 if ! _ep "$UNPROTECTED_BREAKDOWN_JSON" | jq -e '.' >/dev/null 2>&1; then
+  BRK_STATUS=NOT_ASSESSED
   UNPROTECTED_BREAKDOWN_JSON="{\"total\":${UNPROTECTED_COUNT:-0},\"excludedByHelm\":0,\"excludedByPolicy\":0,\"deliberatelyExcluded\":0,\"backedUpDespiteSelector\":0,\"backedUpDespiteSelectorNamespaces\":[],\"actionable\":${UNPROTECTED_COUNT:-0},\"actionableNamespaces\":${UNPROTECTED_NS_JSON:-[]}}"
 fi
 
@@ -6323,7 +6348,9 @@ else
 fi
 
 # PolicyPresets Assessment
-if [ "$PRESET_COUNT" -gt 0 ]; then
+if [ "$PRESETS_READ_OK" = false ]; then
+  BP_PRESETS_STATUS="NOT_ASSESSED"
+elif [ "$PRESET_COUNT" -gt 0 ]; then
   BP_PRESETS_STATUS="IN_USE"
 else
   BP_PRESETS_STATUS="NOT_USED"
@@ -6949,24 +6976,13 @@ jq -e 'type == "object" or type == "null"' "$TEMP_DIR/sr_ns_uids.json" >/dev/nul
   || printf 'null\n' > "$TEMP_DIR/sr_ns_uids.json"
 
 
-# Query details endpoint for each repository and build maintenance info.
-#
-# One repository per call -- /details is a subresource, so there is no list
-# form to batch. At ~1.3s per call this was the single most expensive thing
-# KDL does: 210s of a 386s run on a 162-repository cluster, and it grows
-# linearly, so the biggest estates wait the longest. The calls are independent
-# and read-only, so they fan out.
-#
-# A shell FUNCTION rather than a worker script piped through `xargs -P`: the
-# jq program stays exactly where it was and is inherited by the background
-# subshells, so nothing had to be re-quoted or written to a temp file, and
-# `xargs -P` is not POSIX (it is a widely-implemented extension, but this
-# script is strict POSIX by house rule).
-_sr_fetch_details() {
-      $CLI get --raw "/apis/repositories.kio.kasten.io/v1alpha1/namespaces/${NAMESPACE}/storagerepositories/${1}/details" 2>/dev/null \
-        | jq -c --argjson profileLocs "$STORAGE_REPO_PROFILE_LOCS" \
-                --slurpfile nsUidsF "$TEMP_DIR/sr_ns_uids.json" '
-        # RFC3339Nano tolerance: status.details.kopiaMeta is Kopia'"'"'s own struct
+# The /details program is ~65 KB: it goes to a file and is read with `jq -f`, never passed as an
+# argument (Linux caps ONE argument at 131072 bytes, macOS does not, so the failure would
+# only ever show on a user's Linux host; check-argsize.sh measures what is left). The
+# file exists before the first call, so the background subshells below read it like any
+# other path of $TEMP_DIR.
+cat > "$TEMP_DIR/sr_details.jq" <<'KDL_SR_DETAILS_JQ'
+        # RFC3339Nano tolerance: status.details.kopiaMeta is Kopia's own struct
         # passed through, not a metav1.Time, so Go emits fractional seconds
         # whenever they are non-zero - per cluster, not per edge case. Without
         # this, strptime errors inside the object constructor and jq emits
@@ -7971,7 +7987,25 @@ _sr_fetch_details() {
             else "none" end
           )
         }
-      ' 2>/dev/null
+KDL_SR_DETAILS_JQ
+
+# Query details endpoint for each repository and build maintenance info.
+#
+# One repository per call -- /details is a subresource, so there is no list
+# form to batch. At ~1.3s per call this was the single most expensive thing
+# KDL does: 210s of a 386s run on a 162-repository cluster, and it grows
+# linearly, so the biggest estates wait the longest. The calls are independent
+# and read-only, so they fan out.
+#
+# A shell FUNCTION rather than a worker script piped through `xargs -P`: the
+# function and the program file ($TEMP_DIR/sr_details.jq) are inherited by the
+# background subshells, and `xargs -P` is not POSIX (it is a widely-implemented
+# extension, but this script is strict POSIX by house rule).
+_sr_fetch_details() {
+      $CLI get --raw "/apis/repositories.kio.kasten.io/v1alpha1/namespaces/${NAMESPACE}/storagerepositories/${1}/details" 2>/dev/null \
+        | jq -c --argjson profileLocs "$STORAGE_REPO_PROFILE_LOCS" \
+                --slurpfile nsUidsF "$TEMP_DIR/sr_ns_uids.json" \
+                -f "$TEMP_DIR/sr_details.jq" 2>/dev/null
 }
 
 # Fan-out width. Measured on a 162-repository cluster: 210s sequential, 21s at
@@ -10894,12 +10928,60 @@ set(["kdlVersion","kastenVersion","kubernetesVersion","version","detectedMajorMi
 # "monitoring" must not turn the check key "monitoring" into a pseudonym).
 set(["bestPracticesCatalog","severityGateRules","schedulerStateRules"]) as $STRUCTKEYS |
 
+# The values KDL publishes at positions that are not identifiers: every string of an
+# enumeration of kdl-report.schema.json, plus the values it passes through from the
+# cluster at a free-string key (backend, locationType, an action state). A profile
+# called S3, Azure, NFS, error or OK is legitimate; the enumeration at its own key
+# (backend: "S3", statusLevel: "error") is not a leak, and a constant text of KDL
+# ("colour: error, warn, info or ok") is not rewritten for such a name. Kept by hand:
+# kdl-anonymize-test.sh fails when the schema has an enumeration this list lacks.
+# ENUMV-BEGIN
+set([
+    "A", "absent", "actionName", "active", "AKS", "all-namespaces", "appScoped",
+    "attempts-evicted", "AWS KMS", "Azure", "Azure Key Vault", "B", "BackupAction",
+    "Basic Auth", "blocked", "BLOCKED_DR_OWNERSHIP", "both", "Bound", "byLabel", "byRef",
+    "byRef+byLabel", "C", "Cancelled", "catchall", "cksum", "clock-skew", "cluster",
+    "cluster-wide", "ClusterIP", "ClusterRestorePoint", "COMPLETE", "Complete", "CONFIGURED",
+    "CONFIGURED_INCOMPLETE", "CONFIGURED_NOT_HEALTHY", "count-zero", "crit", "csi",
+    "csidriver-api", "D", "deleted", "DISABLED", "DISABLED_BY_CONFIG", "dr-ownership-block",
+    "DRIFT", "dropped", "EKS", "ENABLED", "enabled", "ENTERPRISE", "ERROR", "error",
+    "EXCEEDED", "EXCEEDS_PAID", "EXPIRED", "expiring", "export", "ExportAction",
+    "External Gateway", "F", "Failed", "FAILING", "Failing", "FAILING_INACTIVE",
+    "FAILING_STALE", "FileStore", "GAPS_DETECTED", "GCS", "GKE", "Harvester",
+    "HashiCorp Vault", "Healthy", "helm", "helm-cli", "helm-release",
+    "helm-release+known-name", "helm-secret", "IDLE", "import", "IN_USE", "index-garbage",
+    "info", "infrastructure", "Ingress", "inTree", "k10-only", "K3s", "known-name",
+    "Kubernetes", "KubeVirt", "label", "LDAP", "live", "location", "maintenance",
+    "maintenance-feature-off", "maintenance-off", "matchExpressions", "matchLabels",
+    "matchLabels+matchExpressions", "matchNames", "matchNames+matchExpressions",
+    "matchNames+matchLabels", "matchNames+matchLabels+matchExpressions", "mostly-garbage",
+    "N/A", "name-heuristic", "namespace", "namespace-deleted", "namespace-recreated",
+    "namespace-scoped", "namespaces", "never-processed", "never-written", "NEVER_RAN", "NFS",
+    "no-longer-exports", "no-restore-points", "no-retainer", "NO_PAID_LICENSE", "None", "none",
+    "NOT_ASSESSED", "NOT_CONFIGURED", "NOT_ENABLED", "NOT_FOUND", "NOT_USED", "ObjectStore",
+    "OIDC", "OK", "ok", "OpenShift", "OpenShift OAuth", "OpenShift Virtualization", "openssl",
+    "other", "OVERDUE", "parked", "PARTIAL", "paused", "Pending", "per-namespace",
+    "policy-deleted", "policy-stopped-exporting", "PRESENT", "primary", "principle",
+    "probe_refused", "procedure", "profile-deleted", "profile-unreachable", "projects",
+    "pure-garbage", "quiet", "Rancher/RKE", "random", "read-only", "READ_ONLY", "Ready",
+    "recreated", "reports", "RestoreAction", "RestorePoint", "RestorePointContent", "retained",
+    "retained-uncounted", "Route", "Running", "running", "S3", "scan", "scans-only",
+    "scheduled", "schema_absent", "schema_confirmed", "secondary", "sha256sum", "shasum",
+    "Skipped", "skipped", "SMB", "STALE", "STARTER", "state", "Success", "supplied",
+    "SUSE Virtualization (Harvester)", "tasks", "Token", "TRIAL", "Unbound", "undated",
+    "Undetermined", "undetermined", "Unhealthy", "UNKNOWN", "unknown", "UNPARSEABLE",
+    "unrecognised", "unverified", "upgrade", "VALID", "value-dependent", "VBR", "Veeam",
+    "VeeamVault", "VeeamVaultAWS", "VeeamVaultAzure", "virtualMachine", "vm", "vm+namespace",
+    "WARN", "warn", "written"
+]) as $ENUMV |
+# ENUMV-END
+
 # Words KDL itself writes in its fixed texts and enumerations. In free text, a
 # customer name equal to one of them is replaced only where it is used as a name
 # (inside a dashed token, quoted, around a "/", or after namespace/policy/profile/...), never as a bare
 # word ("monitoring is not configured"). The keys of the report are added at run
 # time. Not used at identifier positions: there the value IS the identifier.
-set(["all","none","null","true","false","N/A","n/a","unknown","namespace","namespaces",
+(set(["all","none","null","true","false","N/A","n/a","unknown","namespace","namespaces",
      "cluster","backup","backups","export","exports","import","imports","restore",
      "snapshot","snapshots","local","enabled","disabled","paused","active","system",
      "default","policy","policies","profile","profiles","status","state","name","items",
@@ -10911,7 +10993,7 @@ set(["all","none","null","true","false","N/A","n/a","unknown","namespace","names
      "pending","stale","orphaned","residual","expired","expiring","bound","unbound",
      "manual","protected","unprotected","scheduler","maintenance","disaster","recovery",
      "frontend","gateway","server","manager","auth","jobs","executor","metering",
-     "Route","Ingress","LoadBalancer","NodePort","ClusterIP","HOST","UUID","IP"]) as $VOC |
+     "Route","Ingress","LoadBalancer","NodePort","ClusterIP","HOST","UUID","IP"]) + $ENUMV) as $VOC |
 
 # Built-in Kubernetes / OpenShift cluster roles: never customer names.
 set(["cluster-admin","admin","edit","view","basic-user","cluster-reader","cluster-status",
@@ -11395,19 +11477,29 @@ KDL_ANON_ASSIGN_EOF
         | ($L | length) as $n
         | def jb($i): ($i >= 2) and ($L[$i - 1][1] | test("^[-_.]$"));
           def ja($j): ($j + 1 < $n) and ($L[$j][1] | test("^[-_.]$"));
+          # Last run of the name-like token that starts at run $j (runs joined by a
+          # single "-", "_" or "."); a standard name is copied whole so that an
+          # identifier inside it (openshift-monitoring) is never rewritten.
+          def tend($j):
+            if ($j + 2 < $n) and ($L[$j + 1][1] | test("^[-_.]$")) then tend($j + 2) else $j end;
+          def tstart($j):
+            if ($j >= 2) and ($L[$j - 1][1] | test("^[-_.]$")) and $L[$j - 2][0] then tstart($j - 2) else $j end;
+          # A dotted path of the report's own field names (status.details.modifiedTime,
+          # protection.status) is KDL's text, not a use of a name: a customer called
+          # "status" does not rename the field.
+          def fpath($i; $k):
+            ([range(tstart($i); tend($i + $k - 1) + 1) | $L[.]]) as $rs
+            | (($rs | length) > 1)
+              and ($rs | map(select(.[0] | not) | .[1]) | all(. == "."))
+              and ($rs | map(select(.[0]) | .[1]) | all(($RK[.] == true) or ($VOC[.] == true)));
           def vname($i; $k):
-            jb($i) or ja($i + $k)
+            ((jb($i) or ja($i + $k)) and (fpath($i; $k) | not))
             or (($i >= 1) and ($L[$i - 1][0] | not) and ($L[$i - 1][1] | test("[\"'`/]$")))
             or ((($i + $k) < $n) and ($L[$i + $k][0] | not) and ($L[$i + $k][1] | test("^[\"'`/]")))
             or (($i >= 2) and ($L[$i - 1][1] == " ") and $L[$i - 2][0]
                 and ($KINDW[($L[$i - 2][1] | ascii_downcase)] == true));
           def vok($i; $k; $t):
             if $vc and (($VOC[$t] == true) or ($RK[$t] == true)) then vname($i; $k) else true end;
-          # Last run of the name-like token that starts at run $j (runs joined by a
-          # single "-", "_" or "."); a standard name is copied whole so that an
-          # identifier inside it (openshift-monitoring) is never rewritten.
-          def tend($j):
-            if ($j + 2 < $n) and ($L[$j + 1][1] | test("^[-_.]$")) then tend($j + 2) else $j end;
           def go($i; $acc):
             if $i >= $n then $acc
             elif ($L[$i][0] | not) then go($i + 1; $acc + $L[$i][1])
@@ -11572,9 +11664,11 @@ KDL_ANON_APPLY_EOF
   # A bare word at a non-identifier key is an enumeration, a status or a code, never
   # a name (see docs/anonymization.md). It is a leak only when it is a collected
   # identifier that cannot be one of KDL's words: it carries a separator or a digit
-  # and is not KDL vocabulary.
+  # and is neither KDL vocabulary nor a value of one of its enumerations ($ENUMV:
+  # a profile called S3 next to backend "S3").
   def bare_leak($s):
     ($IDS[$s] != null) and ($VOC[$s] != true) and ($RK[$s] != true) and ($SENT[$s] != true)
+    and ($ENUMV[$s] != true)
     and ($s | test("[-./:@0-9]"));
   def lk($b; $role; $pk; $top; $p):
     if $role == "keep" then empty
@@ -11841,18 +11935,27 @@ printf '%s' "$STORAGE_REPO_MAINTENANCE" > "$TEMP_DIR/storageRepoMaintenance.json
 # A failing computation is NOT_ASSESSED, never a silent empty list next to a count
 # of N: presets.json is checked against the count, and per-preset failures are counted.
 PRESETS_STATUS=OK
-if ! _ep "$PRESETS_JSON" | jq -c "$JQ_PRESET_LIB"'(.items // []) | map(preset_norm)' > "$TEMP_DIR/presets.json" 2>/dev/null; then
+PRESETS_REASON=""
+if [ "$PRESETS_READ_OK" = false ]; then
   echo '[]' > "$TEMP_DIR/presets.json"
   PRESETS_STATUS=NOT_ASSESSED
+  PRESETS_REASON="$PRESETS_READ_REASON"
+elif ! _ep "$PRESETS_JSON" | jq -c "$JQ_PRESET_LIB"'(.items // []) | map(preset_norm)' > "$TEMP_DIR/presets.json" 2>/dev/null; then
+  echo '[]' > "$TEMP_DIR/presets.json"
+  PRESETS_STATUS=NOT_ASSESSED
+  PRESETS_REASON="the policy presets could not be parsed"
 elif [ "$(jq 'length' "$TEMP_DIR/presets.json" 2>/dev/null || echo -1)" != "$PRESET_COUNT" ]; then
   PRESETS_STATUS=NOT_ASSESSED
+  PRESETS_REASON="the policy presets read do not match the number listed"
 fi
 PRESETS_UNREADABLE=$(jq '[.[] | select(.unreadable == true)] | length' "$TEMP_DIR/presets.json" 2>/dev/null || echo 0)
 case "$PRESETS_UNREADABLE" in ''|*[!0-9]*) PRESETS_UNREADABLE=0 ;; esac
 if [ "$PRESETS_STATUS" = OK ] && [ "$PRESETS_UNREADABLE" -gt 0 ]; then PRESETS_STATUS=PARTIAL; fi
-if [ "$PRESETS_STATUS" != OK ]; then
+if [ "$PRESETS_STATUS" != OK ] && [ "$PRESETS_READ_OK" = true ]; then
   warn "Policy presets: $PRESET_COUNT listed, $PRESETS_UNREADABLE unreadable; the preset details are $PRESETS_STATUS."
 fi
+# count is null when the list could not be read: a zero would be a fallback, not a result
+if [ "$PRESETS_READ_OK" = true ]; then PRESETS_COUNT_JSON=$PRESET_COUNT; else PRESETS_COUNT_JSON=null; fi
 jq -c '.items | map({name: .metadata.name, namespace: .metadata.namespace, actions: ((.actions // .spec.actions // {}) | keys)})' "$BLUEPRINTS_FILE" > "$TEMP_DIR/blueprints.json" 2>/dev/null || echo '[]' > "$TEMP_DIR/blueprints.json"
 jq -c '.items | map({name: .metadata.name, namespace: .metadata.namespace, blueprint: (.spec.blueprintRef.name // "N/A")})' "$BINDINGS_FILE" > "$TEMP_DIR/bindings.json" 2>/dev/null || echo '[]' > "$TEMP_DIR/bindings.json"
 _ep "$TRANSFORMSETS_JSON" | jq -c '.items | map({name: .metadata.name, transformCount: ((.spec.transforms // []) | length)})' > "$TEMP_DIR/transformsets.json" 2>/dev/null || echo '[]' > "$TEMP_DIR/transformsets.json"
@@ -12020,6 +12123,7 @@ REPORT_PROGRAM="$TEMP_DIR/kdl-report.jq"
       policyPresets: {
         count: $presetCount,
         status: $presetsStatus,
+        reason: (if $presetsReason == "" then null else $presetsReason end),
         unreadable: $presetsUnreadable,
         items: $presets
       },
@@ -13028,7 +13132,8 @@ KDL_REPORT_EOF
     --arg kdrLocalSnapshot "$KDR_LOCAL_SNAPSHOT" \
     --arg kdrExportCatalog "$KDR_EXPORT_CATALOG" \
     --arg kdrQuickMode "$KDR_QUICK_MODE" \
-    --argjson presetCount "$PRESET_COUNT" \
+    --argjson presetCount "$PRESETS_COUNT_JSON" \
+    --arg presetsReason "$PRESETS_REASON" \
     --slurpfile presets "$TEMP_DIR/presets.json" \
     --arg presetsStatus "$PRESETS_STATUS" \
     --argjson presetsUnreadable "$PRESETS_UNREADABLE" \
@@ -13377,16 +13482,32 @@ KDL_REPORT_EOF
 # A computation that fell back to an empty or zero value (a failed jq call) is published
 # as NOT_ASSESSED with a reason, never as a clean zero: every output reads these keys.
 # The status variables are set at the fallback sites (PA_STATUS, UNP_STATUS, PEX_STATUS,
-# NSP_STATUS, VMC_STATUS) and default to OK.
+# NSP_STATUS, VMC_STATUS, BRK_STATUS) and default to OK.
+# The breakdown of the unprotected namespaces reads the policy exclusions: when they could
+# not be computed (PEX_STATUS), or when the breakdown itself failed (BRK_STATUS), the figures
+# derived from them (excludedByPolicy, deliberatelyExcluded, actionable, actionableNamespaces)
+# are null, not the zero and the "everything is actionable" the fallbacks computed.
 # shellcheck disable=SC2016  # jq program: $vars are jq variables
 if ! jq -c --arg pa "${PA_STATUS:-OK}" --arg unp "${UNP_STATUS:-OK}" --arg pex "${PEX_STATUS:-OK}" \
-     --arg nsp "${NSP_STATUS:-OK}" --arg vmc "${VMC_STATUS:-OK}" '
-    def st($s): {status: $s, reason: (if $s == "OK" then null else "the computation failed (jq error); the values published here are placeholders, not a measurement" end)};
+     --arg nsp "${NSP_STATUS:-OK}" --arg vmc "${VMC_STATUS:-OK}" --arg brk "${BRK_STATUS:-OK}" '
+    def st($s): {status: $s, reason: (if $s == "OK" then null else "the computation failed with a jq error; the values published here are placeholders, not a measurement" end)};
     .policyAnalysis += st($pa)
+    # Empty policies and redundant pairs are judged on the policies that were read. When the
+    # collection is partial and no application policy was read, "0 empty, 0 redundant" is the
+    # absence of data, not a verified absence (the namespace-protection section already says so).
+    | (if (.policyAnalysis.status == "OK") and (.policyCollection.partial == true) and ((.policies.appCount // 0) == 0)
+       then .policyAnalysis += {status: "NOT_ASSESSED", reason: "the policy collection is partial and no application policy was read, so empty policies and redundant pairs cannot be judged"}
+       else . end)
     | .coverage.unprotectedNamespaces += st($unp)
     | .k10Configuration.policyExclusions += st($pex)
     | .namespaceProtectionStatus += st($nsp)
-    | .virtualization.protection += st($vmc)' \
+    | .virtualization.protection += st($vmc)
+    | (if $brk != "OK" then "the breakdown of the unprotected namespaces could not be computed because of a jq error, so how many are excluded and how many are actionable is unknown"
+       elif $pex != "OK" then "the policy-level exclusions could not be computed, so how many unprotected namespaces they exclude and how many are actionable is unknown"
+       else null end) as $bdr
+    | .coverage.unprotectedBreakdown += (if $bdr == null then {status: "OK", reason: null}
+        else {status: "NOT_ASSESSED", reason: $bdr, excludedByPolicy: null, deliberatelyExcluded: null,
+              actionable: null, actionableNamespaces: null} end)' \
      "$TEMP_DIR/kdl-report.json" > "$TEMP_DIR/kdl-report.status.json"; then
   error "Could not record the status of the computations in the report (jq error)."
   exit 1
@@ -13687,12 +13808,14 @@ def sec_presets:
   | ($p.unreadable // 0) as $unr
   | "",
     "@C_BOLD@[LIST] Policy Presets@C_RESET@",
-    ( if $st == "NOT_ASSESSED" then
+    ( if ($st == "NOT_ASSESSED") and ($p.count == null) then
+        "  Presets: @C_YELLOW@NOT ASSESSED@C_RESET@ (\($p.reason // "the list of policy presets could not be read"); this is NOT 'no presets')"
+      elif $st == "NOT_ASSESSED" then
         "  Presets: @C_YELLOW@NOT ASSESSED@C_RESET@ (\($p.count) listed; the preset details could not be read, this is NOT 'no presets')"
       elif $p.count > 0 then
         "  Presets: @C_GREEN@\($p.count)@C_RESET@",
         ( $p.items[] |
-          "  - \(.name)\n" +
+          "  - \(.name // "(unreadable preset, no name)")\n" +
           "    Frequency: \(.frequency // "not set")\n" +
           (if .retention then "    Retention: " + (.retention | ret_str) + "\n" else "" end) +
           ([.exports[]? | "    Export" + (if .profile then " to " + .profile else "" end) + ": "
@@ -14029,7 +14152,9 @@ def sec_nsprotection_body:
         "  @C_RED@[WARN]  \($unp) unprotected namespace(s) detected:@C_RESET@",
         ( $c.unprotectedNamespaces.items[:10][] | "    - \(.)" ),
         ( if $unp > 10 then "    ... and \($unp - 10) more" else empty end ),
-        ( if ($bd.deliberatelyExcluded // 0) > 0 then
+        ( if ($bd.status // "OK") == "NOT_ASSESSED" then
+            "  @C_YELLOW@    Excluded and actionable: not assessed (\($bd.reason)); this is NOT 'none excluded'@C_RESET@"
+          elif ($bd.deliberatelyExcluded // 0) > 0 then
             "  @C_CYAN@    Of which deliberately excluded (Helm excludedApps / policy exceptions): \($bd.deliberatelyExcluded)@C_RESET@",
             "  @C_YELLOW@    Actionable: \($bd.actionable)@C_RESET@"
           else empty end ),
@@ -14181,7 +14306,7 @@ def sec_k10resources:
         "",
         "  Pod Resource Details:",
         limit(60; $k.pods[:15][]? |
-          "  - \(.name) [\(.status)]",
+          "  - \(.name) [\(.status // "unknown")]",
           (.containers[]? |
             "      \(.name): CPU \(.requests_cpu)/\(.limits_cpu) | MEM \(.requests_mem)/\(.limits_mem)")),
         ( if $s.totalPods > 15 then "  ... and \($s.totalPods - 15) more pods" else empty end )
@@ -14866,6 +14991,8 @@ def sec_bestpractices:
       end ),
     ( if $bp.policyPresets == "IN_USE" then
         "  \(bp_tag($cat; "policyPresets"; $bp.policyPresets))Policy Presets:       @C_GREEN@IN USE@C_RESET@ (\(.policyPresets.count) presets)"
+      elif $bp.policyPresets == "NOT_ASSESSED" then
+        "  \(bp_tag($cat; "policyPresets"; $bp.policyPresets))Policy Presets:       NOT ASSESSED (\(.policyPresets.reason // "the list of policy presets could not be read"))"
       else
         "  \(bp_tag($cat; "policyPresets"; $bp.policyPresets))Policy Presets:       Not used (optional - standardizes SLAs)"
       end ),
@@ -14894,7 +15021,11 @@ def sec_bestpractices:
             "  \(bp_tag($cat; "namespaceProtection"; $bp.namespaceProtection))Namespace Protection: NOT ASSESSED (\($cov.protection.unresolvedPolicyCount) policy selector(s) use an operator KDL does not evaluate)"
           end )
       else
-        "  \(bp_tag($cat; "namespaceProtection"; $bp.namespaceProtection))Namespace Protection: GAPS DETECTED (optional - \($cov.unprotectedBreakdown.actionable) actionable of \($cov.unprotectedNamespaces.count) unprotected)"
+        ( if ($cov.unprotectedBreakdown.status // "OK") == "NOT_ASSESSED" then
+            "  \(bp_tag($cat; "namespaceProtection"; $bp.namespaceProtection))Namespace Protection: GAPS DETECTED (\($cov.unprotectedNamespaces.count) total, actionable not assessed)"
+          else
+            "  \(bp_tag($cat; "namespaceProtection"; $bp.namespaceProtection))Namespace Protection: GAPS DETECTED (\($cov.unprotectedBreakdown.actionable) actionable / \($cov.unprotectedNamespaces.count) total)"
+          end )
       end ),
     ( if $bp.vmProtection == "COMPLETE" then
         "  \(bp_tag($cat; "vmProtection"; $bp.vmProtection))VM Protection:        @C_GREEN@COMPLETE@C_RESET@ (\($vz.totalVMs) VMs)"

@@ -989,7 +989,12 @@
       "type": "object",
       "properties": {
         "count": {
-          "$ref": "#/$defs/count"
+          "$ref": "#/$defs/nullableInteger",
+          "description": "Presets listed by the cluster. null when the list could not be read (status NOT_ASSESSED, reason set): a zero would read as \"no presets\"."
+        },
+        "reason": {
+          "$ref": "#/$defs/nullableString",
+          "description": "Why the section is NOT_ASSESSED; null otherwise."
         },
         "items": {
           "type": "array",
@@ -997,7 +1002,8 @@
             "type": "object",
             "properties": {
               "name": {
-                "type": "string"
+                "$ref": "#/$defs/nullableString",
+                "description": "metadata.name of the preset. null when the preset could not be read and carries no readable name (unreadable true): a made-up name would be taken for an identifier of the customer."
               },
               "frequency": {
                 "$ref": "#/$defs/nullableString",
@@ -1049,7 +1055,7 @@
             "PARTIAL",
             "NOT_ASSESSED"
           ],
-          "description": "OK: every preset read. PARTIAL: some preset could not be read (kept in items with null fields and unreadable true). NOT_ASSESSED: the computation failed; items is not the list of presets."
+          "description": "OK: every preset read. PARTIAL: some preset could not be read (kept in items with null fields and unreadable true). NOT_ASSESSED: the list was refused or the computation failed; items is not the list of presets."
         },
         "unreadable": {
           "$ref": "#/$defs/count",
@@ -1574,10 +1580,25 @@
           "type": "object",
           "properties": {
             "actionable": {
-              "$ref": "#/$defs/count"
+              "$ref": "#/$defs/nullableInteger",
+              "description": "Unprotected namespaces that are neither excluded nor backed up. null when status is NOT_ASSESSED: the policy exclusions it subtracts could not be computed."
             },
             "actionableNamespaces": {
-              "$ref": "#/$defs/stringList"
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "type": "string"
+              },
+              "description": "The namespaces counted by actionable; null when status is NOT_ASSESSED."
+            },
+            "status": {
+              "$ref": "#/$defs/okOrNotAssessed",
+              "description": "NOT_ASSESSED when the policy exclusions, or the breakdown itself, could not be computed: excludedByPolicy, deliberatelyExcluded, actionable and actionableNamespaces are then null."
+            },
+            "reason": {
+              "$ref": "#/$defs/nullableString"
             },
             "backedUpDespiteSelector": {
               "type": "number"
@@ -1586,13 +1607,19 @@
               "$ref": "#/$defs/stringList"
             },
             "deliberatelyExcluded": {
-              "type": "number"
+              "type": [
+                "number",
+                "null"
+              ]
             },
             "excludedByHelm": {
               "type": "number"
             },
             "excludedByPolicy": {
-              "type": "number"
+              "type": [
+                "number",
+                "null"
+              ]
             },
             "total": {
               "$ref": "#/$defs/count"
@@ -4089,7 +4116,8 @@
           "type": "string",
           "enum": [
             "IN_USE",
-            "NOT_USED"
+            "NOT_USED",
+            "NOT_ASSESSED"
           ]
         },
         "residualSnapshots": {
