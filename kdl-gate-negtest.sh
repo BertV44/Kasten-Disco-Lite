@@ -599,7 +599,14 @@ fi
 # rather than by grepping for a string: the gate resolves the renderer beside
 # itself, so the gate and the mutated renderer are copied into one directory
 # and that copy is run. A mutation that matches nothing is an error, never a
-# pass -- it would prove nothing about the assertion it names.
+# pass -- it would prove nothing about the assertion it names. The error is
+# counted with the misses, so the run exits 1 and kdl-maintenance-test.sh fails.
+#
+# The sed patterns name the text of kdl-json-to-html.sh: when the renderer is
+# rewritten (the escape-once change, 47b467e, turned `(x | @html)` into `(x | h)`)
+# they must follow, or the mutation matches nothing and the assertion it guards
+# is no longer exercised. The text is `h` since the strings are escaped at the
+# boundary, before the render reads them.
 say
 say "== renderer mutation: the published best-practices line =="
 _rgate_impl() {
@@ -619,7 +626,7 @@ _rgate_impl() {
 }
 if jq -e '.storageRepositories | has("verdictGloss")' "$SRC" >/dev/null 2>&1; then
   _rgate "the HTML drops the published gloss" \
-    's#" \\u2014 " + (.storageRepositories.verdictGloss | @html)#""#' \
+    's#" \\u2014 " + (.storageRepositories.verdictGloss | h)#""#' \
     "the best-practices line is rendered in the HTML verbatim"
   _rgate "the HTML goes back to deriving its own line" \
     's#(if ((.storageRepositories.verdictGloss // null) | type) == "string" then#(if false then#' \
@@ -629,10 +636,10 @@ else
 fi
 if jq -e '[.storageRepositories.items[]? | has("statusLabel")] | any' "$SRC" >/dev/null 2>&1; then
   _rgate "the HTML prints the status name instead of the published label" \
-    's#(.statusLabel | @html)#(.status | @html)#' \
+    's#(.statusLabel | h)#(.status | h)#' \
     "every repository status label is rendered in its row"
   _rgate "the HTML rewords the section summary" \
-    's#+ (.label | @html)#+ (.label | ascii_upcase | @html)#' \
+    's#+ (.label | h)#+ (.label | ascii_upcase | h)#' \
     "the section summary is rendered as published"
 else
   sayf '  [SKIP] %s\n' "report predates statusLabel; the published-label path is not exercised"
@@ -683,7 +690,7 @@ if jq -e '((.storageRepositories.summary // null) | type == "object") and ((.sto
   # A click on a row filters the table by its data-cat. A key that differs
   # from the published one filters to the wrong repositories.
   _rgate_in "the HTML tags a summary row with the wrong category key" "$_CAT_PRE" \
-    's#data-cat=\\"" + (.key | @html)#data-cat=\\"" + ((.key + "x") | @html)#' \
+    's#data-cat=\\"" + (.key | h)#data-cat=\\"" + ((.key + "x") | h)#' \
     "the section summary is rendered as published"
 else
   sayf '  [SKIP] %s\n' "report predates summary, or has no repositories; the parts layout is not exercised"
