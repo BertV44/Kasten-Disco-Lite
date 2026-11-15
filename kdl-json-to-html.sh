@@ -475,6 +475,10 @@ def tunedBadge(val; dflt):
 # Severity per check, from the catalog ($bpCatalog: the report's own, or the
 # embedded copy for older reports). A value-dependent check contributes its
 # base severity here; bpSeverityOf below applies the value rule.
+# The uncapped failed-action total (the table stops at five). A def, not a
+# `+ X as $v | ...` binding: jq 1.8 binds `as` after the whole `a + b`, so that
+# form silently changed meaning (and failed) between jq 1.7 and 1.8.
+def faTotal: (.failedActionsTop5.total // .failedActionsTop5.count // 0);
 def bpSevMap:
   $bpCatalog | map({key: .key, value: (if .severity == "value-dependent" then .baseSeverity else .severity end)}) | from_entries;
 # Severity per check AND value, not per check alone. bpSevMap gives the base;
@@ -962,7 +966,7 @@ else "" end) + "
         <td><strong>Monitoring</strong></td>
         <td class=\"sev-optional\">Optional</td>
         <td>" + severityBadge("optional"; (.bestPractices.monitoring // "N/A")) + "</td>
-        <td>" + badge(.bestPractices.monitoring // "N/A") + (.monitoring.prometheusRemoteWrite.enabled) as $rw | (if $rw == true then " (Remote Write enabled)" elif $rw == false then " (Remote Write not configured)" else " (Remote Write not assessed)" end) + "</td>
+        <td>" + badge(.bestPractices.monitoring // "N/A") + (.monitoring.prometheusRemoteWrite.enabled | if . == true then " (Remote Write enabled)" elif . == false then " (Remote Write not configured)" else " (Remote Write not assessed)" end) + "</td>
       </tr>
       <tr>
         <td><strong>Audit Logging</strong></td>
@@ -2580,12 +2584,11 @@ else "" end) + "
 # when something failed cannot say "nothing failed". The heading carries the
 # uncapped total for the sidebar badge, since the table stops at five; JSON
 # older than the total falls back to the listed count.
-+ ((.failedActionsTop5.total // .failedActionsTop5.count // 0)) as $faTotal
-| "<h2 data-crit=\"" + ($faTotal | tostring) + "\" data-warn=\"0\">\u274C Failed Actions <small>(root cause)</small></h2>"
++ "<h2 data-crit=\"" + (faTotal | tostring) + "\" data-warn=\"0\">\u274C Failed Actions <small>(root cause)</small></h2>"
 + (if .failedActionsTop5 == null then
     "<div class=\"info-box\">Failed action data not available.</div>"
   elif (.failedActionsTop5.status // "OK") == "NOT_ASSESSED" then
-    "<div class=\"info-box\">\u2139 <strong>Not assessed.</strong> The failed-action list could not be built (" + ($faTotal | tostring) + " failed action(s) were counted). This is <em>not</em> the same as \"no failed actions\".</div>"
+    "<div class=\"info-box\">\u2139 <strong>Not assessed.</strong> The failed-action list could not be built (" + (faTotal | tostring) + " failed action(s) were counted). This is <em>not</em> the same as \"no failed actions\".</div>"
   elif (.failedActionsTop5.count // 0) == 0 then
     "<div class=\"success-box\">\u2713 <strong>No failed actions</strong> among the BackupActions, ExportActions and RestoreActions K10 still holds.</div>"
   else
@@ -2603,8 +2606,8 @@ else "" end) + "
         </tr>"
      ] | join("")) +
      "</tbody></table>"
-     + (if $faTotal > (.failedActionsTop5.count // 0) then
-         "<p class=\"section-description\">Showing the " + ((.failedActionsTop5.count) | tostring) + " most recent of " + ($faTotal | tostring) + " failed actions.</p>"
+     + (if faTotal > (.failedActionsTop5.count // 0) then
+         "<p class=\"section-description\">Showing the " + ((.failedActionsTop5.count) | tostring) + " most recent of " + (faTotal | tostring) + " failed actions.</p>"
        else "" end)
   end)
 + "

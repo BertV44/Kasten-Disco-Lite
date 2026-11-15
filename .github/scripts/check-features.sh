@@ -235,7 +235,7 @@ T2=$("$SH_BIN" "$ROOT/kdl-diff.sh" --trend "$WORK/a1.json" "$WORK/a2.json" --no-
 printf '%s\n' "$T2" | grep -q 'Anonymized reports' && fail "--trend warns about anonymization for reports sharing their salt"
 rc=0; T3=$("$SH_BIN" "$ROOT/kdl-diff.sh" --trend "$WORK/a1.json" "$WORK/a2.json" "$WORK/a3.json" --no-color 2>&1) || rc=$?
 printf '%s\n' "$T3" | grep -q 'Anonymized reports: the reports were anonymized with different salts' \
-  || fail "--trend gives no warning for a series with different salts"
+  || { printf '%s\n' "$T3" | head -40 >&2; fail "--trend gives no warning for a series with different salts"; }
 printf '%s\n' "$T3" | grep -q 'not comparable (pseudonyms differ' || fail "--trend does not mark the member rows as not comparable"
 if printf '%s\n' "$T3" | grep -i 'unprotected' | grep -q 'DEGRADED'; then
   fail "--trend shows a degraded member row across different pseudonyms"
