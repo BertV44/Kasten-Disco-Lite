@@ -1433,7 +1433,7 @@ else "" end) + "
       "<div class=\"success-box\">\u2713 <strong>All application namespaces are protected</strong></div>"
     else
       (if bdNotAssessed then
-        "<div class=\"warning-box\">\u26a0 <strong>" + (.coverage.unprotectedNamespaces.count | tostring) + " unprotected namespace(s) detected</strong> &mdash; how many of them are deliberately excluded and how many are actionable is <strong>not assessed</strong>: " + ((.coverage.unprotectedBreakdown.reason // "the exclusions could not be computed") | h) + ". This is <em>not</em> &ldquo;0 deliberately excluded&rdquo;.</div>"
+        "<div class=\"warning-box\">\u26a0 <strong>" + (.coverage.unprotectedNamespaces.count | tostring) + " unprotected namespace(s) detected</strong> &mdash; how many of them are deliberately excluded and how many are actionable is <strong>not assessed</strong>: " + ((.coverage.unprotectedBreakdown.reason // "the exclusions could not be computed") | h) + ". This is <em>not</em> a verified count of zero.</div>"
       elif (.coverage.unprotectedBreakdown // null) != null then
         (.coverage.unprotectedBreakdown) as $b |
         (if ($b.actionable // 0) == 0 then
