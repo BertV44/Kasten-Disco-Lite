@@ -142,6 +142,10 @@ Format loosely follows [Keep a Changelog]; this is a community, non-official too
 - `shellcheck -s sh` is clean on the three scripts. A GitHub Actions workflow
   runs the off-cluster gate on dash, BusyBox and jq 1.6, the best-practices
   set-equality check and the JSON Schema validation.
+- The maintainer test suite (148 repository-maintenance cases plus the gate's
+  negative tests) runs in parallel (`-j N`, default: one job per CPU, isolated
+  per case): about 5 minutes instead of about 2 hours. The discovery run
+  itself is not faster.
 
 ## [2.7.3] - 2026-11-01
 
