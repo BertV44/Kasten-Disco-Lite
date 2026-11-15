@@ -442,7 +442,8 @@ cat > "$WORK/en.json" <<'EOF'
     {"name": "status", "profileType": "location", "backend": "S3", "locationType": "ObjectStore"}]},
   "profileValidation": {"total": 2, "items": [{"name": "error", "state": "Failed", "error": null}, {"name": "OK", "state": "Success", "error": null}]},
   "k10Configuration": {"dashboardAccess": {"method": "Route"}, "security": {"encryption": {"provider": "none"}}},
-  "storageRepositories": {"items": [{"name": "kopia-volumedata-repository-aaaaaaaaaa", "profile": "S3", "status": "OK", "statusLevel": "error"},
+  "coverage": {"protection": {"status": "OK"}},
+  "storageRepositories": {"items": [{"name": "kopia-volumedata-repository-aaaaaaaaaa", "profile": "S3", "status": "OK", "statusLevel": "error", "details": {"modifiedTime": "2026-01-01T00:00:00Z"}},
                                     {"name": "kopia-volumedata-repository-bbbbbbbbbb", "profile": "error", "status": "FAILING", "statusLevel": "warn"}],
     "labelNote": "statusLabel is the status every output prints for a repository, and statusLevel its colour: error, warn, info or ok. The kinds are S3, Azure, GCS and NFS. Read protection.status first; the time comes from status.details.modifiedTime."}
 }
@@ -452,7 +453,7 @@ eq "profiles named after an enumeration value: the report is written (exit 0)" 0
 if [ "$rc" = 0 ]; then
   eq "the profile name S3 is pseudonymized at the name position" 1 "$(jq '[.profiles.items[0].name | select(test("^profile-[0-9]{6}$"))] | length' "$WORK/en.out")"
   eq "the profile names Azure, GCS, NFS, error, OK, warn, info, status are pseudonymized" 8 "$(jq '[.profiles.items[1:][].name | select(test("^profile-[0-9]{6}$"))] | length' "$WORK/en.out")"
-  eq "the backend stays S3 / Azure / GCS / NFS" "S3 Azure GCS NFS S3 S3" "$(jq -r '[.profiles.items[].backend] | join(" ")' "$WORK/en.out")"
+  eq "the backend stays S3 / Azure / GCS / NFS" "S3 Azure GCS NFS S3 S3 S3 S3 S3" "$(jq -r '[.profiles.items[].backend] | join(" ")' "$WORK/en.out")"
   eq "the status and the level stay as they were" "OK error FAILING warn" "$(jq -r '[.storageRepositories.items[] | .status, .statusLevel] | join(" ")' "$WORK/en.out")"
   eq "the validation state is untouched" "Failed Success" "$(jq -r '[.profileValidation.items[].state] | join(" ")' "$WORK/en.out")"
   eq "the constant note of KDL is not rewritten for a name equal to one of its words" \
