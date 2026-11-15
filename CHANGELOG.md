@@ -126,6 +126,14 @@ Format loosely follows [Keep a Changelog]; this is a community, non-official too
   publishes (they were always empty); the hero no longer counts N/A checks as
   warnings; the header shows `generatedAt`; a long action message is cut
   before escaping.
+- **jq 1.6 and jq 1.8 compatibility.** The HTML report failed under jq 1.8
+  (Ubuntu 24.04, Fedora, Arch), already in 2.7.3: jq 1.8 binds `as` after a
+  whole binary expression, and two renderer sites relied on the old reading.
+  Under jq 1.6, `jq -e` succeeds on an empty input, so a refused read passed
+  every validity check and was taken for a successful empty list; every check
+  now goes through `jqe`, which fails on an empty input. `$label`, `$def` and
+  a `{label}` shorthand, reserved words in jq 1.6, are renamed. CI runs jq
+  1.6, 1.7 and 1.8.
 - **No jq program is passed as a command-line argument above 32 KB** (the
   report builder was 91 KB, close to the 128 KiB Linux limit that macOS does
   not have); CI fails above 64 KB.
