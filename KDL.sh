@@ -649,6 +649,23 @@ EMPTY_ITEMS='{"items":[]}'
 # a "write error: Broken pipe" message. This is cosmetic (data is fine) but
 # noisy with set -eu. Redirecting stderr + || true silences it.
 _ep() { printf '%s\n' "$@" 2>/dev/null || true; }
+# `jq -e` that fails on an empty input, as jq 1.7 and later do. jq 1.6 exits 0
+# when it reads nothing, so a refused read (an empty file, an empty command
+# output) passed every `jq -e` validity test and was taken for a successful,
+# empty list -- "nothing to see" instead of "could not see". Same arguments as
+# `jq -e`; a last argument naming an existing file is read as the input.
+jqe() {
+  _jqe_last=""
+  for _jqe_a in "$@"; do _jqe_last=$_jqe_a; done
+  if [ -f "$_jqe_last" ]; then
+    [ -s "$_jqe_last" ] || return 4
+    jq -e "$@"
+  else
+    _jqe_in=$(cat)
+    [ -n "$_jqe_in" ] || return 4
+    printf '%s\n' "$_jqe_in" | jq -e "$@"
+  fi
+}
 
 # Signal that a jq invocation failed and its section fell back to an
 # empty/zero placeholder. Without this, a failed jq call (e.g. E2BIG from an
@@ -1413,8 +1430,8 @@ $CLI -n "$NAMESPACE" get pods -o json > "$TEMP_DIR/pods.json" 2>/dev/null || ech
 $CLI -n "$NAMESPACE" get deployments -o json > "$TEMP_DIR/deploys.json" 2>/dev/null || echo '{"items":[]}' > "$TEMP_DIR/deploys.json"
 
 # Validate shared data
-jq -e '.items' "$TEMP_DIR/pods.json" >/dev/null 2>&1 || echo '{"items":[]}' > "$TEMP_DIR/pods.json"
-jq -e '.items' "$TEMP_DIR/deploys.json" >/dev/null 2>&1 || echo '{"items":[]}' > "$TEMP_DIR/deploys.json"
+jqe '.items' "$TEMP_DIR/pods.json" >/dev/null 2>&1 || echo '{"items":[]}' > "$TEMP_DIR/pods.json"
+jqe '.items' "$TEMP_DIR/deploys.json" >/dev/null 2>&1 || echo '{"items":[]}' > "$TEMP_DIR/deploys.json"
 
 ### -------------------------
 ### Parallel CRD resource collection
@@ -1683,7 +1700,7 @@ printf '%s\n' "$KDL_SCHEMA_INVENTORY" > "$TEMP_DIR/schema_inventory.txt"
 : > "$TEMP_DIR/oa_unreadable.txt"
 _sd_idx_ok=false
 if [ -f "$TEMP_DIR/oa_index.ok" ]; then
-  if jq -e '.paths | type == "object"' "$TEMP_DIR/oa_index.json" >/dev/null 2>&1; then
+  if jqe '.paths | type == "object"' "$TEMP_DIR/oa_index.json" >/dev/null 2>&1; then
     _sd_idx_ok=true
   fi
 fi
@@ -1696,12 +1713,13 @@ for _sd_g in $SCHEMA_GROUPS; do
     # The index tells "refused" from "this group/version is not served": a
     # version bump (v1alpha1 -> v1beta1) is the most likely drift of all.
     if [ "$_sd_idx_ok" = true ]; then
-      if ! jq -e --arg p "apis/$_sd_g" '.paths[$p] != null' "$TEMP_DIR/oa_index.json" >/dev/null 2>&1; then
+      # shellcheck disable=SC2016 # jq program in single quotes (jqe wraps jq -e)
+      if ! jqe --arg p "apis/$_sd_g" '.paths[$p] != null' "$TEMP_DIR/oa_index.json" >/dev/null 2>&1; then
         _sd_served=$(jq -r --arg p "apis/${_sd_g%%/*}/" '[.paths | keys[] | select(startswith($p))] | join(",")' "$TEMP_DIR/oa_index.json" 2>/dev/null) || _sd_served=""
         _sd_why="not served, the index lists ${_sd_served:-nothing for this group}"
       fi
     fi
-  elif ! jq -e '(.components.schemas | type == "object") and ((.components.schemas | length) > 0)' "$TEMP_DIR/oa_$_sd_f.json" >/dev/null 2>&1; then
+  elif ! jqe '(.components.schemas | type == "object") and ((.components.schemas | length) > 0)' "$TEMP_DIR/oa_$_sd_f.json" >/dev/null 2>&1; then
     _sd_why="not an OpenAPI document"
   elif ! jq -c --arg g "$_sd_g" --rawfile inv "$TEMP_DIR/schema_inventory.txt" -f "$TEMP_DIR/schema_probe.jq" \
          "$TEMP_DIR/oa_$_sd_f.json" > "$TEMP_DIR/oa_probe_$_sd_f.json" 2>/dev/null; then
@@ -1718,7 +1736,7 @@ SCHEMA_DRIFT_JSON=$(cat "$TEMP_DIR"/oa_probe_*.json 2>/dev/null | jq -s -c \
     --arg kver "$KASTEN_VERSION" --arg tested "$KDL_KASTEN_TESTED_MAX" --arg now "$_sd_now" \
     --argjson invTotal "${_sd_total:-0}" --argjson idxOk "$_sd_idx_ok" \
     --rawfile unread "$TEMP_DIR/oa_unreadable.txt" -f "$TEMP_DIR/schema_agg.jq" 2>/dev/null) || SCHEMA_DRIFT_JSON=""
-if ! printf '%s\n' "$SCHEMA_DRIFT_JSON" | jq -e '.status' >/dev/null 2>&1; then
+if ! printf '%s\n' "$SCHEMA_DRIFT_JSON" | jqe '.status' >/dev/null 2>&1; then
   warn "Kasten schema drift probe could not be computed (jq error); it is reported as NOT_ASSESSED."
   SCHEMA_DRIFT_JSON='{"status":"NOT_ASSESSED","reason":"the schema probe could not be computed","summary":"NOT_ASSESSED - the schema probe could not be computed","missing":[],"typeMismatch":[],"groupsRead":[],"groupsUnreadable":[],"fieldsChecked":0}'
 fi
@@ -1735,7 +1753,7 @@ debug "Kasten schema drift: $(printf '%s\n' "$SCHEMA_DRIFT_JSON" | jq -r '.summa
 # have counted one says so, and none reports a clean zero (seen as "none").
 CRP_READ=false
 if [ -f "$TEMP_DIR/crp_read.ok" ] && [ -s "$TEMP_DIR/crp_raw.json" ] \
-   && jq -e 'has("items")' "$TEMP_DIR/crp_raw.json" >/dev/null 2>&1; then
+   && jqe 'has("items")' "$TEMP_DIR/crp_raw.json" >/dev/null 2>&1; then
   CRP_READ=true
 fi
 if [ "$CRP_READ" = true ]; then
@@ -1785,7 +1803,7 @@ POLICY_COLLECTION_NOT_ATTEMPTED=0
 : > "$POLICY_COLLECTION_DIR/read.txt"
 : > "$POLICY_COLLECTION_DIR/denied.txt"
 
-if [ -f "$TEMP_DIR/policies_all.ok" ] && jq -e '(.items | type) == "array"' "$TEMP_DIR/policies_all_raw.json" >/dev/null 2>&1; then
+if [ -f "$TEMP_DIR/policies_all.ok" ] && jqe '(.items | type) == "array"' "$TEMP_DIR/policies_all_raw.json" >/dev/null 2>&1; then
   cp "$TEMP_DIR/policies_all_raw.json" "$TEMP_DIR/policies_raw.json"
   if [ "$POLICY_LIST_PROBE" = "denied" ]; then
     debug "Policies: auth can-i said denied but the cluster-wide list succeeded; the list is the truth"
@@ -1803,12 +1821,12 @@ else
   # user usually cannot list namespaces but can list their projects).
   POLICY_COLLECTION_SOURCE="none"
   printf '%s\n' "$NAMESPACE" > "$POLICY_COLLECTION_DIR/cand.txt"
-  if jq -e '(.items | type) == "array"' "$TEMP_DIR/namespaces_raw.json" >/dev/null 2>&1; then
+  if jqe '(.items | type) == "array"' "$TEMP_DIR/namespaces_raw.json" >/dev/null 2>&1; then
     POLICY_COLLECTION_SOURCE="namespaces"
     jq -r '.items[]?.metadata.name | select(type == "string" and length > 0)' "$TEMP_DIR/namespaces_raw.json" >> "$POLICY_COLLECTION_DIR/cand.txt" 2>/dev/null || true
   elif [ "$PLATFORM" = "OpenShift" ]; then
     if $CLI get projects -o json > "$POLICY_COLLECTION_DIR/projects.json" 2>/dev/null \
-       && jq -e '(.items | type) == "array"' "$POLICY_COLLECTION_DIR/projects.json" >/dev/null 2>&1; then
+       && jqe '(.items | type) == "array"' "$POLICY_COLLECTION_DIR/projects.json" >/dev/null 2>&1; then
       POLICY_COLLECTION_SOURCE="projects"
       jq -r '.items[]?.metadata.name | select(type == "string" and length > 0)' "$POLICY_COLLECTION_DIR/projects.json" >> "$POLICY_COLLECTION_DIR/cand.txt" 2>/dev/null || true
     fi
@@ -1846,7 +1864,7 @@ else
     if [ -n "$_pc_ns" ]; then
       _pc_i=$((_pc_i + 1))
       if [ -f "$POLICY_COLLECTION_DIR/$_pc_i.ok" ] \
-         && jq -e '(.items | type) == "array"' "$POLICY_COLLECTION_DIR/$_pc_i.json" >/dev/null 2>&1; then
+         && jqe '(.items | type) == "array"' "$POLICY_COLLECTION_DIR/$_pc_i.json" >/dev/null 2>&1; then
         printf '%s\n' "$_pc_ns" >> "$POLICY_COLLECTION_DIR/read.txt"
         cat "$POLICY_COLLECTION_DIR/$_pc_i.json" >> "$POLICY_COLLECTION_DIR/merged.stream"
       else
@@ -2413,7 +2431,7 @@ PROFILE_TLS_SKIPPED=$(_ep "$PROFILES_JSON" | jq -c '
     if $skip then {name: $p.metadata.name} else empty end
   ]
 ' 2>/dev/null || echo '[]')
-if ! _ep "$PROFILE_TLS_SKIPPED" | jq -e '.' >/dev/null 2>&1; then
+if ! _ep "$PROFILE_TLS_SKIPPED" | jqe '.' >/dev/null 2>&1; then
   PROFILE_TLS_SKIPPED='[]'
 fi
 PROFILE_TLS_SKIPPED_COUNT=$(_ep "$PROFILE_TLS_SKIPPED" | jq 'length // 0')
@@ -2444,7 +2462,7 @@ POLICIES_JSON=$(cat "$TEMP_DIR/policies_raw.json" 2>/dev/null | tr -d '\000-\011
   ))
 ' 2>/dev/null || echo '{"items":[]}')
 
-if ! _ep "$POLICIES_JSON" | jq -e '.' >/dev/null 2>&1; then
+if ! _ep "$POLICIES_JSON" | jqe '.' >/dev/null 2>&1; then
   debug "Invalid policies JSON, using empty"
   POLICIES_JSON='{"items":[]}'
 fi
@@ -2591,8 +2609,8 @@ debug "Import policies: $IMPORT_POLICY_COUNT"
 # (same reasoning as RBAC_MISSING and every other fallible call in this file).
 POLICY_PAUSED_SCHEMA_STATUS="probe_refused"   # schema_confirmed | schema_absent | probe_refused
 if POLICY_CRD_JSON=$($CLI get customresourcedefinitions.apiextensions.k8s.io policies.config.kio.kasten.io -o json 2>/dev/null); then
-  if _ep "$POLICY_CRD_JSON" | jq -e '.' >/dev/null 2>&1; then
-    if _ep "$POLICY_CRD_JSON" | jq -e '
+  if _ep "$POLICY_CRD_JSON" | jqe '.' >/dev/null 2>&1; then
+    if _ep "$POLICY_CRD_JSON" | jqe '
       [.spec.versions[]?.schema.openAPIV3Schema.properties.spec.properties.paused]
       | any(. != null)
     ' >/dev/null 2>&1; then
@@ -2649,7 +2667,7 @@ debug "Reports policy: exists=$REPORTS_POLICY_EXISTS state=$REPORTS_POLICY_LAST_
 # `kubectl get policy` call (#13).
 KDR_POLICY_JSON=$(_ep "$POLICIES_JSON" | jq -c --arg k10ns "$NAMESPACE" 'first(.items[]? | select(.metadata.name == "k10-disaster-recovery-policy" and (.metadata.namespace // $k10ns) == $k10ns)) // {}' 2>/dev/null || echo '{}')
 [ -z "$KDR_POLICY_JSON" ] && KDR_POLICY_JSON='{}'
-if _ep "$KDR_POLICY_JSON" | jq -e '.metadata.name' >/dev/null 2>&1; then
+if _ep "$KDR_POLICY_JSON" | jqe '.metadata.name' >/dev/null 2>&1; then
   KDR_ENABLED=true
   KDR_FREQUENCY=$(_ep "$KDR_POLICY_JSON" | jq -r '.spec.frequency // "N/A"')
   # Resolve the DR location profile from whichever action carries it: modern DR
@@ -2704,7 +2722,7 @@ if _ep "$KDR_POLICY_JSON" | jq -e '.metadata.name' >/dev/null 2>&1; then
       end
     end)
   ' 2>/dev/null || echo '{}')
-  if ! _ep "$KDR_CLASSIFICATION" | jq -e '.mode' >/dev/null 2>&1; then
+  if ! _ep "$KDR_CLASSIFICATION" | jqe '.mode' >/dev/null 2>&1; then
     _jq_fail "Disaster Recovery mode classification"
     KDR_CLASSIFICATION='{"mode":"Not determined (Quick DR setting not readable)","local":null,"export":null}'
   fi
@@ -2814,7 +2832,7 @@ POLICY_LAST_RUN=$(_ep "$APP_POLICIES_JSON" | jq -c --arg k10ns "$NAMESPACE" --sl
 ' 2>/dev/null || echo '[]')
 
 # Validate result
-if ! _ep "$POLICY_LAST_RUN" | jq -e '.' >/dev/null 2>&1; then
+if ! _ep "$POLICY_LAST_RUN" | jqe '.' >/dev/null 2>&1; then
   POLICY_LAST_RUN='[]'
 fi
 
@@ -3096,7 +3114,7 @@ if [ -n "$FOURTEEN_DAYS_AGO" ]; then
       ]
     }
   ' 2>/dev/null || echo '')
-  if ! _ep "$POLICY_RUN_PHASE_STATS" | jq -e '.' >/dev/null 2>&1; then
+  if ! _ep "$POLICY_RUN_PHASE_STATS" | jqe '.' >/dev/null 2>&1; then
     _jq_fail "policyRunStats duration/phase breakdown"
     POLICY_RUN_PHASE_STATS=""
   fi
@@ -3228,7 +3246,7 @@ else
 fi
 
 # Validate
-if ! _ep "$EFFECTIVE_RPO" | jq -e '.' >/dev/null 2>&1; then
+if ! _ep "$EFFECTIVE_RPO" | jqe '.' >/dev/null 2>&1; then
   EFFECTIVE_RPO='[]'
 fi
 
@@ -3255,7 +3273,7 @@ debug "Effective RPO: $RPO_TOTAL policies analysed, $RPO_WITH_SAMPLES with sampl
 ALL_NAMESPACES=$(cat "$TEMP_DIR/namespaces_raw.json" 2>/dev/null | jq -r '[.items[].metadata.name] // []' 2>/dev/null || echo '[]')
 
 # Validate JSON
-if ! _ep "$ALL_NAMESPACES" | jq -e '.' >/dev/null 2>&1; then
+if ! _ep "$ALL_NAMESPACES" | jqe '.' >/dev/null 2>&1; then
   ALL_NAMESPACES='[]'
 fi
 
@@ -3290,7 +3308,7 @@ POLICY_EXCLUSIONS_JSON=$(_ep "$APP_POLICIES_JSON" | jq -c --slurpfile nsList "$T
                 | select( any($pats[]; . as $p
                     | $ns | test("^" + ($p | gsub("\\."; "\\\\.") | gsub("\\*"; ".*") | gsub("\\?"; ".")) + "$") ) ) ] }
   ]' 2>/dev/null) || { _jq_fail "policy exclusions"; POLICY_EXCLUSIONS_JSON='[]'; PEX_STATUS=NOT_ASSESSED; }
-if ! _ep "$POLICY_EXCLUSIONS_JSON" | jq -e '.' >/dev/null 2>&1; then
+if ! _ep "$POLICY_EXCLUSIONS_JSON" | jqe '.' >/dev/null 2>&1; then
   POLICY_EXCLUSIONS_JSON='[]'
   PEX_STATUS=NOT_ASSESSED
 fi
@@ -3317,7 +3335,7 @@ ALL_NAMESPACES_LABELED=$(jq -c --arg patterns "$SYSTEM_NS_PATTERNS" '
 ' "$TEMP_DIR/namespaces_raw.json" 2>/dev/null || echo '[]')
 
 # Validate
-if ! _ep "$ALL_NAMESPACES_LABELED" | jq -e '.' >/dev/null 2>&1; then
+if ! _ep "$ALL_NAMESPACES_LABELED" | jqe '.' >/dev/null 2>&1; then
   ALL_NAMESPACES_LABELED='[]'
 fi
 
@@ -3480,7 +3498,7 @@ PROTECTED_NAMESPACES=$(_ep "$APP_POLICIES_JSON" | jq -c --slurpfile allNs "$TEMP
 ' 2>/dev/null || echo '[]')
 
 # Validate
-if ! _ep "$PROTECTED_NAMESPACES" | jq -e '.' >/dev/null 2>&1; then
+if ! _ep "$PROTECTED_NAMESPACES" | jqe '.' >/dev/null 2>&1; then
   PROTECTED_NAMESPACES='[]'
 fi
 
@@ -3501,7 +3519,7 @@ PROTECTION_UNRESOLVED_POLICIES=$(_ep "$APP_POLICIES_JSON" | jq -c --slurpfile al
     | select((policy_target_ns($allNs)).resolvable | not)
     | .metadata.name ]
 ' 2>/dev/null || echo '[]')
-if ! _ep "$PROTECTION_UNRESOLVED_POLICIES" | jq -e '.' >/dev/null 2>&1; then
+if ! _ep "$PROTECTION_UNRESOLVED_POLICIES" | jqe '.' >/dev/null 2>&1; then
   PROTECTION_UNRESOLVED_POLICIES='[]'
 fi
 PROTECTION_UNRESOLVED_COUNT=$(safe_int "$(_ep "$PROTECTION_UNRESOLVED_POLICIES" | jq 'length // 0')")
@@ -3523,7 +3541,7 @@ PROTECTION_NONSTANDARD_PATTERNS=$(_ep "$APP_POLICIES_JSON" | jq -c --slurpfile a
     | select(($np | length) > 0)
     | { policy: ($p.metadata.name // "unknown"), patterns: $np } ]
 ' 2>/dev/null || echo '[]')
-if ! _ep "$PROTECTION_NONSTANDARD_PATTERNS" | jq -e '.' >/dev/null 2>&1; then
+if ! _ep "$PROTECTION_NONSTANDARD_PATTERNS" | jqe '.' >/dev/null 2>&1; then
   PROTECTION_NONSTANDARD_PATTERNS='[]'
 fi
 PROTECTION_NONSTANDARD_COUNT=$(safe_int "$(_ep "$PROTECTION_NONSTANDARD_PATTERNS" | jq 'length // 0')")
@@ -3737,7 +3755,7 @@ POLICY_ANALYSIS=$(_ep "$APP_POLICIES_JSON" | jq -c --arg k10ns "$NAMESPACE" --sl
 ' 2>/dev/null) || { _jq_fail "policy analysis"; POLICY_ANALYSIS='{"resolved":[],"empty":[],"unresolvable":[],"withNonExistingNs":[],"redundantPairs":[],"summary":{"totalPolicies":0,"emptyCount":0,"unresolvableCount":0,"withNonExistingNsCount":0,"redundantPairCount":0,"redundantPairsGenuine":0,"redundantPairsWithCatchall":0,"pausedCount":0,"enabledCount":0,"pausedStateUnknownCount":0,"pausedSchemaStatus":"probe_refused"}}'; PA_STATUS=NOT_ASSESSED; }
 
 # Validate
-if ! _ep "$POLICY_ANALYSIS" | jq -e '.summary' >/dev/null 2>&1; then
+if ! _ep "$POLICY_ANALYSIS" | jqe '.summary' >/dev/null 2>&1; then
   PA_STATUS=NOT_ASSESSED
   POLICY_ANALYSIS='{"resolved":[],"empty":[],"unresolvable":[],"withNonExistingNs":[],"redundantPairs":[],"summary":{"totalPolicies":0,"emptyCount":0,"unresolvableCount":0,"withNonExistingNsCount":0,"redundantPairCount":0,"redundantPairsGenuine":0,"redundantPairsWithCatchall":0,"pausedCount":0,"enabledCount":0,"pausedStateUnknownCount":0,"pausedSchemaStatus":"probe_refused"}}'
 fi
@@ -3913,7 +3931,7 @@ RESTORE_POINTS_COUNT=$(safe_int "$(_ep "$RESTORE_POINTS_JSON" | jq '.items | len
 # namespaces may each hold a policy of the same name, and a RestorePoint says
 # which one it belongs to through k10.kasten.io/policyNamespace.
 POLICY_NAMES=$(_ep "$POLICIES_JSON" | jq -c '[.items[]? | {ns: (.metadata.namespace // ""), name: .metadata.name}] // []' 2>/dev/null || echo '[]')
-if ! _ep "$POLICY_NAMES" | jq -e '.' >/dev/null 2>&1; then
+if ! _ep "$POLICY_NAMES" | jqe '.' >/dev/null 2>&1; then
   POLICY_NAMES='[]'
 fi
 
@@ -3926,7 +3944,7 @@ fi
 # of its own. An unlabelled import whose policy has been deleted matches
 # neither and is still assessed -- nothing on the object tells it apart.
 IMPORT_POLICY_NAMES=$(_ep "$POLICIES_JSON" | jq -c '[.items[]? | select(any(.spec.actions[]?; .action == "import")) | {ns: (.metadata.namespace // ""), name: .metadata.name}] // []' 2>/dev/null || echo '[]')
-if ! _ep "$IMPORT_POLICY_NAMES" | jq -e '.' >/dev/null 2>&1; then
+if ! _ep "$IMPORT_POLICY_NAMES" | jqe '.' >/dev/null 2>&1; then
   IMPORT_POLICY_NAMES='[]'
 fi
 printf '%s' "$IMPORT_POLICY_NAMES" > "$TEMP_DIR/import_policies.json"
@@ -4034,7 +4052,7 @@ ORPHANED_RP_RESULT=$(_ep "$RESTORE_POINTS_JSON" | jq -c --slurpfile policies "$T
   { orphans: ([ $cand[] | select(.state == "deleted") | del(.state) ] | unique_by([.kind, .name])),
     unverifiable: ([ $cand[] | select(.state == "unknown") ] | unique_by([.kind, .name]) | length) }
 ' 2>/dev/null) || { _jq_fail "orphaned restore points"; ORPHANED_RP_RESULT=""; ORPHANED_RP_STATUS="NOT_ASSESSED"; }
-if [ -n "$ORPHANED_RP_RESULT" ] && _ep "$ORPHANED_RP_RESULT" | jq -e '.orphans' >/dev/null 2>&1; then
+if [ -n "$ORPHANED_RP_RESULT" ] && _ep "$ORPHANED_RP_RESULT" | jqe '.orphans' >/dev/null 2>&1; then
   ORPHANED_RP=$(_ep "$ORPHANED_RP_RESULT" | jq -c '.orphans // []')
   ORPHANED_RP_UNVERIFIABLE_COUNT=$(safe_int "$(_ep "$ORPHANED_RP_RESULT" | jq '.unverifiable // 0')")
 else
@@ -4042,7 +4060,7 @@ else
 fi
 
 # Validate result
-if ! _ep "$ORPHANED_RP" | jq -e '.' >/dev/null 2>&1; then
+if ! _ep "$ORPHANED_RP" | jqe '.' >/dev/null 2>&1; then
   ORPHANED_RP='[]'
   ORPHANED_RP_STATUS="NOT_ASSESSED"
 fi
@@ -4517,7 +4535,7 @@ else
     }
   ' 2>/dev/null) || RESIDUAL_SNAP_SUMMARY=""
 
-  if [ -n "$RESIDUAL_SNAP_SUMMARY" ] && _ep "$RESIDUAL_SNAP_SUMMARY" | jq -e '.' >/dev/null 2>&1; then
+  if [ -n "$RESIDUAL_SNAP_SUMMARY" ] && _ep "$RESIDUAL_SNAP_SUMMARY" | jqe '.' >/dev/null 2>&1; then
     RESIDUAL_SNAP_LISTED=$(safe_int "$(_ep "$RESIDUAL_SNAP_SUMMARY" | jq '.listed // 0')")
     RESIDUAL_SNAP_LOCAL_COUNT=$(safe_int "$(_ep "$RESIDUAL_SNAP_SUMMARY" | jq '.localSnapshots // 0')")
     RESIDUAL_SNAP_IMPORTED_COUNT=$(safe_int "$(_ep "$RESIDUAL_SNAP_SUMMARY" | jq '.imported // 0')")
@@ -4598,7 +4616,7 @@ RP_BY_NAMESPACE_TOP5=$(_ep "$RESTORE_POINTS_JSON" | jq -c '
   | sort_by(.count) | reverse | .[0:5]
 ' 2>/dev/null || echo '[]')
 
-if ! _ep "$RP_BY_NAMESPACE_TOP5" | jq -e '.' >/dev/null 2>&1; then
+if ! _ep "$RP_BY_NAMESPACE_TOP5" | jqe '.' >/dev/null 2>&1; then
   RP_BY_NAMESPACE_TOP5='[]'
 fi
 
@@ -4617,7 +4635,7 @@ PRESETS_READ_REASON=""
 if [ ! -f "$TEMP_DIR/presets_read.ok" ]; then
   PRESETS_READ_OK=false
   PRESETS_READ_REASON="the list of policy presets was refused or failed, so the presets in use are unknown"
-elif ! jq -e '(.items | type) == "array"' "$TEMP_DIR/presets_raw.json" >/dev/null 2>&1; then
+elif ! jqe '(.items | type) == "array"' "$TEMP_DIR/presets_raw.json" >/dev/null 2>&1; then
   PRESETS_READ_OK=false
   PRESETS_READ_REASON="the list of policy presets did not return a JSON list, so the presets in use are unknown"
 fi
@@ -4801,7 +4819,7 @@ FAILED_ACTIONS_TOP5=$(jq -cn "$JQ_DEEPEST_MSG"'
   --slurpfile restoreArr "$TEMP_DIR/restoreactions_clean.json" \
   2>/dev/null) || { _jq_fail "failed actions"; FAILED_ACTIONS_TOP5='[]'; FAILED_ACTIONS_TOP5_STATUS="NOT_ASSESSED"; }
 
-if ! _ep "$FAILED_ACTIONS_TOP5" | jq -e 'type == "array"' >/dev/null 2>&1; then
+if ! _ep "$FAILED_ACTIONS_TOP5" | jqe 'type == "array"' >/dev/null 2>&1; then
   FAILED_ACTIONS_TOP5='[]'
   FAILED_ACTIONS_TOP5_STATUS="NOT_ASSESSED"
 fi
@@ -4880,7 +4898,7 @@ STUCK_ACTIONS=$(jq -cn --argjson threshold "$STUCK_HOURS_THRESHOLD" '
   --slurpfile restoreArr "$TEMP_DIR/restoreactions_clean.json" \
   2>/dev/null || echo '[]')
 
-if ! _ep "$STUCK_ACTIONS" | jq -e '.' >/dev/null 2>&1; then
+if ! _ep "$STUCK_ACTIONS" | jqe '.' >/dev/null 2>&1; then
   STUCK_ACTIONS='[]'
 fi
 
@@ -4931,7 +4949,7 @@ NS_PROTECTION_INPUT=$(jq -cn '
   --slurpfile all "$TEMP_DIR/nspi_all.json" \
   2>/dev/null) || { _jq_fail "namespace protection input"; NS_PROTECTION_INPUT='[]'; }
 
-if ! _ep "$NS_PROTECTION_INPUT" | jq -e '.' >/dev/null 2>&1; then
+if ! _ep "$NS_PROTECTION_INPUT" | jqe '.' >/dev/null 2>&1; then
   NS_PROTECTION_INPUT="$APP_NAMESPACES"
 fi
 
@@ -4997,7 +5015,7 @@ NS_PROTECTION_STATUS=$(jq -cn --argjson threshold "$STALE_DAYS_THRESHOLD" '
   --slurpfile restoreArr "$TEMP_DIR/restoreactions_clean.json" \
   2>/dev/null) || { _jq_fail "namespace protection status"; NS_PROTECTION_STATUS='[]'; NSP_STATUS=NOT_ASSESSED; }
 
-if ! _ep "$NS_PROTECTION_STATUS" | jq -e '.' >/dev/null 2>&1; then
+if ! _ep "$NS_PROTECTION_STATUS" | jqe '.' >/dev/null 2>&1; then
   NS_PROTECTION_STATUS='[]'
   NSP_STATUS=NOT_ASSESSED
 fi
@@ -5045,7 +5063,7 @@ SNAPSHOT_DATA=$(cat "$TEMP_DIR/volsnaps_raw.json" 2>/dev/null | jq "$JQ_TO_GIB"'
 # and a missing/misconfigured VolumeSnapshotClass for a given driver is one of
 # the most frequent root causes of backup failures.
 
-if [ -s "$TEMP_DIR/sc_raw.json" ] && jq -e '.items' "$TEMP_DIR/sc_raw.json" >/dev/null 2>&1; then
+if [ -s "$TEMP_DIR/sc_raw.json" ] && jqe '.items' "$TEMP_DIR/sc_raw.json" >/dev/null 2>&1; then
   SC_RBAC_OK="true"
 else
   SC_RBAC_OK="false"
@@ -5071,7 +5089,7 @@ SC_SUMMARY=$(_ep "$SC_JSON" | jq -c '
 
 SC_DEFAULT_COUNT=$(safe_int "$(_ep "$SC_SUMMARY" | jq '[.[] | select(.isDefault)] | length // 0')")
 
-if [ -s "$TEMP_DIR/vsc_raw.json" ] && jq -e '.items' "$TEMP_DIR/vsc_raw.json" >/dev/null 2>&1; then
+if [ -s "$TEMP_DIR/vsc_raw.json" ] && jqe '.items' "$TEMP_DIR/vsc_raw.json" >/dev/null 2>&1; then
   VSC_RBAC_OK="true"
 else
   VSC_RBAC_OK="false"
@@ -5117,19 +5135,19 @@ VSC_DEFAULT_COUNT=$(safe_int "$(_ep "$VSC_SUMMARY" | jq '[.[] | select(.isDefaul
 # reported "csidriver-api" as the classification source on clusters where the
 # read worked but returned nothing — while the verdict actually came from the
 # name fallback. Require at least one driver before claiming that provenance.
-if [ -s "$TEMP_DIR/csidrivers_raw.json" ] && jq -e '(.items | length) > 0' "$TEMP_DIR/csidrivers_raw.json" >/dev/null 2>&1; then
+if [ -s "$TEMP_DIR/csidrivers_raw.json" ] && jqe '(.items | length) > 0' "$TEMP_DIR/csidrivers_raw.json" >/dev/null 2>&1; then
   CSIDRIVER_RBAC_OK="true"
 else
   CSIDRIVER_RBAC_OK="false"
 fi
 CSIDRIVER_NAMES=$(jq -c '[(.items // [])[]?.metadata.name] | map(select(type == "string")) | unique' \
   "$TEMP_DIR/csidrivers_raw.json" 2>/dev/null || echo '[]')
-if ! _ep "$CSIDRIVER_NAMES" | jq -e '.' >/dev/null 2>&1; then
+if ! _ep "$CSIDRIVER_NAMES" | jqe '.' >/dev/null 2>&1; then
   CSIDRIVER_NAMES='[]'
 fi
 
 VSC_DRIVERS=$(_ep "$VSC_JSON" | jq -c '[.items[]?.driver] | map(select(type == "string")) | unique' 2>/dev/null || echo '[]')
-if ! _ep "$VSC_DRIVERS" | jq -e '.' >/dev/null 2>&1; then
+if ! _ep "$VSC_DRIVERS" | jqe '.' >/dev/null 2>&1; then
   VSC_DRIVERS='[]'
 fi
 
@@ -5162,7 +5180,7 @@ PROVISIONER_CLASSES=$(_ep "$SC_JSON" | jq -c \
       storageClasses: [ $sc[]? | select((.provisioner // "unknown") == $prov) | .metadata.name ]
     })
 ' 2>/dev/null) || { _jq_fail "provisioner classification"; PROVISIONER_CLASSES='[]'; }
-if ! _ep "$PROVISIONER_CLASSES" | jq -e '.' >/dev/null 2>&1; then
+if ! _ep "$PROVISIONER_CLASSES" | jqe '.' >/dev/null 2>&1; then
   PROVISIONER_CLASSES='[]'
 fi
 
@@ -5460,7 +5478,7 @@ if [ "$VM_CRD_EXISTS" = "true" ]; then
       }
     ]
   ' 2>/dev/null)" || { _jq_fail "VM protection coverage"; VM_COVERAGE_JSON='[]'; VMC_STATUS=NOT_ASSESSED; }
-  if ! _ep "$VM_COVERAGE_JSON" | jq -e 'type == "array"' >/dev/null 2>&1; then
+  if ! _ep "$VM_COVERAGE_JSON" | jqe 'type == "array"' >/dev/null 2>&1; then
     _jq_fail "VM protection coverage"
     VM_COVERAGE_JSON='[]'
     VMC_STATUS=NOT_ASSESSED
@@ -5517,7 +5535,7 @@ if [ "$VM_CRD_EXISTS" = "true" ]; then
       }
   ' "$TEMP_DIR/restorepoints_raw.json" 2>/dev/null) \
     || { _jq_fail "VM snapshot consistency"; VM_RP_CONSISTENCY='{"applicationConsistent":0,"crashConsistent":0,"unknown":0,"total":0}'; }
-  if ! _ep "$VM_RP_CONSISTENCY" | jq -e '.total' >/dev/null 2>&1; then
+  if ! _ep "$VM_RP_CONSISTENCY" | jqe '.total' >/dev/null 2>&1; then
     VM_RP_CONSISTENCY='{"applicationConsistent":0,"crashConsistent":0,"unknown":0,"total":0}'
   fi
   VM_RP_CRASH_CONSISTENT=$(safe_int "$(_ep "$VM_RP_CONSISTENCY" | jq '.crashConsistent // 0')")
@@ -5648,7 +5666,7 @@ else
     if [ -n "$HELM_RELEASE_RAW" ]; then
       # Helm release encoding: base64 -> base64 -> gzip -> JSON
       HELM_VALUES=$(_ep "$HELM_RELEASE_RAW" | base64 -d 2>/dev/null | base64 -d 2>/dev/null | gunzip 2>/dev/null | jq -c '.config // {}' 2>/dev/null || echo '{}')
-      if _ep "$HELM_VALUES" | jq -e 'keys | length > 0' >/dev/null 2>&1; then
+      if _ep "$HELM_VALUES" | jqe 'keys | length > 0' >/dev/null 2>&1; then
         HELM_VALUES_SOURCE="helm-secret"
       else
         HELM_VALUES='{}'
@@ -5659,7 +5677,7 @@ else
   # Fallback: helm CLI
   if [ "$HELM_VALUES_SOURCE" = "none" ] && command -v helm >/dev/null 2>&1; then
     HELM_VALUES=$(helm get values k10 -n "$NAMESPACE" -o json 2>/dev/null || echo '{}')
-    if _ep "$HELM_VALUES" | jq -e 'keys | length > 0' >/dev/null 2>&1; then
+    if _ep "$HELM_VALUES" | jqe 'keys | length > 0' >/dev/null 2>&1; then
       HELM_VALUES_SOURCE="helm-cli"
     else
       HELM_VALUES='{}'
@@ -5943,7 +5961,7 @@ if [ -z "$_ea" ]; then
   _ea=$(echo "$K10_CM_JSON" | jq -r '.excludedApps // empty' 2>/dev/null)
 fi
 if [ -n "$_ea" ]; then
-  if echo "$_ea" | jq -e 'type == "array"' >/dev/null 2>&1; then
+  if echo "$_ea" | jqe 'type == "array"' >/dev/null 2>&1; then
     EXCLUDED_APPS_JSON="$_ea"
   else
     EXCLUDED_APPS_JSON=$(echo "$_ea" | jq -Rc 'split(",") | map(gsub("^ +| +$";""))' 2>/dev/null || echo '[]')
@@ -6010,7 +6028,7 @@ UNPROTECTED_BREAKDOWN_JSON=$(jq -cn \
     # toward "everything excluded" — an error here must never hide real gaps.
     UNPROTECTED_BREAKDOWN_JSON="{\"total\":${UNPROTECTED_COUNT:-0},\"excludedByHelm\":0,\"excludedByPolicy\":0,\"deliberatelyExcluded\":0,\"backedUpDespiteSelector\":0,\"backedUpDespiteSelectorNamespaces\":[],\"actionable\":${UNPROTECTED_COUNT:-0},\"actionableNamespaces\":${UNPROTECTED_NS_JSON:-[]}}"
   }
-if ! _ep "$UNPROTECTED_BREAKDOWN_JSON" | jq -e '.' >/dev/null 2>&1; then
+if ! _ep "$UNPROTECTED_BREAKDOWN_JSON" | jqe '.' >/dev/null 2>&1; then
   BRK_STATUS=NOT_ASSESSED
   UNPROTECTED_BREAKDOWN_JSON="{\"total\":${UNPROTECTED_COUNT:-0},\"excludedByHelm\":0,\"excludedByPolicy\":0,\"deliberatelyExcluded\":0,\"backedUpDespiteSelector\":0,\"backedUpDespiteSelectorNamespaces\":[],\"actionable\":${UNPROTECTED_COUNT:-0},\"actionableNamespaces\":${UNPROTECTED_NS_JSON:-[]}}"
 fi
@@ -6130,7 +6148,7 @@ K10_RBAC_PATTERN="^k10-|^kasten-"
 
 # --- ClusterRoles ---
 CR_RAW_VALID=true
-if ! jq -e '.items' "$TEMP_DIR/clusterroles_raw.json" >/dev/null 2>&1; then
+if ! jqe '.items' "$TEMP_DIR/clusterroles_raw.json" >/dev/null 2>&1; then
   CR_RAW_VALID=false
 fi
 if [ "$CR_RAW_VALID" = "true" ]; then
@@ -6158,7 +6176,7 @@ else
   K10_CLUSTERROLES_JSON='[]'
   CLUSTERROLES_RBAC_ACCESSIBLE="false"
 fi
-if ! _ep "$K10_CLUSTERROLES_JSON" | jq -e '.' >/dev/null 2>&1; then
+if ! _ep "$K10_CLUSTERROLES_JSON" | jqe '.' >/dev/null 2>&1; then
   K10_CLUSTERROLES_JSON='[]'
 fi
 K10_CLUSTERROLES_COUNT=$(_ep "$K10_CLUSTERROLES_JSON" | jq 'length // 0')
@@ -6171,13 +6189,13 @@ debug "K10 ClusterRoles: $K10_CLUSTERROLES_COUNT (RBAC accessible: $CLUSTERROLES
 #   (a) its name matches the k10-/kasten- pattern, OR
 #   (b) its roleRef.name matches a K10 ClusterRole we just inventoried
 CRB_RAW_VALID=true
-if ! jq -e '.items' "$TEMP_DIR/clusterrolebindings_raw.json" >/dev/null 2>&1; then
+if ! jqe '.items' "$TEMP_DIR/clusterrolebindings_raw.json" >/dev/null 2>&1; then
   CRB_RAW_VALID=false
 fi
 
 # Build the list of K10 ClusterRole names for cross-reference
 K10_CR_NAMES=$(_ep "$K10_CLUSTERROLES_JSON" | jq -c '[.[].name] // []')
-if ! _ep "$K10_CR_NAMES" | jq -e '.' >/dev/null 2>&1; then
+if ! _ep "$K10_CR_NAMES" | jqe '.' >/dev/null 2>&1; then
   K10_CR_NAMES='[]'
 fi
 
@@ -6204,7 +6222,7 @@ else
   K10_CRB_JSON='[]'
   CRB_RBAC_ACCESSIBLE="false"
 fi
-if ! _ep "$K10_CRB_JSON" | jq -e '.' >/dev/null 2>&1; then
+if ! _ep "$K10_CRB_JSON" | jqe '.' >/dev/null 2>&1; then
   K10_CRB_JSON='[]'
 fi
 K10_CRB_COUNT=$(_ep "$K10_CRB_JSON" | jq 'length // 0')
@@ -6214,7 +6232,7 @@ debug "K10 ClusterRoleBindings: $K10_CRB_COUNT (RBAC accessible: $CRB_RBAC_ACCES
 
 # --- Roles (namespace-scoped) ---
 ROLES_RAW_VALID=true
-if ! jq -e '.items' "$TEMP_DIR/roles_raw.json" >/dev/null 2>&1; then
+if ! jqe '.items' "$TEMP_DIR/roles_raw.json" >/dev/null 2>&1; then
   ROLES_RAW_VALID=false
 fi
 if [ "$ROLES_RAW_VALID" = "true" ]; then
@@ -6237,7 +6255,7 @@ else
   K10_ROLES_JSON='[]'
   ROLES_RBAC_ACCESSIBLE="false"
 fi
-if ! _ep "$K10_ROLES_JSON" | jq -e '.' >/dev/null 2>&1; then
+if ! _ep "$K10_ROLES_JSON" | jqe '.' >/dev/null 2>&1; then
   K10_ROLES_JSON='[]'
 fi
 K10_ROLES_COUNT=$(_ep "$K10_ROLES_JSON" | jq 'length // 0')
@@ -6245,12 +6263,12 @@ K10_ROLES_COUNT=$(_ep "$K10_ROLES_JSON" | jq 'length // 0')
 
 # --- RoleBindings (namespace-scoped) ---
 RB_RAW_VALID=true
-if ! jq -e '.items' "$TEMP_DIR/rolebindings_raw.json" >/dev/null 2>&1; then
+if ! jqe '.items' "$TEMP_DIR/rolebindings_raw.json" >/dev/null 2>&1; then
   RB_RAW_VALID=false
 fi
 
 K10_ROLE_NAMES=$(_ep "$K10_ROLES_JSON" | jq -c '[.[].name] // []')
-if ! _ep "$K10_ROLE_NAMES" | jq -e '.' >/dev/null 2>&1; then
+if ! _ep "$K10_ROLE_NAMES" | jqe '.' >/dev/null 2>&1; then
   K10_ROLE_NAMES='[]'
 fi
 
@@ -6280,7 +6298,7 @@ else
   K10_RB_JSON='[]'
   RB_RBAC_ACCESSIBLE="false"
 fi
-if ! _ep "$K10_RB_JSON" | jq -e '.' >/dev/null 2>&1; then
+if ! _ep "$K10_RB_JSON" | jqe '.' >/dev/null 2>&1; then
   K10_RB_JSON='[]'
 fi
 K10_RB_COUNT=$(_ep "$K10_RB_JSON" | jq 'length // 0')
@@ -6301,7 +6319,7 @@ ALL_RBAC_SUBJECTS=$(jq -c -n \
   | unique_by([.kind, .name, (.namespace // "")])
 ' 2>/dev/null) || { _jq_fail "K10 RBAC subjects"; ALL_RBAC_SUBJECTS='[]'; }
 
-if ! _ep "$ALL_RBAC_SUBJECTS" | jq -e '.' >/dev/null 2>&1; then
+if ! _ep "$ALL_RBAC_SUBJECTS" | jqe '.' >/dev/null 2>&1; then
   ALL_RBAC_SUBJECTS='[]'
 fi
 
@@ -6631,7 +6649,7 @@ K10_PVC_SOURCE="cluster-wide"
 K10_PVCS_RAW=$(jq -c --arg ns "$NAMESPACE" \
   '{items: [((.items // [])[]? | select(.metadata.namespace == $ns))]}' \
   "$TEMP_DIR/pvcs_raw.json" 2>/dev/null || echo '{"items":[]}')
-if ! _ep "$K10_PVCS_RAW" | jq -e '.items' >/dev/null 2>&1; then
+if ! _ep "$K10_PVCS_RAW" | jqe '.items' >/dev/null 2>&1; then
   K10_PVCS_RAW='{"items":[]}'
 fi
 if [ "$(_ep "$K10_PVCS_RAW" | jq '.items | length')" -eq 0 ]; then
@@ -6652,7 +6670,7 @@ K10_PROFILE_PVC_NAMES=$(_ep "$PROFILES_JSON" | jq -c '
     | select(type == "string" and . != "")
   ] | unique
 ' 2>/dev/null) || { _jq_fail "profile-referenced PVC names"; K10_PROFILE_PVC_NAMES='[]'; }
-if ! _ep "$K10_PROFILE_PVC_NAMES" | jq -e '.' >/dev/null 2>&1; then
+if ! _ep "$K10_PROFILE_PVC_NAMES" | jqe '.' >/dev/null 2>&1; then
   K10_PROFILE_PVC_NAMES='[]'
 fi
 
@@ -6749,7 +6767,7 @@ K10_PVC_CLASSIFIED=$(_ep "$K10_PVCS_RAW" | jq -c \
       )
   ] | sort_by(.name)
 ' 2>/dev/null) || { _jq_fail "K10 infrastructure volumes"; K10_PVC_CLASSIFIED='[]'; }
-if ! _ep "$K10_PVC_CLASSIFIED" | jq -e '.' >/dev/null 2>&1; then
+if ! _ep "$K10_PVC_CLASSIFIED" | jqe '.' >/dev/null 2>&1; then
   K10_PVC_CLASSIFIED='[]'
 fi
 
@@ -6790,7 +6808,7 @@ K10_PVC_FINDINGS=$(_ep "$K10_INFRA_VOLUMES" | jq -c '
       }
   ]
 ' 2>/dev/null) || { _jq_fail "K10 infrastructure volume findings"; K10_PVC_FINDINGS='[]'; }
-if ! _ep "$K10_PVC_FINDINGS" | jq -e '.' >/dev/null 2>&1; then
+if ! _ep "$K10_PVC_FINDINGS" | jqe '.' >/dev/null 2>&1; then
   K10_PVC_FINDINGS='[]'
 fi
 
@@ -6872,7 +6890,8 @@ _sr_read_cm() {
   _cm_json=""; _cm_reason=""; _cm_state="unknown"
   _cm_err="$TEMP_DIR/sr_cm_$1.err"
   if _cm_json=$($CLI -n "$NAMESPACE" get configmap "$1" -o json 2>"$_cm_err"); then
-    if _ep "$_cm_json" | jq -e --arg n "$1" '(.kind == "ConfigMap") and (.metadata.name == $n)' >/dev/null 2>&1; then
+    # shellcheck disable=SC2016 # jq program in single quotes (jqe wraps jq -e)
+    if _ep "$_cm_json" | jqe --arg n "$1" '(.kind == "ConfigMap") and (.metadata.name == $n)' >/dev/null 2>&1; then
       _cm_state="found"
     else
       _cm_json=""; _cm_reason="the read returned something other than the ConfigMap"
@@ -6916,7 +6935,7 @@ debug "Storage repository: Found $REPO_NAMES_COUNT repositories"
 
 _sr_list_readable() {
   [ -s "$1" ] || return 1
-  jq -e 'has("items")' < "$1" >/dev/null 2>&1
+  jqe 'has("items")' < "$1" >/dev/null 2>&1
 }
 # Where each profile points NOW, so a repository can be compared against it.
 # A profile name surviving is not the same as that profile still pointing at
@@ -6972,7 +6991,7 @@ if _sr_list_readable "$TEMP_DIR/namespaces_raw.json"; then
 else
   printf 'null\n' > "$TEMP_DIR/sr_ns_uids.json"
 fi
-jq -e 'type == "object" or type == "null"' "$TEMP_DIR/sr_ns_uids.json" >/dev/null 2>&1 \
+jqe 'type == "object" or type == "null"' "$TEMP_DIR/sr_ns_uids.json" >/dev/null 2>&1 \
   || printf 'null\n' > "$TEMP_DIR/sr_ns_uids.json"
 
 
@@ -8134,7 +8153,7 @@ STORAGE_REPO_MAINT_PODS=$(cat "$TEMP_DIR/pods.json" 2>/dev/null | jq -c '
           ) | if length > 0 then .[0] else null end
         )
       } ]' 2>/dev/null) || STORAGE_REPO_MAINT_PODS='[]'
-_ep "$STORAGE_REPO_MAINT_PODS" | jq -e 'type == "array"' >/dev/null 2>&1 || STORAGE_REPO_MAINT_PODS='[]'
+_ep "$STORAGE_REPO_MAINT_PODS" | jqe 'type == "array"' >/dev/null 2>&1 || STORAGE_REPO_MAINT_PODS='[]'
 
 # KDL writes {"items":[]} when the pod list cannot be read, so an empty list is
 # ambiguous on its own. A K10 namespace always runs pods, so seeing ANY pod
@@ -8262,7 +8281,7 @@ if _sr_list_readable "$TEMP_DIR/policies_raw.json"; then
 else
   printf 'null\n' > "$TEMP_DIR/sr_policy_owners.json"
 fi
-jq -e 'type == "object" or type == "null"' "$TEMP_DIR/sr_policy_owners.json" >/dev/null 2>&1 \
+jqe 'type == "object" or type == "null"' "$TEMP_DIR/sr_policy_owners.json" >/dev/null 2>&1 \
   || printf 'null\n' > "$TEMP_DIR/sr_policy_owners.json"
 debug "Storage repository: policy owners $(jq -r 'if . == null then "unreadable" else "\(length) (paused \([.[] | select(.paused == true)] | length))" end' "$TEMP_DIR/sr_policy_owners.json" 2>/dev/null)"
 
@@ -8360,7 +8379,7 @@ if [ -f "$TEMP_DIR/rpc_read.ok" ] && _sr_list_readable "$TEMP_DIR/rpc_raw.json";
 else
   printf 'null\n' > "$TEMP_DIR/sr_rpc_index.json"
 fi
-jq -e 'type == "object" or type == "null"' "$TEMP_DIR/sr_rpc_index.json" >/dev/null 2>&1 \
+jqe 'type == "object" or type == "null"' "$TEMP_DIR/sr_rpc_index.json" >/dev/null 2>&1 \
   || printf 'null\n' > "$TEMP_DIR/sr_rpc_index.json"
 debug "Storage repository: restore point index $(jq -r 'if . == null then "unreadable" else "\(.total) listed, \(.byNamespace | length) volumedata namespace(s) referenced" end' "$TEMP_DIR/sr_rpc_index.json" 2>/dev/null)"
 
@@ -8408,7 +8427,7 @@ mkdir -p "$SR_RPC_ART_DIR"
 _ep "$STORAGE_REPO_MAINTENANCE" | jq -c '[ .[]? | select(type == "object") | select(.contentType == "dr")
     | .policyName | select(type == "string") ] | unique' \
   > "$TEMP_DIR/sr_dr_pols.json" 2>/dev/null || printf '[]\n' > "$TEMP_DIR/sr_dr_pols.json"
-jq -e 'type == "array"' "$TEMP_DIR/sr_dr_pols.json" >/dev/null 2>&1 || printf '[]\n' > "$TEMP_DIR/sr_dr_pols.json"
+jqe 'type == "array"' "$TEMP_DIR/sr_dr_pols.json" >/dev/null 2>&1 || printf '[]\n' > "$TEMP_DIR/sr_dr_pols.json"
 jq -r --slurpfile vdF "$TEMP_DIR/sr_vd_apps.json" --slurpfile drF "$TEMP_DIR/sr_dr_pols.json" \
     --arg now "$STORAGE_REPO_NOW" --argjson grace "$RESIDUAL_EXPIRY_GRACE_DAYS" '
   def iso_epoch: try (strptime("%Y-%m-%dT%H:%M:%SZ") | mktime) catch null;
@@ -8450,7 +8469,7 @@ wait
 cat "$SR_RPC_ART_DIR"/*.json 2>/dev/null \
   | jq -s -c 'map(select(type == "object" and (.name | type) == "string")) | map({key: .name, value: .}) | from_entries' \
     > "$TEMP_DIR/sr_rpc_art.json" 2>/dev/null || printf '{}\n' > "$TEMP_DIR/sr_rpc_art.json"
-jq -e 'type == "object"' "$TEMP_DIR/sr_rpc_art.json" >/dev/null 2>&1 || printf '{}\n' > "$TEMP_DIR/sr_rpc_art.json"
+jqe 'type == "object"' "$TEMP_DIR/sr_rpc_art.json" >/dev/null 2>&1 || printf '{}\n' > "$TEMP_DIR/sr_rpc_art.json"
 SR_RPC_ART_REQUESTED=$_art_i
 SR_RPC_ART_READ=$(jq 'length' "$TEMP_DIR/sr_rpc_art.json" 2>/dev/null || echo 0)
 case "$SR_RPC_ART_READ" in ''|*[!0-9]*) SR_RPC_ART_READ=0 ;; esac
@@ -10004,7 +10023,7 @@ STORAGE_REPO_MAINTENANCE=$(_ep "$STORAGE_REPO_MAINTENANCE" | jq -c \
   --arg inactiveThreshold "$STORAGE_REPO_INACTIVE_THRESHOLD_DAYS" \
   --arg now "$STORAGE_REPO_NOW" -f "$SR_MAINT_PROGRAM" 2>/dev/null) || { _jq_fail "storage repository maintenance"; STORAGE_REPO_MAINTENANCE='[]'; }
 
-if ! _ep "$STORAGE_REPO_MAINTENANCE" | jq -e '.' >/dev/null 2>&1; then
+if ! _ep "$STORAGE_REPO_MAINTENANCE" | jqe '.' >/dev/null 2>&1; then
   STORAGE_REPO_MAINTENANCE='[]'
 fi
 
@@ -10013,7 +10032,7 @@ STORAGE_REPO_COUNT=$(_ep "$STORAGE_REPO_MAINTENANCE" | jq 'length // 0')
 # summary rows read these, so a summary count IS the number of rows carrying
 # its key. Small object, safe as an argument.
 SR_CAT_COUNTS=$(_ep "$STORAGE_REPO_MAINTENANCE" | jq -c '[.[].categories[]?] | group_by(.) | map({key: .[0], value: length}) | from_entries' 2>/dev/null)
-_ep "$SR_CAT_COUNTS" | jq -e 'type == "object"' >/dev/null 2>&1 || SR_CAT_COUNTS='{}'
+_ep "$SR_CAT_COUNTS" | jqe 'type == "object"' >/dev/null 2>&1 || SR_CAT_COUNTS='{}'
 STORAGE_REPO_UNKNOWN_COUNT=$(_ep "$STORAGE_REPO_MAINTENANCE" | jq '[.[] | select(.status == "UNKNOWN")] | length // 0')
 STORAGE_REPO_STALE_COUNT=$(_ep "$STORAGE_REPO_MAINTENANCE" | jq '[.[] | select(.status == "STALE")] | length // 0')
 STORAGE_REPO_FAILING_COUNT=$(_ep "$STORAGE_REPO_MAINTENANCE" | jq '[.[] | select(.status == "FAILING")] | length // 0')
@@ -10117,7 +10136,7 @@ STORAGE_REPO_FAILSET=$(_ep "$STORAGE_REPO_MAINTENANCE" | jq -c '
       quietIdle:   ([ $quiet[] | select(.inactive == true) ] | length),
       quietOrphan: ([ $quiet[] | select(.orphaned == true) ] | length) }' 2>/dev/null) \
   || STORAGE_REPO_FAILSET='{"eligible":0,"active":0,"activeNeverRan":0,"activeRetained":0,"activeRetainedUncounted":0,"activeUnverified":0,"activeExpiring":0,"activeWritten":0,"quiet":0,"quietNeverWritten":0,"quietCountZero":0,"quietProfileUnreachable":0,"quietNoRetainer":0,"quietNoRestorePoints":0,"quietDrOwnershipBlock":0,"quietMaintenanceFeatureOff":0,"quietIdle":0,"quietOrphan":0}'
-_ep "$STORAGE_REPO_FAILSET" | jq -e 'type == "object"' >/dev/null 2>&1 \
+_ep "$STORAGE_REPO_FAILSET" | jqe 'type == "object"' >/dev/null 2>&1 \
   || STORAGE_REPO_FAILSET='{"eligible":0,"active":0,"activeNeverRan":0,"activeRetained":0,"activeRetainedUncounted":0,"activeUnverified":0,"activeExpiring":0,"activeWritten":0,"quiet":0,"quietNeverWritten":0,"quietCountZero":0,"quietProfileUnreachable":0,"quietNoRetainer":0,"quietNoRestorePoints":0,"quietDrOwnershipBlock":0,"quietMaintenanceFeatureOff":0,"quietIdle":0,"quietOrphan":0}'
 STORAGE_REPO_ACTIVE_FAILING_COUNT=$(_ep "$STORAGE_REPO_FAILSET" | jq -r '.active')
 STORAGE_REPO_ACTIVE_NEVER_RAN_COUNT=$(_ep "$STORAGE_REPO_FAILSET" | jq -r '.activeNeverRan // 0')
@@ -11775,7 +11794,7 @@ anonymize_report() {
   jq --slurpfile map "$_an_dir/map.json" --arg saltmode "$_an_mode" --arg hashalg "$_an_tool" \
     --arg k10ns "${NAMESPACE-}" --arg saltid "$_an_sid" \
     -f "$_an_dir/pass3.jq" "$1" > "$2" || return 1
-  jq -e . "$2" >/dev/null 2>&1 || return 1
+  jqe . "$2" >/dev/null 2>&1 || return 1
   # Post-check: nothing but identifier positions may differ from the raw report.
   # A violation is a defect of the anonymizer, never something to ship: no report.
   if ! jq -rn --slurpfile raw "$1" --slurpfile anon "$2" --slurpfile map "$_an_dir/map.json" --arg k10ns "${NAMESPACE-}" -f "$_an_dir/pass4.jq" \

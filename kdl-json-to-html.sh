@@ -123,7 +123,7 @@ command -v jq >/dev/null 2>&1 || {
 # Without this check, malformed input (truncated file, mixed stdout/stderr,
 # non-KDL JSON) would fail mid-render with cryptic jq errors pointing at
 # lines deep inside the 800-line rendering logic.
-if ! jq -e . "$INPUT_JSON" >/dev/null 2>&1; then
+if [ ! -s "$INPUT_JSON" ] || ! jq -e . "$INPUT_JSON" >/dev/null 2>&1; then
   echo "ERROR: Input file is not valid JSON: $INPUT_JSON" >&2
   echo "  The file may be truncated, contain mixed output (e.g. logs + JSON)," >&2
   echo "  or not be a KDL output file." >&2

@@ -116,7 +116,7 @@ kdl_trend_run() {
       echo "Error: report not readable: $_f" >&2
       exit 100
     fi
-    if ! jq -e 'type == "object"' "$_f" >/dev/null 2>&1; then
+    if [ ! -s "$_f" ] || ! jq -e 'type == "object"' "$_f" >/dev/null 2>&1; then
       echo "Error: report is not a JSON object: $_f" >&2
       exit 100
     fi
@@ -565,11 +565,11 @@ if [ ! -r "$CURRENT" ]; then
 fi
 
 # Validate JSON
-if ! jq -e '.' "$BASELINE" >/dev/null 2>&1; then
+if [ ! -s "$BASELINE" ] || ! jq -e '.' "$BASELINE" >/dev/null 2>&1; then
   echo "Error: baseline is not valid JSON: $BASELINE" >&2
   exit 100
 fi
-if ! jq -e '.' "$CURRENT" >/dev/null 2>&1; then
+if [ ! -s "$CURRENT" ] || ! jq -e '.' "$CURRENT" >/dev/null 2>&1; then
   echo "Error: current is not valid JSON: $CURRENT" >&2
   exit 100
 fi
