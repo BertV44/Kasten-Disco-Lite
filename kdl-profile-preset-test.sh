@@ -161,7 +161,9 @@ echo "Old script (proves the fixtures expose the bugs)"
 if [ -f "$KDL_OLD" ]; then
   run "$KDL_OLD" old
   eq "old: profile summary lost (items [])" "0 0" "$(jq -r '"\(.profileValidation.items | length) \(.profileValidation.failedCount)"' "$WORK/old.json")"
-  eq "old: preset frequency unread (null for the new layout)" "null" "$(jq -r '.policyPresets.items[] | select(.name=="pre-new") | .frequency' "$WORK/old.json")"
+  # 2.7.3 either reads a null frequency on the new layout or drops the preset
+  # list altogether (items []); both are the defect, an actual value is not.
+  eq "old: preset frequency unread (null, or the preset dropped)" "null" "$(jq -r '[.policyPresets.items[]? | select(.name=="pre-new") | .frequency] | first // null' "$WORK/old.json")"
   KDL_PRESETS_MODE=forbidden run "$KDL_OLD" old-forbidden
   eq "old: a refused list reads NOT_USED with a count of 0 (no status key at all)" "null NOT_USED 0" "$(jq -r '"\(.policyPresets.status) \(.bestPractices.policyPresets) \(.policyPresets.count)"' "$WORK/old-forbidden.json")"
 else
