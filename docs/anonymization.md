@@ -107,6 +107,44 @@ field. The list of enumeration values is kept by hand in `KDL.sh`
 (`ENUMV-BEGIN` / `ENUMV-END`); `kdl-anonymize-test.sh` fails when the schema has an
 enumeration it lacks.
 
+## The map file (`--anonymize-map`)
+
+Without `--anonymize-map`, no table is written anywhere: with the default random
+salt, nobody (the user included) can map a pseudonym back to its real name.
+
+With it, KDL writes a JSON file, owner-only (mode 600), that lists every
+replacement made in this report:
+
+```json
+{
+  "ids":  { "kdrill-demo": "ns-048213", "storj-new": "profile-102944",
+            "k10-route-kasten-io.apps.example.home": "host-382146.example.invalid" },
+  "labk": { "lab-test": "label-231190" },
+  "labv": { "k10-rbac-check": "lval-507727" },
+  "counts": { "ns": 9, "policy": 6, "profile": 4, "repo": 9, "host": 2 },
+  "warning": "Maps pseudonyms back to the real names. Keep it on the customer side; never send it."
+}
+```
+
+- `ids`: real name -> pseudonym, for every identifier (names, hosts, IPs,
+  UUIDs, ...);
+- `labk` / `labv`: custom label keys and label values -> pseudonym;
+- `counts`: how many pseudonyms of each class the report holds.
+
+The salt is not in the file. To look a pseudonym up, search its value, for
+example `jq -r '.ids | to_entries[] | select(.value == "policy-048213") | .key' map.json`.
+
+Typical support workflow:
+
+1. The customer runs KDL with `--anonymize --anonymize-map` and sends **only**
+   the anonymized report.
+2. Support answers with pseudonyms ("`policy-048213` has no export action").
+3. The customer finds the real name in the map, which never left the site.
+
+With a fixed salt (`KDL_ANON_SALT`) the pseudonyms are the same at every run,
+so one map stays valid across reports and `kdl-diff.sh` can compare them; with
+a random salt, each run needs its own map.
+
 ## What is replaced
 
 An identifier is collected from three sources:

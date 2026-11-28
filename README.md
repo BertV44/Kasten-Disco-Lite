@@ -111,7 +111,7 @@ instead of `oc login`: see [docs/rbac.md](docs/rbac.md#run-kdl-as-the-kdl-servic
 | `--output FILE` | Write output to FILE (auto-detects `.json` for JSON mode) |
 | `--anonymize` | Replace names, hosts, IPs, UUIDs and other identifiers with pseudonyms before the report leaves the machine. Applies to the JSON and to the terminal report (rendered from the anonymized JSON); the HTML rendered from that JSON is anonymized too. Rules and limits: [docs/anonymization.md](docs/anonymization.md) |
 | `--anonymize-salt VALUE` | Secret salt: same salt, same pseudonyms at every run, so `kdl-diff.sh` can compare two anonymized reports. Prefer the `KDL_ANON_SALT` environment variable. Without it, a random salt is used per run |
-| `--anonymize-map FILE` | Also write the pseudonym-to-real-name table to FILE (mode 600). Keep it on the customer side |
+| `--anonymize-map FILE` | Also write the real-name -> pseudonym table to FILE (mode 600), to look pseudonyms up later. Keep it on the customer side; see [the map file](docs/anonymization.md#the-map-file---anonymize-map) |
 | `--version`, `-V` | Show version and exit |
 | `--help`, `-h` | Show usage help and exit |
 

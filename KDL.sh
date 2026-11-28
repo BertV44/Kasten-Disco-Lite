@@ -498,7 +498,7 @@ Options:
                 KDL_ANON_SALT environment variable (VALUE is visible in ps). Without a
                 salt, a random one is used for each run
   --anonymize-map FILE
-                Also write the pseudonym -> real name table to FILE (mode 600). Keep it
+                Also write the real name -> pseudonym table to FILE (mode 600). Keep it
                 at the customer; it undoes the anonymization
   --version     Show version and exit
   --help        Show this help message
