@@ -38,16 +38,16 @@ Free-text fields (`note`, `verdictGloss`, `procedureError`, ...) are plain strin
 
 ## Validating a report
 
-Any draft 2020-12 validator works. The repository ships a check that also verifies the three version declarations agree:
+Any draft 2020-12 validator works. With Python:
 
 ```bash
 python3 -m pip install jsonschema        # once; a virtualenv is fine
-.github/scripts/check-schema.sh discovery.json
+python3 -c 'import json,sys,jsonschema; jsonschema.validate(json.load(open(sys.argv[2])), json.load(open(sys.argv[1]))); print("valid")' kdl-report.schema.json discovery.json
 ```
 
-It fails when the report does not validate, when `schemaVersion` differs from `KDL_SCHEMA_VERSION` in `KDL.sh`, or when `KDL_SCHEMA_VERSION` differs from the `schemaVersion` constant in the schema. With a virtualenv, point `KDL_PYTHON` at its interpreter (`KDL_PYTHON=.venv/bin/python`). The exit status is 0 (valid), 1 (check failed) or 2 (missing prerequisite or bad usage).
-
-Any other draft 2020-12 validator can be pointed at `kdl-report.schema.json` directly; only `check-schema.sh` also checks the version declarations.
+The `schemaVersion` of the report must equal the `const` of
+`properties.schemaVersion` in the schema it is validated against: use the
+schema shipped with the same KDL release.
 
 ## Changing the report (maintainers)
 
@@ -57,5 +57,5 @@ Every change to the JSON shape is a change to the schema, in the same commit.
 2. In `kdl-report.schema.json`, find the section under `$defs` (`$defs/<sectionName>`; the top-level `properties` only reference them) and add the key under its `properties`, with the type, `["...","null"]` if it can be unknown, and an `enum` if the value set is finite. For a key that KDL always publishes, add it to the section's `required`.
 3. A brand new top-level key also needs an entry in the root `properties` (a `$ref` to a new `$defs/<name>`, or an inline schema for a scalar) and in the root `required`.
 4. Reuse the shared definitions at the top of `$defs`: `count`, `nullableString`, `nullableBoolean`, `nullableInteger`, `nullableNumber`, `stringList`, `okOrNotAssessed`.
-5. Bump `KDL_SCHEMA_VERSION` in `KDL.sh` and the `const` of `properties.schemaVersion` in the schema together, following the rules above. `check-schema.sh` refuses a mismatch.
-6. Run `.github/scripts/check-schema.sh` on a report from the change.
+5. Bump `KDL_SCHEMA_VERSION` in `KDL.sh` and the `const` of `properties.schemaVersion` in the schema together, following the rules above.
+6. Validate a report from the change against the schema. The maintainer CI (on the development branch) also checks that the three version declarations agree.

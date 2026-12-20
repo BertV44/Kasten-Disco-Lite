@@ -45,3 +45,6 @@ kdl-selector-combined-test.sh
 kdl-render-test.sh
 .scratch/
 kdl-argsize-test.sh
+
+# CI: maintainer tooling, kept on the development branch like the harnesses.
+.github/
