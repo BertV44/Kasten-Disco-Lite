@@ -261,12 +261,209 @@ trap '' PIPE 2>/dev/null || true
 ### -------------------------
 ### Args & flags
 ### -------------------------
-KDL_VERSION="2.7.3"
+KDL_VERSION="2.8.0"
+
+# Version of the JSON report contract (kdl-report.schema.json), independent of
+# KDL_VERSION. MAJOR: a key removed or renamed, or a type changed. MINOR: a key
+# added, or an enum value added. PATCH: description-only schema correction.
+# Defined here once: the JSON, .github/scripts/check-schema.sh and the schema
+# file must all carry this same value. A report without schemaVersion predates
+# KDL 2.8.0. See docs/json-schema.md.
+KDL_SCHEMA_VERSION="1.0.0"
 
 # Highest Kasten release this build was validated against (#kasten-v9).
 # Surfaced in the report so a newer cluster is flagged as "not yet validated"
 # instead of silently analysed with stale assumptions.
 KDL_KASTEN_TESTED_MAX="9.0"
+
+# Best-practices catalog: the ONE place a check is declared. One line per
+# check, in report order:   key | severity | label | doc | rule
+#   key       the key published under `bestPractices` in the JSON
+#   severity  crit | warn | info, or  value-dependent:<base>  when the severity
+#             follows the VALUE (rule says how; <base> is the fallback)
+#   label     the row name in docs/best-practices.md, verbatim
+#   doc       the doc page that carries that row
+#   rule      only for value-dependent: how the value moves the severity
+# Published as `bestPracticesCatalog` in the JSON. kdl-json-to-html.sh and
+# kdl-diff.sh read it from the report and keep an embedded copy of this table
+# for reports older than 2.8.0; .github/scripts/check-bp-catalog.sh compares
+# all copies by set equality. The text must contain no `|` other than the
+# column separators.
+BP_CATALOG_TABLE=$(cat <<'KDL_BP_CATALOG'
+disasterRecovery|crit|Disaster Recovery|best-practices.md|
+immutability|warn|Immutability|best-practices.md|
+policyPresets|info|Policy Presets|best-practices.md|
+monitoring|info|Monitoring|best-practices.md|
+resourceLimits|info|Resource Limits|best-practices.md|
+namespaceProtection|warn|Namespace Protection|best-practices.md|
+vmProtection|warn|VM Protection|best-practices.md|
+vmSnapshotConsistency|warn|VM snapshot consistency|best-practices.md|
+authentication|crit|Authentication|best-practices.md|
+encryption|info|KMS Encryption|best-practices.md|
+auditLogging|info|Audit Logging|best-practices.md|
+k10InfraVolumeAccessMode|warn|K10 infra volumes|best-practices.md|
+storageRepositoryMaintenance|value-dependent:warn|Repository maintenance|best-practices.md|crit when the rollup is FAILING; warn for FAILING_INACTIVE, BLOCKED_DR_OWNERSHIP, DISABLED_BY_CONFIG and any other non-OK value; not a finding when NOT_CONFIGURED
+residualSnapshots|warn|Residual snapshots|best-practices.md|
+clusterScopedResources|info|Cluster-scoped|best-practices.md|
+exportRetentionExplicit|warn|Export retention|best-practices.md|
+policiesWithoutExport|warn|Export coverage|best-practices.md|
+snapshotRetentionHigh|info|Snapshot retention high|best-practices.md|
+snapshotRetentionZero|warn|Fast local recovery|best-practices.md|
+KDL_BP_CATALOG
+)
+
+# ----------------------------------------------------------------------------
+# Kasten schema drift probe (kastenCompatibility.schemaDrift).
+#
+# The Kasten fields this tool reads and whose absence would change a verdict,
+# checked against the OpenAPI v3 schema the cluster itself serves
+# (/openapi/v3/apis/<group>/<version>). One line per field:
+#
+#   <group>/<version>  <Kind>  <field path>  [first Kasten version that has it]
+#
+# `[]` after a name steps into an array, `*` into a map. Method: read from the
+# jq filters of this script, resource by resource, then confirmed against the
+# 9.0.6 schema (every line below resolves there). The version column is the
+# field's own floor; without it the floor is the 9.0 baseline (a cluster older
+# than the baseline is not assessed at all, see the aggregation).
+#
+# A path may end in ":type" (string, integer, number, boolean, object, array,
+# array<T>): the type KDL's reading depends on. A field served with another type
+# is reported as DRIFT in typeMismatch, exactly like a missing one (Profile
+# status.error is a list of strings: read as one string it breaks silently). The
+# types were taken from the schema served by Kasten 9.0.6. An untyped served node
+# is not judged.
+#
+# Deliberately NOT listed, because the schema cannot answer for them:
+#   - metadata.* and every label or annotation (k10.kasten.io/appNamespace,
+#     policyName, exportProfile, ...): free-form maps, not schema fields;
+#   - free-form objects (Report.results.licensing / .storage, the whole of a
+#     Kanister Blueprint, kanister artifact values): only their parent is listed;
+#   - ConfigMaps, Secrets, Deployments, Helm values (k10-config, k10-features,
+#     the DR ownership block): not part of the Kasten API schema;
+#   - fields read defensively that 9.0.6 does not declare: Policy
+#     spec.selector.matchNames and spec.actions[].snapshotRetention, the legacy
+#     RestorePoint spec.source, Profile spec.infraSpec, StorageRepository
+#     status.location and spec.overrideLocation (served but undeclared),
+#     RestorePointContent status.physicalSizeBytes. A probe line for them would
+#     report drift on every healthy 9.0.6 cluster.
+# ----------------------------------------------------------------------------
+KDL_SCHEMA_INVENTORY=$(cat <<'KDL_SCHEMA_EOF'
+config.kio.kasten.io/v1alpha1 Policy spec.paused:boolean
+config.kio.kasten.io/v1alpha1 Policy spec.frequency:string
+config.kio.kasten.io/v1alpha1 Policy spec.subFrequency.minutes[]:integer
+config.kio.kasten.io/v1alpha1 Policy spec.subFrequency.hours[]:integer
+config.kio.kasten.io/v1alpha1 Policy spec.subFrequency.weekdays[]:integer
+config.kio.kasten.io/v1alpha1 Policy spec.subFrequency.days[]:integer
+config.kio.kasten.io/v1alpha1 Policy spec.subFrequency.months[]:integer
+config.kio.kasten.io/v1alpha1 Policy spec.retention.hourly:integer
+config.kio.kasten.io/v1alpha1 Policy spec.retention.daily:integer
+config.kio.kasten.io/v1alpha1 Policy spec.retention.weekly:integer
+config.kio.kasten.io/v1alpha1 Policy spec.retention.monthly:integer
+config.kio.kasten.io/v1alpha1 Policy spec.retention.yearly:integer
+config.kio.kasten.io/v1alpha1 Policy spec.selector.matchExpressions[].key:string
+config.kio.kasten.io/v1alpha1 Policy spec.selector.matchExpressions[].operator:string
+config.kio.kasten.io/v1alpha1 Policy spec.selector.matchExpressions[].values[]:string
+config.kio.kasten.io/v1alpha1 Policy spec.selector.matchLabels:object
+config.kio.kasten.io/v1alpha1 Policy spec.presetRef.name:string
+config.kio.kasten.io/v1alpha1 Policy spec.actions[].action:string
+config.kio.kasten.io/v1alpha1 Policy spec.actions[].retention:object
+config.kio.kasten.io/v1alpha1 Policy spec.actions[].backupParameters.profile.name:string
+config.kio.kasten.io/v1alpha1 Policy spec.actions[].exportParameters.profile.name:string
+config.kio.kasten.io/v1alpha1 Policy spec.actions[].exportParameters.blockModeProfile.name:string
+config.kio.kasten.io/v1alpha1 Policy spec.actions[].exportParameters.exportData.enabled:boolean
+config.kio.kasten.io/v1alpha1 Policy spec.actions[].exportParameters.frequency:string
+config.kio.kasten.io/v1alpha1 Policy spec.actions[].importParameters.profile.name:string
+config.kio.kasten.io/v1alpha1 Policy spec.kdrSnapshotConfiguration.takeLocalCatalogSnapshot:boolean
+config.kio.kasten.io/v1alpha1 Policy spec.kdrSnapshotConfiguration.exportCatalogSnapshot:boolean
+config.kio.kasten.io/v1alpha1 Profile spec.type:string
+config.kio.kasten.io/v1alpha1 Profile spec.locationSpec.type:string
+config.kio.kasten.io/v1alpha1 Profile spec.locationSpec.objectStore.name:string
+config.kio.kasten.io/v1alpha1 Profile spec.locationSpec.objectStore.objectStoreType:string
+config.kio.kasten.io/v1alpha1 Profile spec.locationSpec.objectStore.region:string
+config.kio.kasten.io/v1alpha1 Profile spec.locationSpec.objectStore.endpoint:string
+config.kio.kasten.io/v1alpha1 Profile spec.locationSpec.objectStore.protectionPeriod:string
+config.kio.kasten.io/v1alpha1 Profile spec.locationSpec.objectStore.skipSSLVerify:boolean
+config.kio.kasten.io/v1alpha1 Profile spec.locationSpec.vbr.repoName:string
+config.kio.kasten.io/v1alpha1 Profile spec.locationSpec.vbr.repoType:string
+config.kio.kasten.io/v1alpha1 Profile spec.locationSpec.vbr.skipSSLVerify:boolean
+config.kio.kasten.io/v1alpha1 Profile spec.locationSpec.imageRepo.skipSSLVerify:boolean
+config.kio.kasten.io/v1alpha1 Profile spec.locationSpec.fileStore.claimName:string
+config.kio.kasten.io/v1alpha1 Profile spec.locationSpec.fileStore.path:string
+config.kio.kasten.io/v1alpha1 Profile status.validation:string
+config.kio.kasten.io/v1alpha1 Profile status.error:array<string>
+config.kio.kasten.io/v1alpha1 BlueprintBinding spec.blueprintRef.name:string
+config.kio.kasten.io/v1alpha1 TransformSet spec.transforms[]:object
+actions.kio.kasten.io/v1alpha1 RunAction spec.subject.name:string
+actions.kio.kasten.io/v1alpha1 RunAction spec.subject.namespace:string
+actions.kio.kasten.io/v1alpha1 RunAction status.state:string
+actions.kio.kasten.io/v1alpha1 RunAction status.startTime:string
+actions.kio.kasten.io/v1alpha1 RunAction status.endTime:string
+actions.kio.kasten.io/v1alpha1 RunAction status.error.message:string
+actions.kio.kasten.io/v1alpha1 RunAction status.error.cause:string
+actions.kio.kasten.io/v1alpha1 BackupAction spec.subject.namespace:string
+actions.kio.kasten.io/v1alpha1 BackupAction status.state:string
+actions.kio.kasten.io/v1alpha1 BackupAction status.startTime:string
+actions.kio.kasten.io/v1alpha1 BackupAction status.endTime:string
+actions.kio.kasten.io/v1alpha1 BackupAction status.error.message:string
+actions.kio.kasten.io/v1alpha1 BackupAction status.error.cause:string
+actions.kio.kasten.io/v1alpha1 ExportAction spec.subject.namespace:string
+actions.kio.kasten.io/v1alpha1 ExportAction status.state:string
+actions.kio.kasten.io/v1alpha1 ExportAction status.startTime:string
+actions.kio.kasten.io/v1alpha1 ExportAction status.endTime:string
+actions.kio.kasten.io/v1alpha1 ExportAction status.error.message:string
+actions.kio.kasten.io/v1alpha1 ExportAction status.error.cause:string
+actions.kio.kasten.io/v1alpha1 RestoreAction spec.subject.namespace:string
+actions.kio.kasten.io/v1alpha1 RestoreAction status.state:string
+actions.kio.kasten.io/v1alpha1 RestoreAction status.startTime:string
+actions.kio.kasten.io/v1alpha1 RestoreAction status.endTime:string
+actions.kio.kasten.io/v1alpha1 RestoreAction status.error.message:string
+actions.kio.kasten.io/v1alpha1 RestoreAction status.error.cause:string
+actions.kio.kasten.io/v1alpha1 ReportAction status.state:string
+apps.kio.kasten.io/v1alpha1 RestorePoint status.vmInfo.snapshotConsistency:string
+apps.kio.kasten.io/v1alpha1 RestorePointContent status.state:string
+apps.kio.kasten.io/v1alpha1 RestorePointContent status.actionTime:string
+apps.kio.kasten.io/v1alpha1 RestorePointContent status.scheduledTime:string
+apps.kio.kasten.io/v1alpha1 RestorePointContent status.restorePointRef.namespace:string
+apps.kio.kasten.io/v1alpha1 RestorePointContent status.restorePointContentDetails.artifacts[].meta.kanister.meta.profileRef.name:string
+apps.kio.kasten.io/v1alpha1 RestorePointContent status.restorePointContentDetails.artifacts[].meta.snapshot:object
+apps.kio.kasten.io/v1alpha1 RestorePointContent status.restorePointContentDetails.artifacts[].meta.spec:object
+apps.kio.kasten.io/v1alpha1 ClusterRestorePoint status.actionTime:string
+apps.kio.kasten.io/v1alpha1 ClusterRestorePoint status.scheduledTime:string
+repositories.kio.kasten.io/v1alpha1 StorageRepository spec.disableMaintenance:boolean
+repositories.kio.kasten.io/v1alpha1 StorageRepository spec.backgroundProcessTimeout:string
+repositories.kio.kasten.io/v1alpha1 StorageRepository status.contentType:string
+repositories.kio.kasten.io/v1alpha1 StorageRepository status.readOnly:boolean
+repositories.kio.kasten.io/v1alpha1 StorageRepository status.processResults.processCount:integer
+repositories.kio.kasten.io/v1alpha1 StorageRepository status.processResults.recentResults[].procedure:string
+repositories.kio.kasten.io/v1alpha1 StorageRepository status.processResults.recentResults[].procedureError:string
+repositories.kio.kasten.io/v1alpha1 StorageRepository status.processResults.recentResults[].succeeded:boolean
+repositories.kio.kasten.io/v1alpha1 StorageRepository status.processResults.recentResults[].startTime:string
+repositories.kio.kasten.io/v1alpha1 StorageRepository status.processResults.recentResults[].commandResults[].desc:string
+repositories.kio.kasten.io/v1alpha1 StorageRepository status.processResults.recentResults[].commandResults[].succeeded:boolean
+repositories.kio.kasten.io/v1alpha1 StorageRepository status.details.modifiedTime:string
+repositories.kio.kasten.io/v1alpha1 StorageRepository status.details.nextProessTime:string 9.0.5
+repositories.kio.kasten.io/v1alpha1 StorageRepository status.details.kopiaMeta.maintenanceRun.recentResults[].completedTime:string
+repositories.kio.kasten.io/v1alpha1 StorageRepository status.details.kopiaMeta.maintenanceRun.recentResults[].scheduledTime:string
+repositories.kio.kasten.io/v1alpha1 StorageRepository status.details.kopiaMeta.maintenanceRun.recentResults[].stats.inUseContents.sizeB:integer
+repositories.kio.kasten.io/v1alpha1 StorageRepository status.details.kopiaMeta.maintenanceRun.recentResults[].stats.inUseSysContents.sizeB:integer
+repositories.kio.kasten.io/v1alpha1 StorageRepository status.details.kopiaMeta.maintenanceRun.recentResults[].stats.unusedContents.sizeB:integer
+repositories.kio.kasten.io/v1alpha1 StorageRepository status.details.kopiaMeta.maintenanceInfo.nextFullMaintenanceTime:string
+repositories.kio.kasten.io/v1alpha1 StorageRepository status.details.kopiaMeta.maintenanceInfo.full.enabled:boolean
+repositories.kio.kasten.io/v1alpha1 StorageRepository status.details.kopiaMeta.maintenanceInfo.full.interval:integer
+repositories.kio.kasten.io/v1alpha1 StorageRepository status.details.kopiaMeta.maintenanceInfo.quick.enabled:boolean
+repositories.kio.kasten.io/v1alpha1 StorageRepository status.details.kopiaMeta.maintenanceInfo.quick.interval:integer
+repositories.kio.kasten.io/v1alpha1 StorageRepository status.details.kopiaMeta.maintenanceInfo.runs.*[].start:string
+repositories.kio.kasten.io/v1alpha1 StorageRepository status.details.kopiaMeta.maintenanceInfo.runs.*[].end:string
+repositories.kio.kasten.io/v1alpha1 StorageRepository status.details.kopiaMeta.maintenanceInfo.runs.*[].success:boolean
+repositories.kio.kasten.io/v1alpha1 StorageRepository status.details.kopiaMeta.maintenanceInfo.runs.*[].error:string
+repositories.kio.kasten.io/v1alpha1 StorageRepository status.details.kopiaMeta.storageUsage.snapshotStats.sizeStat.count:integer
+repositories.kio.kasten.io/v1alpha1 StorageRepository status.details.kopiaMeta.storageUsage.snapshotStats.completedTime:string
+repositories.kio.kasten.io/v1alpha1 StorageRepository status.details.kopiaMeta.storageUsage.blobStats.sizeStat.sizeB:integer
+repositories.kio.kasten.io/v1alpha1 StorageRepository status.details.kopiaMeta.storageUsage.blobStats.completedTime:string
+reporting.kio.kasten.io/v1alpha1 Report results:object
+KDL_SCHEMA_EOF
+)
 OUTPUT_FILE=""
 SKIP_HELM=false
 
@@ -290,8 +487,19 @@ Options:
   --debug       Enable debug messages
   --no-color    Disable colored output
   --no-helm     Skip Helm release secret read (k10-config ConfigMap fallback
-                still used) — use in security-sensitive environments
+                still used) - use in security-sensitive environments
   --output FILE Write output to FILE (auto-detects .json)
+  --anonymize   Replace names, hosts, IPs, UUIDs and other identifiers with stable
+                pseudonyms in the report. Works with the terminal report (rendered
+                from the anonymized JSON) and with --json (see docs/anonymization.md)
+  --anonymize-salt VALUE
+                Secret salt: the same salt gives the same pseudonyms at every run, so
+                two anonymized reports can be compared with kdl-diff.sh. Prefer the
+                KDL_ANON_SALT environment variable (VALUE is visible in ps). Without a
+                salt, a random one is used for each run
+  --anonymize-map FILE
+                Also write the real name -> pseudonym table to FILE (mode 600). Keep it
+                at the customer; it undoes the anonymization
   --version     Show version and exit
   --help        Show this help message
 
@@ -300,6 +508,7 @@ Examples:
   $0 kasten-io --json --output discovery.json
   $0 kasten-io --debug --no-color
   $0 kasten-io --no-helm --json --output secure-discovery.json
+  KDL_ANON_SALT=my-secret $0 kasten-io --json --anonymize --output report-anon.json
 EOF
   exit 0
 }
@@ -310,15 +519,22 @@ case "${1:-}" in
   --version|-V) echo "Kasten Discovery Lite v${KDL_VERSION}"; exit 0 ;;
 esac
 
-NAMESPACE="${1:?Usage: $0 <namespace> [--debug|--json|--no-color|--no-helm|--output FILE|--help|--version]}"
+NAMESPACE="${1:?Usage: $0 <namespace> [--debug|--json|--no-color|--no-helm|--output FILE|--anonymize|--anonymize-salt VALUE|--anonymize-map FILE|--help|--version]}"
 MODE="human"
 DEBUG=false
 USE_COLOR=true
+ANONYMIZE=false
+ANON_SALT="${KDL_ANON_SALT-}"
+ANON_MAP=""
+ANON_SALT_OPT=false
 
 shift
 while [ $# -gt 0 ]; do
   case "$1" in
     --json) MODE="json" ;;
+    --anonymize) ANONYMIZE=true ;;
+    --anonymize-salt) ANON_SALT="${2:?--anonymize-salt requires a value}"; ANON_SALT_OPT=true; shift ;;
+    --anonymize-map) ANON_MAP="${2:?--anonymize-map requires a filename}"; shift ;;
     --debug) DEBUG=true ;;
     --no-color) USE_COLOR=false ;;
     --no-helm) SKIP_HELM=true ;;
@@ -338,6 +554,28 @@ case "${OUTPUT_FILE:-}" in
   *.json) MODE="json" ;;
 esac
 
+# --anonymize works on the final JSON. The terminal report is rendered from that
+# anonymized JSON, so both outputs carry the same pseudonyms.
+if [ "$ANONYMIZE" != true ] && { [ -n "$ANON_MAP" ] || [ "$ANON_SALT_OPT" = true ]; }; then
+  echo "ERROR: --anonymize-salt and --anonymize-map only apply together with --anonymize." >&2
+  exit 2
+fi
+if [ "$ANONYMIZE" = true ] && [ -n "$ANON_MAP" ]; then
+  if [ "$ANON_MAP" = "${OUTPUT_FILE:-}" ]; then
+    echo "ERROR: --anonymize-map must not be the same file as --output." >&2
+    exit 2
+  fi
+  if [ -L "$ANON_MAP" ]; then
+    echo "ERROR: the --anonymize-map file is a symbolic link: $ANON_MAP (it holds the real names; give a regular file path)." >&2
+    exit 2
+  fi
+  # The table undoes the anonymization: owner-only whatever the file was before.
+  if ! ( umask 077; : >> "$ANON_MAP" && chmod 600 "$ANON_MAP" ) 2>/dev/null; then
+    echo "ERROR: cannot write the --anonymize-map file: $ANON_MAP" >&2
+    exit 2
+  fi
+fi
+
 # Disable colors when writing to file
 if [ -n "$OUTPUT_FILE" ]; then
   USE_COLOR=false
@@ -345,6 +583,9 @@ fi
 
 # Start execution timer
 START_TIME=$(date +%s)
+# Wall-clock instant of this run, taken once (UTC, RFC3339, no fraction). Published
+# as generatedAt so kdl-diff.sh --trend can order reports chronologically.
+GENERATED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ 2>/dev/null) || GENERATED_AT=""
 
 ### -------------------------
 ### Color support
@@ -366,6 +607,16 @@ else
   COLOR_RED=''
   COLOR_CYAN=''
 fi
+
+### -------------------------
+### Standard output is the report, and only the report
+### -------------------------
+# From here on, every write to stdout goes to stderr (fd 1 is the old fd 2); the
+# real stdout is kept on fd 3 and used ONLY by the final emission of the report
+# (--json, or the terminal text). A stray echo, printf or jq -r in a collection
+# section can no longer corrupt `--json > report.json`, or print a raw name in
+# front of an --anonymize report.
+exec 3>&1 1>&2
 
 ### -------------------------
 ### Helper functions
@@ -398,6 +649,23 @@ EMPTY_ITEMS='{"items":[]}'
 # a "write error: Broken pipe" message. This is cosmetic (data is fine) but
 # noisy with set -eu. Redirecting stderr + || true silences it.
 _ep() { printf '%s\n' "$@" 2>/dev/null || true; }
+# `jq -e` that fails on an empty input, as jq 1.7 and later do. jq 1.6 exits 0
+# when it reads nothing, so a refused read (an empty file, an empty command
+# output) passed every `jq -e` validity test and was taken for a successful,
+# empty list -- "nothing to see" instead of "could not see". Same arguments as
+# `jq -e`; a last argument naming an existing file is read as the input.
+jqe() {
+  _jqe_last=""
+  for _jqe_a in "$@"; do _jqe_last=$_jqe_a; done
+  if [ -f "$_jqe_last" ]; then
+    [ -s "$_jqe_last" ] || return 4
+    jq -e "$@"
+  else
+    _jqe_in=$(cat)
+    [ -n "$_jqe_in" ] || return 4
+    printf '%s\n' "$_jqe_in" | jq -e "$@"
+  fi
+}
 
 # Signal that a jq invocation failed and its section fell back to an
 # empty/zero placeholder. Without this, a failed jq call (e.g. E2BIG from an
@@ -445,6 +713,7 @@ num_gt() {
 # - try/catch around fromjson — strings that aren't valid JSON return null cleanly
 # - All accessors null-safe (// "")
 # - Returns "" (never null) so callers can chain string ops safely
+# shellcheck disable=SC2016  # jq program: $vars are jq variables, single quotes are intended
 JQ_DEEPEST_MSG='
 def deepest_msg($depth):
   # A string (or other odd) .status.error must not abort the whole list: only an
@@ -472,6 +741,48 @@ def deepest_msg($depth):
 def deepest_msg: deepest_msg(5);
 '
 
+# PolicyPreset normaliser (v2.8.0). The served schema (config.kio.kasten.io/v1alpha1
+# PolicyPreset) keeps the settings under spec.backup.{frequency,retention,profile}
+# and spec.export.{frequency,retention,profile}; spec.exports[] (a list, one entry
+# per export location) supersedes the deprecated single spec.export when both are
+# set. The pre-9.0 layout (spec.frequency / spec.retention) is kept as a fallback
+# for older catalogs. A value the preset does not set is null, never a default.
+# shellcheck disable=SC2016  # jq program: $vars are jq variables, single quotes are intended
+JQ_PRESET_LIB='
+# Tolerant reads: a preset whose fields have an unexpected shape (a profile given
+# as a string, a backup block that is not an object) must not take the whole list
+# down with it.
+def pobj: if type == "object" then . else {} end;
+def pname: if type == "object" then (.name // null) elif type == "string" then . else null end;
+def preset_exports:
+  ((.spec | pobj) as $s
+   | (if (($s.exports | type) == "array") and (($s.exports | length) > 0) then $s.exports
+      elif ($s.export | type) == "object" then [$s.export]
+      else [] end)
+   | map(pobj | {frequency: (.frequency // null), retention: (.retention // null),
+                 profile: (.profile | pname)}));
+def preset_norm_raw:
+  ((.spec | pobj) as $s
+   | ($s.backup | pobj) as $b
+   | {name: (.metadata | pobj | .name),
+      frequency: ($b.frequency // $s.frequency // null),
+      retention: ($b.retention // $s.retention // null),
+      exports: preset_exports,
+      unreadable: false});
+# A preset that still cannot be read stays in the list, fields null, flagged.
+def preset_norm:
+  . as $p
+  | (try preset_norm_raw
+     catch {name: (try ($p.metadata.name) catch null), frequency: null, retention: null,
+            exports: [], unreadable: true});
+def ret_str:
+  if type == "object" then
+    (to_entries | map(select(.value != null)
+       | "\(.key)=" + (if (.value | type) == "array" then "<\(.value | length) entries>" else (.value | tostring) end))
+     | join(", "))
+  else tostring end;
+'
+
 # --- Shared selector helpers (v2.2.0, #kasten-v9) -------------------------
 # Kasten 9.0 added a second VM selector shape. A policy now targets either
 # namespaces or VMs, via one of three mutually-exclusive matchExpression keys
@@ -490,6 +801,7 @@ def deepest_msg: deepest_msg(5);
 # Kasten accepts shell-style globs in selector values ("prod-*"); `glob_match`
 # implements the same semantics via jq test() on an anchored, escaped pattern.
 # Prepend to any jq query via:  jq "$JQ_SELECTOR_LIB"' <your filter>'
+# shellcheck disable=SC2016  # jq program: $vars are jq variables, single quotes are intended
 JQ_SELECTOR_LIB='
 def vm_ref_key: "k10.kasten.io/virtualMachineRef";
 def vm_ns_key:  "k10.kasten.io/virtualMachineNamespace";
@@ -778,6 +1090,7 @@ def policy_target_ns($allNs):
 # multi-signal test, most authoritative first. "undetermined" is counted as a
 # location profile so totals never silently shrink, but stays visible as its own
 # value rather than being quietly folded in.
+# shellcheck disable=SC2016  # jq program: $vars are jq variables, single quotes are intended
 JQ_PROFILE_LIB='
 def profile_kind:
   ((.spec.type // "") | tostring) as $t |
@@ -800,6 +1113,7 @@ def profile_kind:
 # k10.kasten.io/policyName AND k10.kasten.io/policyNamespace. The namespace is
 # used where the object carries it and ignored only where it is absent (older
 # catalogs), so a name-only object still attributes rather than vanishing.
+# shellcheck disable=SC2016  # jq program: $vars are jq variables, single quotes are intended
 JQ_POLICY_KEY_LIB='
 def pkey($ns; $n): (($ns // "") | tostring) + "/" + (($n // "") | tostring);
 def pol_key: pkey(.metadata.namespace; .metadata.name);
@@ -1116,8 +1430,8 @@ $CLI -n "$NAMESPACE" get pods -o json > "$TEMP_DIR/pods.json" 2>/dev/null || ech
 $CLI -n "$NAMESPACE" get deployments -o json > "$TEMP_DIR/deploys.json" 2>/dev/null || echo '{"items":[]}' > "$TEMP_DIR/deploys.json"
 
 # Validate shared data
-jq -e '.items' "$TEMP_DIR/pods.json" >/dev/null 2>&1 || echo '{"items":[]}' > "$TEMP_DIR/pods.json"
-jq -e '.items' "$TEMP_DIR/deploys.json" >/dev/null 2>&1 || echo '{"items":[]}' > "$TEMP_DIR/deploys.json"
+jqe '.items' "$TEMP_DIR/pods.json" >/dev/null 2>&1 || echo '{"items":[]}' > "$TEMP_DIR/pods.json"
+jqe '.items' "$TEMP_DIR/deploys.json" >/dev/null 2>&1 || echo '{"items":[]}' > "$TEMP_DIR/deploys.json"
 
 ### -------------------------
 ### Parallel CRD resource collection
@@ -1152,7 +1466,11 @@ $CLI get restorepoints.apps.kio.kasten.io -A -o json > "$TEMP_DIR/restorepoints_
 # application ones. Same marker-file rule: a refused read is not an empty one.
 ( $CLI get clusterrestorepoints.apps.kio.kasten.io -o json > "$TEMP_DIR/crp_raw.json" 2>/dev/null \
     && : > "$TEMP_DIR/crp_read.ok" ) &
-$CLI -n "$NAMESPACE" get policypresets.config.kio.kasten.io -o json > "$TEMP_DIR/presets_raw.json" 2>/dev/null &
+# Policy presets: the exit status is recorded in a marker file, like the policy and
+# RestorePointContent reads. A refused list and an empty one are otherwise both an
+# empty file, and "no presets" would be reported for a read that never happened.
+( $CLI -n "$NAMESPACE" get policypresets.config.kio.kasten.io -o json > "$TEMP_DIR/presets_raw.json" 2>/dev/null \
+    && : > "$TEMP_DIR/presets_read.ok" ) &
 $CLI -n "$NAMESPACE" get transformsets.config.kio.kasten.io -o json > "$TEMP_DIR/transformsets_raw.json" 2>/dev/null &
 $CLI -n "$NAMESPACE" get reports.reporting.kio.kasten.io -o json > "$TEMP_DIR/reports_raw.json" 2>/dev/null &
 $CLI get namespaces -o json > "$TEMP_DIR/namespaces_raw.json" 2>/dev/null &
@@ -1182,9 +1500,247 @@ $CLI -n "$NAMESPACE" get roles -o json > "$TEMP_DIR/roles_raw.json" 2>/dev/null 
 $CLI -n "$NAMESPACE" get rolebindings -o json > "$TEMP_DIR/rolebindings_raw.json" 2>/dev/null &
 # v2.4 additions: StorageRepository maintenance status (Kasten exports/imports)
 $CLI get storagerepositories.repositories.kio.kasten.io -n "$NAMESPACE" -o json > "$TEMP_DIR/storagerepositories_raw.json" 2>/dev/null &
+# Schema drift probe (kastenCompatibility.schemaDrift): the OpenAPI index, then
+# one document per group/version of the field inventory. Raw GETs of
+# /openapi/v3, covered by the default system:discovery role, so no RBAC rule of
+# its own. A marker file per call records the exit status: a refused read must
+# not look like "nothing to report" (same rule as the policy and RPC reads).
+# The group list comes from the inventory, so a new line there is collected
+# without touching this block. $SCHEMA_GROUPS holds no whitespace inside an
+# entry, hence the deliberate word splitting.
+SCHEMA_GROUPS=$(printf '%s\n' "$KDL_SCHEMA_INVENTORY" | awk '!/^#/ && NF >= 3 { print $1 }' | sort -u)
+( $CLI get --raw /openapi/v3 > "$TEMP_DIR/oa_index.json" 2>/dev/null \
+    && : > "$TEMP_DIR/oa_index.ok" ) &
+# shellcheck disable=SC2086
+for _sd_g in $SCHEMA_GROUPS; do
+  _sd_f=$(printf '%s' "$_sd_g" | tr '/' '_')
+  ( $CLI get --raw "/openapi/v3/apis/$_sd_g" > "$TEMP_DIR/oa_$_sd_f.json" 2>/dev/null \
+      && : > "$TEMP_DIR/oa_$_sd_f.ok" ) &
+done
 wait
 
 debug "Parallel fetch complete"
+
+### -------------------------
+### Kasten schema drift probe (kastenCompatibility.schemaDrift)
+### -------------------------
+# One judgement, published once: the JSON, the terminal and the HTML all read
+# SCHEMA_DRIFT_JSON (status + summary). The inventory is KDL_SCHEMA_INVENTORY,
+# near the top of this file; the documents were fetched in the parallel block.
+#
+# Three outcomes, never a clean one by default:
+#   OK            every inventoried field resolves in the served schema;
+#   DRIFT         at least one is absent (named in `missing`);
+#   NOT_ASSESSED  a document could not be read or is not an OpenAPI document, the
+#                 Kasten version is unreadable, or it predates the 9.0 baseline
+#                 of the inventory (older releases are handled by KDL's own
+#                 fallbacks, so a field that did not exist yet is not drift).
+# A path below a free-form object (x-kubernetes-preserve-unknown-fields, an
+# object with no declared properties) is "opaque": counted apart, never "ok".
+cat > "$TEMP_DIR/schema_probe.jq" <<'KDL_JQ_EOF'
+# Resolve one schema node to its effective shape: follow $ref, merge allOf.
+def eff($d):
+  if type != "object" then {}
+  elif has("$ref") then
+    (($d.components.schemas[(."$ref" | sub("^#/components/schemas/"; ""))] // {}) | eff($d))
+  elif has("allOf") then
+    (reduce (.allOf[] | eff($d)) as $m (del(.allOf);
+       .properties = ((.properties // {}) + ($m.properties // {}))
+       | .items = (.items // $m.items)
+       | .additionalProperties = (.additionalProperties // $m.additionalProperties)
+       | .type = (.type // $m.type)
+       | ."x-kubernetes-preserve-unknown-fields" =
+           ((."x-kubernetes-preserve-unknown-fields" // false)
+            or ($m."x-kubernetes-preserve-unknown-fields" // false))))
+  else . end;
+# A node that accepts keys the schema does not name: a path below it cannot be
+# checked, which is "opaque" -- never "missing", never "ok".
+def isopen:
+  (."x-kubernetes-preserve-unknown-fields" == true)
+  or (.additionalProperties == true)
+  or ((.additionalProperties | type) == "object")
+  or ((((.properties // {}) | length) == 0) and ((.type // "object") == "object"));
+# Served type of a resolved node (OpenAPI 3.0 "type", or the first non-null of a
+# 3.1 type list); a node with properties is an object, one with items an array.
+def ntype:
+  (.type | if type == "array" then (map(select(. != "null")) | first) else . end)
+  // (if ((.properties // {}) | length) > 0 then "object"
+      elif .items != null then "array" else null end);
+# Does the served node satisfy the expected type of the inventory ("string",
+# "integer", "number", "boolean", "object", "array", "array<T>")? A node that
+# declares no type cannot be judged and is not a mismatch; "number" takes an
+# integer; "array<T>" also judges the items.
+def typeok($et; $st; $it):
+  if $et == null then true
+  elif ($et | startswith("array<")) then
+    ($st == null or $st == "array")
+    and ($st == null or $it == null or $it == ($et | sub("^array<"; "") | sub(">$"; "")))
+  elif $st == null then true
+  elif $et == $st then true
+  elif $et == "number" and $st == "integer" then true
+  else false end;
+def probe($d; $s; $segs):
+  if ($segs | length) == 0 then {r: "ok", n: ($s | eff($d))}
+  else
+    ($s | eff($d)) as $e
+    | $segs[0] as $seg
+    | ($seg | endswith("[]")) as $arr
+    | ($seg | sub("\\[\\]$"; "")) as $name
+    | (if $name == "*"
+       then (if ($e.additionalProperties | type) == "object" then $e.additionalProperties else null end)
+       else ($e.properties[$name]? // null) end) as $nx
+    | if $nx == null then (if ($e | isopen) then {r: "opaque"} else {r: "missing"} end)
+      elif $arr then
+        ($nx | eff($d)) as $ne
+        | if $ne.items != null then probe($d; $ne.items; $segs[1:])
+          elif (($ne.type // "array") == "array") and ((($ne.properties // {}) | length) == 0) then {r: "opaque"}
+          else {r: "missing"} end
+      else probe($d; $nx; $segs[1:]) end
+  end;
+. as $d
+| ($g | split(".")[0]) as $gs
+| ($inv | split("\n")
+   | map(select((length > 0) and (startswith("#") | not)) | split(" ") | map(select(length > 0)))
+   | map(select((length >= 3) and (.[0] == $g)))) as $rows
+| { g: $g,
+    rows: [ $rows[] | . as $r | $r[1] as $kind
+            # The component name differs per group (io.kasten.kio.config...,
+            # io.kasten.k10.api.apis.actions...): match on the Kind suffix and
+            # prefer the component of the group itself.
+            | ([ $d.components.schemas | keys[] | select(endswith("." + $kind)) ]) as $c
+            | ((([ $c[] | select(contains("." + $gs + ".")) ] | first)) // ($c | first)) as $key
+            # the path may carry the type the verdict depends on: path:type
+            | ($r[2] | split(":")) as $pt
+            | (if $key == null then {r: "kind_missing"}
+               else probe($d; {"$ref": ("#/components/schemas/" + $key)}; ($pt[0] | split("."))) end) as $p
+            | ($p.n // null) as $n
+            | ($n | if . == null then null else ntype end) as $st
+            | ($n | if . == null or $st != "array" then null else (.items // {} | eff($d) | ntype) end) as $it
+            | { g: $g, kind: $kind, path: $pt[0], since: ($r[3] // null),
+                expected: ($pt[1] // null), served: $st,
+                r: (if ($p.r == "ok") and (typeok(($pt[1] // null); $st; $it) | not) then "typemismatch"
+                    else $p.r end) } ] }
+KDL_JQ_EOF
+cat > "$TEMP_DIR/schema_agg.jq" <<'KDL_JQ_EOF'
+# Version as one comparable number. capture() on a non-matching string emits
+# NOTHING and `try` does not catch that, so it is collected into an array.
+def vnum($s):
+  ([ ($s // "") | capture("^v?(?<a>[0-9]+)\\.(?<b>[0-9]+)(\\.(?<c>[0-9]+))?") ] | first) as $m
+  | if $m == null then null
+    else (($m.a | tonumber) * 1000000) + (($m.b | tonumber) * 1000) + (($m.c // "0") | tonumber) end;
+def plural($n; $w): ($n | tostring) + " " + $w + (if $n == 1 then "" else "s" end);
+( [ .[].rows[] ] ) as $rows
+| vnum($kver) as $kv
+| vnum($tested + ".0") as $base
+| (($kv != null) and ($kv >= $base)) as $assessable
+| ($unread | split("\n")
+   | map(select(length > 0) | split("\t") | { groupVersion: .[0], reason: (.[1] // "unknown") })) as $unreadable
+| (if $assessable
+   then [ $rows[] | select((.since == null) or ($kv >= vnum(.since))) ]
+   else [] end) as $active
+| ($active | map(select((.r == "ok") or (.r == "typemismatch"))) | length) as $ok
+| ($active | map(select((.r == "missing") or (.r == "kind_missing")))) as $missRows
+| ($active | map(select(.r == "typemismatch"))) as $tmRows
+| ($active | map(select(.r == "opaque")) | length) as $opaque
+| ($missRows | map(.kind + "." + .path)) as $missing
+| ($tmRows | map({field: (.kind + "." + .path), expected: .expected, served: (.served // "untyped")})) as $typeMismatch
+| ($ok + ($missRows | length)) as $checked
+# More than a quarter of the fields turning free-form means the probe no longer
+# sees what it was written to see: not a clean result.
+| ((($checked + $opaque) > 0) and (($opaque * 4) > ($checked + $opaque))) as $mostlyOpaque
+| (if $assessable then (($rows | length) - ($active | length)) else 0 end) as $skipped
+| (if $kv == null
+   then { s: "NOT_ASSESSED", why: ("the Kasten version is not readable (" + $kver + "), so the schema baseline cannot be chosen") }
+   elif ($assessable | not)
+   then { s: "NOT_ASSESSED", why: ("Kasten " + $kver + " predates the " + $tested + " baseline of the field inventory; older releases are not compared") }
+   elif (($missing | length) > 0) or (($typeMismatch | length) > 0) then { s: "DRIFT", why: null }
+   elif ($unreadable | length) > 0
+   then { s: "NOT_ASSESSED", why: ("the OpenAPI document could not be read for " + ($unreadable | map(.groupVersion + " (" + .reason + ")") | join("; "))) }
+   elif $checked == 0 then { s: "NOT_ASSESSED", why: "no OpenAPI document could be checked" }
+   elif $mostlyOpaque then
+     { s: "NOT_ASSESSED", why: ("more than 25% of the fields read by KDL (" + ($opaque | tostring) + " of " + (($checked + $opaque) | tostring) + ") are now free-form in the served schema and cannot be verified") }
+   else { s: "OK", why: null } end) as $v
+| ( if $v.s == "OK" then
+      "OK - " + plural($checked; "field") + " read by KDL present in the OpenAPI schema served by Kasten " + $kver
+      + (if $opaque > 0 then "; " + plural($opaque; "free-form field") + " not verifiable" else "" end)
+    elif $v.s == "DRIFT" then
+      "DRIFT - "
+      + (if ($missing | length) > 0 then
+           ($missing | length | tostring) + " of " + ($checked | tostring) + " fields read by KDL are absent from the OpenAPI schema served by Kasten " + $kver
+           + ": " + ($missing[0:8] | join(", ")) + (if ($missing | length) > 8 then " and " + (($missing | length) - 8 | tostring) + " more" else "" end)
+         else "" end)
+      + (if (($missing | length) > 0) and (($typeMismatch | length) > 0) then "; " else "" end)
+      + (if ($typeMismatch | length) > 0 then
+           ($typeMismatch | length | tostring) + " field" + (if ($typeMismatch | length) == 1 then "" else "s" end) + " served with another type than KDL reads: "
+           + ($typeMismatch[0:8] | map(.field + " (expected " + .expected + ", served " + .served + ")") | join(", "))
+           + (if ($typeMismatch | length) > 8 then " and " + (($typeMismatch | length) - 8 | tostring) + " more" else "" end)
+         else "" end)
+      + "; the sections that read them may be incomplete or wrong"
+      + (if ($unreadable | length) > 0 then "; not readable: " + ($unreadable | map(.groupVersion) | join(", ")) else "" end)
+    else "NOT_ASSESSED - " + $v.why end ) as $summary
+| { status: $v.s,
+    reason: $v.why,
+    summary: $summary,
+    kastenVersion: $kver,
+    validatedUpTo: $tested,
+    generatedAt: $now,
+    inventoryFields: $invTotal,
+    fieldsChecked: $checked,
+    fieldsPresent: $ok,
+    fieldsOpaque: $opaque,
+    fieldsSkippedByVersion: $skipped,
+    missing: $missing,
+    typeMismatch: $typeMismatch,
+    fieldsTyped: ($active | map(select(.expected != null)) | length),
+    groupsRead: [ .[].g ],
+    groupsUnreadable: $unreadable,
+    indexReadable: $idxOk }
+KDL_JQ_EOF
+printf '%s\n' "$KDL_SCHEMA_INVENTORY" > "$TEMP_DIR/schema_inventory.txt"
+: > "$TEMP_DIR/oa_unreadable.txt"
+_sd_idx_ok=false
+if [ -f "$TEMP_DIR/oa_index.ok" ]; then
+  if jqe '.paths | type == "object"' "$TEMP_DIR/oa_index.json" >/dev/null 2>&1; then
+    _sd_idx_ok=true
+  fi
+fi
+# shellcheck disable=SC2086
+for _sd_g in $SCHEMA_GROUPS; do
+  _sd_f=$(printf '%s' "$_sd_g" | tr '/' '_')
+  _sd_why=""
+  if [ ! -f "$TEMP_DIR/oa_$_sd_f.ok" ]; then
+    _sd_why="read failed or refused"
+    # The index tells "refused" from "this group/version is not served": a
+    # version bump (v1alpha1 -> v1beta1) is the most likely drift of all.
+    if [ "$_sd_idx_ok" = true ]; then
+      # shellcheck disable=SC2016 # jq program in single quotes (jqe wraps jq -e)
+      if ! jqe --arg p "apis/$_sd_g" '.paths[$p] != null' "$TEMP_DIR/oa_index.json" >/dev/null 2>&1; then
+        _sd_served=$(jq -r --arg p "apis/${_sd_g%%/*}/" '[.paths | keys[] | select(startswith($p))] | join(",")' "$TEMP_DIR/oa_index.json" 2>/dev/null) || _sd_served=""
+        _sd_why="not served, the index lists ${_sd_served:-nothing for this group}"
+      fi
+    fi
+  elif ! jqe '(.components.schemas | type == "object") and ((.components.schemas | length) > 0)' "$TEMP_DIR/oa_$_sd_f.json" >/dev/null 2>&1; then
+    _sd_why="not an OpenAPI document"
+  elif ! jq -c --arg g "$_sd_g" --rawfile inv "$TEMP_DIR/schema_inventory.txt" -f "$TEMP_DIR/schema_probe.jq" \
+         "$TEMP_DIR/oa_$_sd_f.json" > "$TEMP_DIR/oa_probe_$_sd_f.json" 2>/dev/null; then
+    rm -f "$TEMP_DIR/oa_probe_$_sd_f.json"
+    _sd_why="document could not be checked"
+  fi
+  if [ -n "$_sd_why" ]; then
+    printf '%s\t%s\n' "$_sd_g" "$_sd_why" >> "$TEMP_DIR/oa_unreadable.txt"
+  fi
+done
+_sd_total=$(printf '%s\n' "$KDL_SCHEMA_INVENTORY" | awk '!/^#/ && NF >= 3 { n++ } END { print n + 0 }')
+_sd_now=$(date -u +%Y-%m-%dT%H:%M:%SZ 2>/dev/null) || _sd_now=""
+SCHEMA_DRIFT_JSON=$(cat "$TEMP_DIR"/oa_probe_*.json 2>/dev/null | jq -s -c \
+    --arg kver "$KASTEN_VERSION" --arg tested "$KDL_KASTEN_TESTED_MAX" --arg now "$_sd_now" \
+    --argjson invTotal "${_sd_total:-0}" --argjson idxOk "$_sd_idx_ok" \
+    --rawfile unread "$TEMP_DIR/oa_unreadable.txt" -f "$TEMP_DIR/schema_agg.jq" 2>/dev/null) || SCHEMA_DRIFT_JSON=""
+if ! printf '%s\n' "$SCHEMA_DRIFT_JSON" | jqe '.status' >/dev/null 2>&1; then
+  warn "Kasten schema drift probe could not be computed (jq error); it is reported as NOT_ASSESSED."
+  SCHEMA_DRIFT_JSON='{"status":"NOT_ASSESSED","reason":"the schema probe could not be computed","summary":"NOT_ASSESSED - the schema probe could not be computed","missing":[],"typeMismatch":[],"groupsRead":[],"groupsUnreadable":[],"fieldsChecked":0}'
+fi
+debug "Kasten schema drift: $(printf '%s\n' "$SCHEMA_DRIFT_JSON" | jq -r '.summary')"
 
 # One list of restore-point contents for the three sections that read it --
 # orphaned restore points, residual snapshots and the repository expiry count
@@ -1197,7 +1753,7 @@ debug "Parallel fetch complete"
 # have counted one says so, and none reports a clean zero (seen as "none").
 CRP_READ=false
 if [ -f "$TEMP_DIR/crp_read.ok" ] && [ -s "$TEMP_DIR/crp_raw.json" ] \
-   && jq -e 'has("items")' "$TEMP_DIR/crp_raw.json" >/dev/null 2>&1; then
+   && jqe 'has("items")' "$TEMP_DIR/crp_raw.json" >/dev/null 2>&1; then
   CRP_READ=true
 fi
 if [ "$CRP_READ" = true ]; then
@@ -1247,7 +1803,7 @@ POLICY_COLLECTION_NOT_ATTEMPTED=0
 : > "$POLICY_COLLECTION_DIR/read.txt"
 : > "$POLICY_COLLECTION_DIR/denied.txt"
 
-if [ -f "$TEMP_DIR/policies_all.ok" ] && jq -e '(.items | type) == "array"' "$TEMP_DIR/policies_all_raw.json" >/dev/null 2>&1; then
+if [ -f "$TEMP_DIR/policies_all.ok" ] && jqe '(.items | type) == "array"' "$TEMP_DIR/policies_all_raw.json" >/dev/null 2>&1; then
   cp "$TEMP_DIR/policies_all_raw.json" "$TEMP_DIR/policies_raw.json"
   if [ "$POLICY_LIST_PROBE" = "denied" ]; then
     debug "Policies: auth can-i said denied but the cluster-wide list succeeded; the list is the truth"
@@ -1265,12 +1821,12 @@ else
   # user usually cannot list namespaces but can list their projects).
   POLICY_COLLECTION_SOURCE="none"
   printf '%s\n' "$NAMESPACE" > "$POLICY_COLLECTION_DIR/cand.txt"
-  if jq -e '(.items | type) == "array"' "$TEMP_DIR/namespaces_raw.json" >/dev/null 2>&1; then
+  if jqe '(.items | type) == "array"' "$TEMP_DIR/namespaces_raw.json" >/dev/null 2>&1; then
     POLICY_COLLECTION_SOURCE="namespaces"
     jq -r '.items[]?.metadata.name | select(type == "string" and length > 0)' "$TEMP_DIR/namespaces_raw.json" >> "$POLICY_COLLECTION_DIR/cand.txt" 2>/dev/null || true
   elif [ "$PLATFORM" = "OpenShift" ]; then
     if $CLI get projects -o json > "$POLICY_COLLECTION_DIR/projects.json" 2>/dev/null \
-       && jq -e '(.items | type) == "array"' "$POLICY_COLLECTION_DIR/projects.json" >/dev/null 2>&1; then
+       && jqe '(.items | type) == "array"' "$POLICY_COLLECTION_DIR/projects.json" >/dev/null 2>&1; then
       POLICY_COLLECTION_SOURCE="projects"
       jq -r '.items[]?.metadata.name | select(type == "string" and length > 0)' "$POLICY_COLLECTION_DIR/projects.json" >> "$POLICY_COLLECTION_DIR/cand.txt" 2>/dev/null || true
     fi
@@ -1308,7 +1864,7 @@ else
     if [ -n "$_pc_ns" ]; then
       _pc_i=$((_pc_i + 1))
       if [ -f "$POLICY_COLLECTION_DIR/$_pc_i.ok" ] \
-         && jq -e '(.items | type) == "array"' "$POLICY_COLLECTION_DIR/$_pc_i.json" >/dev/null 2>&1; then
+         && jqe '(.items | type) == "array"' "$POLICY_COLLECTION_DIR/$_pc_i.json" >/dev/null 2>&1; then
         printf '%s\n' "$_pc_ns" >> "$POLICY_COLLECTION_DIR/read.txt"
         cat "$POLICY_COLLECTION_DIR/$_pc_i.json" >> "$POLICY_COLLECTION_DIR/merged.stream"
       else
@@ -1830,7 +2386,21 @@ PROFILE_VALIDATION=$(_ep "$PROFILES_JSON" | jq -c '
   [.items[]? | {
     name: .metadata.name,
     state: (.status.validation // .status.state // "Unknown"),
-    error: (.status.error.message // .status.error.cause // null)
+    error: ( .status.error as $e
+      # Profile.status.error is `array of string` in the served 9.0.x OpenAPI schema;
+      # older releases wrote an object {message, cause}, and a bare string is
+      # tolerated. Reading `.status.error.message` on an array or a string makes jq
+      # fail, which dropped the WHOLE summary to [] and read 0 failed profiles.
+      | ( if ($e | type) == "array" then
+            ([$e[] | if type == "string" then .
+                     elif type == "object" then ((.message // .cause // "") | tostring)
+                     elif type == "null" then ""
+                     else tostring end
+              | select(length > 0)] | join("; "))
+          elif ($e | type) == "object" then (($e.message // $e.cause // "") | tostring)
+          elif ($e | type) == "string" then $e
+          else "" end )
+      | if . == "" then null else . end )
   }]
 ' 2>/dev/null || echo '[]')
 
@@ -1861,7 +2431,7 @@ PROFILE_TLS_SKIPPED=$(_ep "$PROFILES_JSON" | jq -c '
     if $skip then {name: $p.metadata.name} else empty end
   ]
 ' 2>/dev/null || echo '[]')
-if ! _ep "$PROFILE_TLS_SKIPPED" | jq -e '.' >/dev/null 2>&1; then
+if ! _ep "$PROFILE_TLS_SKIPPED" | jqe '.' >/dev/null 2>&1; then
   PROFILE_TLS_SKIPPED='[]'
 fi
 PROFILE_TLS_SKIPPED_COUNT=$(_ep "$PROFILE_TLS_SKIPPED" | jq 'length // 0')
@@ -1892,7 +2462,7 @@ POLICIES_JSON=$(cat "$TEMP_DIR/policies_raw.json" 2>/dev/null | tr -d '\000-\011
   ))
 ' 2>/dev/null || echo '{"items":[]}')
 
-if ! _ep "$POLICIES_JSON" | jq -e '.' >/dev/null 2>&1; then
+if ! _ep "$POLICIES_JSON" | jqe '.' >/dev/null 2>&1; then
   debug "Invalid policies JSON, using empty"
   POLICIES_JSON='{"items":[]}'
 fi
@@ -1921,14 +2491,12 @@ debug "App policy names: $(_ep "$APP_POLICIES_JSON" | jq -r '[.items[]?.metadata
 ALL_NS_POLICIES="$(_ep "$APP_POLICIES_JSON" | jq '[
   .items[]? |
   select(
+    # Catch-all = a genuinely EMPTY selector (absent or {}), exactly the test
+    # policy_target_ns applies. A non-empty selector carrying none of the known
+    # forms (an unknown key from a newer Kasten) is "unrecognised", never a
+    # catch-all: counting it here reads it as protecting everything.
     (
-      .spec.selector == null or
-      (.spec.selector.matchExpressions == null and
-       .spec.selector.matchNames == null and
-       .spec.selector.matchLabels == null) or
-      (.spec.selector.matchExpressions == [] and
-       .spec.selector.matchNames == [] and
-       (.spec.selector.matchLabels == {} or .spec.selector.matchLabels == null))
+      .spec.selector == null or .spec.selector == {}
     )
     and ([.spec.actions[]?.action] | index("backup"))
     # An app-scoped policy (outside the K10 namespace) is never a catch-all.
@@ -1984,7 +2552,6 @@ MULTI_EXPORT_SAME_PROFILE=$(_ep "$MULTI_EXPORT_POLICIES" | jq -c '
 MULTI_EXPORT_SAME_PROFILE_COUNT=$(safe_int "$(_ep "$MULTI_EXPORT_SAME_PROFILE" | jq 'length // 0')")
 
 debug "Multi-export policies: $MULTI_EXPORT_COUNT (same profile twice: $MULTI_EXPORT_SAME_PROFILE_COUNT)"
-POLICIES_BACKUP_ONLY=$(_ep "$POLICIES_JSON" | jq '[.items[]? | select((.spec.actions | map(.action) | contains(["export"]) | not) and (.spec.actions | map(.action) | contains(["backup"])))] | length // 0')
 
 # Count policies using presets
 POLICIES_WITH_PRESETS=$(_ep "$POLICIES_JSON" | jq '[.items[]? | select(.spec.presetRef != null)] | length // 0')
@@ -2042,8 +2609,8 @@ debug "Import policies: $IMPORT_POLICY_COUNT"
 # (same reasoning as RBAC_MISSING and every other fallible call in this file).
 POLICY_PAUSED_SCHEMA_STATUS="probe_refused"   # schema_confirmed | schema_absent | probe_refused
 if POLICY_CRD_JSON=$($CLI get customresourcedefinitions.apiextensions.k8s.io policies.config.kio.kasten.io -o json 2>/dev/null); then
-  if _ep "$POLICY_CRD_JSON" | jq -e '.' >/dev/null 2>&1; then
-    if _ep "$POLICY_CRD_JSON" | jq -e '
+  if _ep "$POLICY_CRD_JSON" | jqe '.' >/dev/null 2>&1; then
+    if _ep "$POLICY_CRD_JSON" | jqe '
       [.spec.versions[]?.schema.openAPIV3Schema.properties.spec.properties.paused]
       | any(. != null)
     ' >/dev/null 2>&1; then
@@ -2100,7 +2667,7 @@ debug "Reports policy: exists=$REPORTS_POLICY_EXISTS state=$REPORTS_POLICY_LAST_
 # `kubectl get policy` call (#13).
 KDR_POLICY_JSON=$(_ep "$POLICIES_JSON" | jq -c --arg k10ns "$NAMESPACE" 'first(.items[]? | select(.metadata.name == "k10-disaster-recovery-policy" and (.metadata.namespace // $k10ns) == $k10ns)) // {}' 2>/dev/null || echo '{}')
 [ -z "$KDR_POLICY_JSON" ] && KDR_POLICY_JSON='{}'
-if _ep "$KDR_POLICY_JSON" | jq -e '.metadata.name' >/dev/null 2>&1; then
+if _ep "$KDR_POLICY_JSON" | jqe '.metadata.name' >/dev/null 2>&1; then
   KDR_ENABLED=true
   KDR_FREQUENCY=$(_ep "$KDR_POLICY_JSON" | jq -r '.spec.frequency // "N/A"')
   # Resolve the DR location profile from whichever action carries it: modern DR
@@ -2155,7 +2722,7 @@ if _ep "$KDR_POLICY_JSON" | jq -e '.metadata.name' >/dev/null 2>&1; then
       end
     end)
   ' 2>/dev/null || echo '{}')
-  if ! _ep "$KDR_CLASSIFICATION" | jq -e '.mode' >/dev/null 2>&1; then
+  if ! _ep "$KDR_CLASSIFICATION" | jqe '.mode' >/dev/null 2>&1; then
     _jq_fail "Disaster Recovery mode classification"
     KDR_CLASSIFICATION='{"mode":"Not determined (Quick DR setting not readable)","local":null,"export":null}'
   fi
@@ -2265,7 +2832,7 @@ POLICY_LAST_RUN=$(_ep "$APP_POLICIES_JSON" | jq -c --arg k10ns "$NAMESPACE" --sl
 ' 2>/dev/null || echo '[]')
 
 # Validate result
-if ! _ep "$POLICY_LAST_RUN" | jq -e '.' >/dev/null 2>&1; then
+if ! _ep "$POLICY_LAST_RUN" | jqe '.' >/dev/null 2>&1; then
   POLICY_LAST_RUN='[]'
 fi
 
@@ -2547,7 +3114,7 @@ if [ -n "$FOURTEEN_DAYS_AGO" ]; then
       ]
     }
   ' 2>/dev/null || echo '')
-  if ! _ep "$POLICY_RUN_PHASE_STATS" | jq -e '.' >/dev/null 2>&1; then
+  if ! _ep "$POLICY_RUN_PHASE_STATS" | jqe '.' >/dev/null 2>&1; then
     _jq_fail "policyRunStats duration/phase breakdown"
     POLICY_RUN_PHASE_STATS=""
   fi
@@ -2679,7 +3246,7 @@ else
 fi
 
 # Validate
-if ! _ep "$EFFECTIVE_RPO" | jq -e '.' >/dev/null 2>&1; then
+if ! _ep "$EFFECTIVE_RPO" | jqe '.' >/dev/null 2>&1; then
   EFFECTIVE_RPO='[]'
 fi
 
@@ -2706,7 +3273,7 @@ debug "Effective RPO: $RPO_TOTAL policies analysed, $RPO_WITH_SAMPLES with sampl
 ALL_NAMESPACES=$(cat "$TEMP_DIR/namespaces_raw.json" 2>/dev/null | jq -r '[.items[].metadata.name] // []' 2>/dev/null || echo '[]')
 
 # Validate JSON
-if ! _ep "$ALL_NAMESPACES" | jq -e '.' >/dev/null 2>&1; then
+if ! _ep "$ALL_NAMESPACES" | jqe '.' >/dev/null 2>&1; then
   ALL_NAMESPACES='[]'
 fi
 
@@ -2740,9 +3307,10 @@ POLICY_EXCLUSIONS_JSON=$(_ep "$APP_POLICIES_JSON" | jq -c --slurpfile nsList "$T
               [ $nsList[] | . as $ns
                 | select( any($pats[]; . as $p
                     | $ns | test("^" + ($p | gsub("\\."; "\\\\.") | gsub("\\*"; ".*") | gsub("\\?"; ".")) + "$") ) ) ] }
-  ]' 2>/dev/null) || { _jq_fail "policy exclusions"; POLICY_EXCLUSIONS_JSON='[]'; }
-if ! _ep "$POLICY_EXCLUSIONS_JSON" | jq -e '.' >/dev/null 2>&1; then
+  ]' 2>/dev/null) || { _jq_fail "policy exclusions"; POLICY_EXCLUSIONS_JSON='[]'; PEX_STATUS=NOT_ASSESSED; }
+if ! _ep "$POLICY_EXCLUSIONS_JSON" | jqe '.' >/dev/null 2>&1; then
   POLICY_EXCLUSIONS_JSON='[]'
+  PEX_STATUS=NOT_ASSESSED
 fi
 POLICY_EXCLUSIONS_COUNT=$(_ep "$POLICY_EXCLUSIONS_JSON" | jq 'length' 2>/dev/null || echo 0)
 [ -z "$POLICY_EXCLUSIONS_COUNT" ] || [ "$POLICY_EXCLUSIONS_COUNT" = "null" ] && POLICY_EXCLUSIONS_COUNT=0
@@ -2767,7 +3335,7 @@ ALL_NAMESPACES_LABELED=$(jq -c --arg patterns "$SYSTEM_NS_PATTERNS" '
 ' "$TEMP_DIR/namespaces_raw.json" 2>/dev/null || echo '[]')
 
 # Validate
-if ! _ep "$ALL_NAMESPACES_LABELED" | jq -e '.' >/dev/null 2>&1; then
+if ! _ep "$ALL_NAMESPACES_LABELED" | jqe '.' >/dev/null 2>&1; then
   ALL_NAMESPACES_LABELED='[]'
 fi
 
@@ -2797,9 +3365,7 @@ if [ "$APP_POLICY_COUNT" -gt 0 ]; then
     [.items[]? | select(
       (
         .spec.selector == null or
-        .spec.selector == {} or
-        (.spec.selector.matchExpressions == null and .spec.selector.matchNames == null and .spec.selector.matchLabels == null) or
-        (.spec.selector | keys | length == 0)
+        .spec.selector == {}
       )
       and ([.spec.actions[]?.action] | index("backup"))
       and (.kdlAppScoped != true)
@@ -2810,9 +3376,7 @@ if [ "$APP_POLICY_COUNT" -gt 0 ]; then
     [.items[]? | select(
       (
         .spec.selector == null or
-        .spec.selector == {} or
-        (.spec.selector.matchExpressions == null and .spec.selector.matchNames == null and .spec.selector.matchLabels == null) or
-        (.spec.selector | keys | length == 0)
+        .spec.selector == {}
       )
       and ([.spec.actions[]?.action] | index("backup"))
       and (.kdlAppScoped != true)
@@ -2934,7 +3498,7 @@ PROTECTED_NAMESPACES=$(_ep "$APP_POLICIES_JSON" | jq -c --slurpfile allNs "$TEMP
 ' 2>/dev/null || echo '[]')
 
 # Validate
-if ! _ep "$PROTECTED_NAMESPACES" | jq -e '.' >/dev/null 2>&1; then
+if ! _ep "$PROTECTED_NAMESPACES" | jqe '.' >/dev/null 2>&1; then
   PROTECTED_NAMESPACES='[]'
 fi
 
@@ -2955,7 +3519,7 @@ PROTECTION_UNRESOLVED_POLICIES=$(_ep "$APP_POLICIES_JSON" | jq -c --slurpfile al
     | select((policy_target_ns($allNs)).resolvable | not)
     | .metadata.name ]
 ' 2>/dev/null || echo '[]')
-if ! _ep "$PROTECTION_UNRESOLVED_POLICIES" | jq -e '.' >/dev/null 2>&1; then
+if ! _ep "$PROTECTION_UNRESOLVED_POLICIES" | jqe '.' >/dev/null 2>&1; then
   PROTECTION_UNRESOLVED_POLICIES='[]'
 fi
 PROTECTION_UNRESOLVED_COUNT=$(safe_int "$(_ep "$PROTECTION_UNRESOLVED_POLICIES" | jq 'length // 0')")
@@ -2977,13 +3541,14 @@ PROTECTION_NONSTANDARD_PATTERNS=$(_ep "$APP_POLICIES_JSON" | jq -c --slurpfile a
     | select(($np | length) > 0)
     | { policy: ($p.metadata.name // "unknown"), patterns: $np } ]
 ' 2>/dev/null || echo '[]')
-if ! _ep "$PROTECTION_NONSTANDARD_PATTERNS" | jq -e '.' >/dev/null 2>&1; then
+if ! _ep "$PROTECTION_NONSTANDARD_PATTERNS" | jqe '.' >/dev/null 2>&1; then
   PROTECTION_NONSTANDARD_PATTERNS='[]'
 fi
 PROTECTION_NONSTANDARD_COUNT=$(safe_int "$(_ep "$PROTECTION_NONSTANDARD_PATTERNS" | jq 'length // 0')")
 if [ "$PROTECTION_NONSTANDARD_COUNT" -gt 0 ] 2>/dev/null; then
   warn "$PROTECTION_NONSTANDARD_COUNT policy selector(s) put a wildcard where Kasten documents none:"
-  _ep "$PROTECTION_NONSTANDARD_PATTERNS" | jq -r '.[] | "    - \(.policy): \(.patterns | join(", "))"' 2>/dev/null
+  # stderr: this is a warning, not report output (stdout carries the report only).
+  _ep "$PROTECTION_NONSTANDARD_PATTERNS" | jq -r '.[] | "    - \(.policy): \(.patterns | join(", "))"' >&2 2>/dev/null
   warn "Kasten documents only \"*\" (all applications) and a trailing wildcard (prefix match)."
   warn "Namespace coverage for these policies is reported as NOT ASSESSED rather than guessed."
 fi
@@ -3026,7 +3591,7 @@ else
     [.[]? | select(. as $ns |
       (($protected // []) | index($ns) | not)
     )] // []
-  ' 2>/dev/null) || { _jq_fail "unprotected namespaces"; UNPROTECTED_NS_JSON='[]'; }
+  ' 2>/dev/null) || { _jq_fail "unprotected namespaces"; UNPROTECTED_NS_JSON='[]'; UNP_STATUS=NOT_ASSESSED; PROTECTION_STATUS="NOT_ASSESSED"; }
   UNPROTECTED_COUNT=$(_ep "$UNPROTECTED_NS_JSON" | jq 'length // 0')
   [ -z "$UNPROTECTED_COUNT" ] && UNPROTECTED_COUNT=0
 fi
@@ -3187,10 +3752,11 @@ POLICY_ANALYSIS=$(_ep "$APP_POLICIES_JSON" | jq -c --arg k10ns "$NAMESPACE" --sl
       pausedSchemaStatus: $schemaStatus
     }
   }
-' 2>/dev/null) || { _jq_fail "policy analysis"; POLICY_ANALYSIS='{"resolved":[],"empty":[],"unresolvable":[],"withNonExistingNs":[],"redundantPairs":[],"summary":{"totalPolicies":0,"emptyCount":0,"unresolvableCount":0,"withNonExistingNsCount":0,"redundantPairCount":0,"redundantPairsGenuine":0,"redundantPairsWithCatchall":0,"pausedCount":0,"enabledCount":0,"pausedStateUnknownCount":0,"pausedSchemaStatus":"probe_refused"}}'; }
+' 2>/dev/null) || { _jq_fail "policy analysis"; POLICY_ANALYSIS='{"resolved":[],"empty":[],"unresolvable":[],"withNonExistingNs":[],"redundantPairs":[],"summary":{"totalPolicies":0,"emptyCount":0,"unresolvableCount":0,"withNonExistingNsCount":0,"redundantPairCount":0,"redundantPairsGenuine":0,"redundantPairsWithCatchall":0,"pausedCount":0,"enabledCount":0,"pausedStateUnknownCount":0,"pausedSchemaStatus":"probe_refused"}}'; PA_STATUS=NOT_ASSESSED; }
 
 # Validate
-if ! _ep "$POLICY_ANALYSIS" | jq -e '.summary' >/dev/null 2>&1; then
+if ! _ep "$POLICY_ANALYSIS" | jqe '.summary' >/dev/null 2>&1; then
+  PA_STATUS=NOT_ASSESSED
   POLICY_ANALYSIS='{"resolved":[],"empty":[],"unresolvable":[],"withNonExistingNs":[],"redundantPairs":[],"summary":{"totalPolicies":0,"emptyCount":0,"unresolvableCount":0,"withNonExistingNsCount":0,"redundantPairCount":0,"redundantPairsGenuine":0,"redundantPairsWithCatchall":0,"pausedCount":0,"enabledCount":0,"pausedStateUnknownCount":0,"pausedSchemaStatus":"probe_refused"}}'
 fi
 
@@ -3365,7 +3931,7 @@ RESTORE_POINTS_COUNT=$(safe_int "$(_ep "$RESTORE_POINTS_JSON" | jq '.items | len
 # namespaces may each hold a policy of the same name, and a RestorePoint says
 # which one it belongs to through k10.kasten.io/policyNamespace.
 POLICY_NAMES=$(_ep "$POLICIES_JSON" | jq -c '[.items[]? | {ns: (.metadata.namespace // ""), name: .metadata.name}] // []' 2>/dev/null || echo '[]')
-if ! _ep "$POLICY_NAMES" | jq -e '.' >/dev/null 2>&1; then
+if ! _ep "$POLICY_NAMES" | jqe '.' >/dev/null 2>&1; then
   POLICY_NAMES='[]'
 fi
 
@@ -3378,7 +3944,7 @@ fi
 # of its own. An unlabelled import whose policy has been deleted matches
 # neither and is still assessed -- nothing on the object tells it apart.
 IMPORT_POLICY_NAMES=$(_ep "$POLICIES_JSON" | jq -c '[.items[]? | select(any(.spec.actions[]?; .action == "import")) | {ns: (.metadata.namespace // ""), name: .metadata.name}] // []' 2>/dev/null || echo '[]')
-if ! _ep "$IMPORT_POLICY_NAMES" | jq -e '.' >/dev/null 2>&1; then
+if ! _ep "$IMPORT_POLICY_NAMES" | jqe '.' >/dev/null 2>&1; then
   IMPORT_POLICY_NAMES='[]'
 fi
 printf '%s' "$IMPORT_POLICY_NAMES" > "$TEMP_DIR/import_policies.json"
@@ -3486,7 +4052,7 @@ ORPHANED_RP_RESULT=$(_ep "$RESTORE_POINTS_JSON" | jq -c --slurpfile policies "$T
   { orphans: ([ $cand[] | select(.state == "deleted") | del(.state) ] | unique_by([.kind, .name])),
     unverifiable: ([ $cand[] | select(.state == "unknown") ] | unique_by([.kind, .name]) | length) }
 ' 2>/dev/null) || { _jq_fail "orphaned restore points"; ORPHANED_RP_RESULT=""; ORPHANED_RP_STATUS="NOT_ASSESSED"; }
-if [ -n "$ORPHANED_RP_RESULT" ] && _ep "$ORPHANED_RP_RESULT" | jq -e '.orphans' >/dev/null 2>&1; then
+if [ -n "$ORPHANED_RP_RESULT" ] && _ep "$ORPHANED_RP_RESULT" | jqe '.orphans' >/dev/null 2>&1; then
   ORPHANED_RP=$(_ep "$ORPHANED_RP_RESULT" | jq -c '.orphans // []')
   ORPHANED_RP_UNVERIFIABLE_COUNT=$(safe_int "$(_ep "$ORPHANED_RP_RESULT" | jq '.unverifiable // 0')")
 else
@@ -3494,7 +4060,7 @@ else
 fi
 
 # Validate result
-if ! _ep "$ORPHANED_RP" | jq -e '.' >/dev/null 2>&1; then
+if ! _ep "$ORPHANED_RP" | jqe '.' >/dev/null 2>&1; then
   ORPHANED_RP='[]'
   ORPHANED_RP_STATUS="NOT_ASSESSED"
 fi
@@ -3969,7 +4535,7 @@ else
     }
   ' 2>/dev/null) || RESIDUAL_SNAP_SUMMARY=""
 
-  if [ -n "$RESIDUAL_SNAP_SUMMARY" ] && _ep "$RESIDUAL_SNAP_SUMMARY" | jq -e '.' >/dev/null 2>&1; then
+  if [ -n "$RESIDUAL_SNAP_SUMMARY" ] && _ep "$RESIDUAL_SNAP_SUMMARY" | jqe '.' >/dev/null 2>&1; then
     RESIDUAL_SNAP_LISTED=$(safe_int "$(_ep "$RESIDUAL_SNAP_SUMMARY" | jq '.listed // 0')")
     RESIDUAL_SNAP_LOCAL_COUNT=$(safe_int "$(_ep "$RESIDUAL_SNAP_SUMMARY" | jq '.localSnapshots // 0')")
     RESIDUAL_SNAP_IMPORTED_COUNT=$(safe_int "$(_ep "$RESIDUAL_SNAP_SUMMARY" | jq '.imported // 0')")
@@ -4050,7 +4616,7 @@ RP_BY_NAMESPACE_TOP5=$(_ep "$RESTORE_POINTS_JSON" | jq -c '
   | sort_by(.count) | reverse | .[0:5]
 ' 2>/dev/null || echo '[]')
 
-if ! _ep "$RP_BY_NAMESPACE_TOP5" | jq -e '.' >/dev/null 2>&1; then
+if ! _ep "$RP_BY_NAMESPACE_TOP5" | jqe '.' >/dev/null 2>&1; then
   RP_BY_NAMESPACE_TOP5='[]'
 fi
 
@@ -4061,6 +4627,25 @@ debug "RestorePoints top 5 namespaces collected"
 ### -------------------------
 PRESETS_JSON=$(safe_json "$(cat "$TEMP_DIR/presets_raw.json" 2>/dev/null)")
 PRESET_COUNT=$(safe_int "$(_ep "$PRESETS_JSON" | jq '.items | length // 0')")
+# A list that was refused, or that did not return a JSON list, is not "no presets":
+# the section and the best practice are NOT_ASSESSED with a reason, and the denied
+# read joins rbacLimited (the leading ';' is the documented RBAC_MISSING format).
+PRESETS_READ_OK=true
+PRESETS_READ_REASON=""
+if [ ! -f "$TEMP_DIR/presets_read.ok" ]; then
+  PRESETS_READ_OK=false
+  PRESETS_READ_REASON="the list of policy presets was refused or failed, so the presets in use are unknown"
+elif ! jqe '(.items | type) == "array"' "$TEMP_DIR/presets_raw.json" >/dev/null 2>&1; then
+  PRESETS_READ_OK=false
+  PRESETS_READ_REASON="the list of policy presets did not return a JSON list, so the presets in use are unknown"
+fi
+if [ "$PRESETS_READ_OK" = false ]; then
+  PRESET_COUNT=0
+  RBAC_MISSING="$RBAC_MISSING;list policypresets (policy presets)"
+  RBAC_LIMITED_JSON=$(printf '%s' "$RBAC_MISSING" | jq -R -c 'split(";") | map(select(length>0)) | {any: (length>0), denied: .}' 2>/dev/null) || RBAC_LIMITED_JSON='{"any":false,"denied":[]}'
+  [ -n "$RBAC_LIMITED_JSON" ] || RBAC_LIMITED_JSON='{"any":false,"denied":[]}'
+  warn "Policy presets: $PRESETS_READ_REASON. The presets and their best practice are not assessed."
+fi
 
 debug "PolicyPresets: $PRESET_COUNT"
 
@@ -4234,7 +4819,7 @@ FAILED_ACTIONS_TOP5=$(jq -cn "$JQ_DEEPEST_MSG"'
   --slurpfile restoreArr "$TEMP_DIR/restoreactions_clean.json" \
   2>/dev/null) || { _jq_fail "failed actions"; FAILED_ACTIONS_TOP5='[]'; FAILED_ACTIONS_TOP5_STATUS="NOT_ASSESSED"; }
 
-if ! _ep "$FAILED_ACTIONS_TOP5" | jq -e 'type == "array"' >/dev/null 2>&1; then
+if ! _ep "$FAILED_ACTIONS_TOP5" | jqe 'type == "array"' >/dev/null 2>&1; then
   FAILED_ACTIONS_TOP5='[]'
   FAILED_ACTIONS_TOP5_STATUS="NOT_ASSESSED"
 fi
@@ -4313,7 +4898,7 @@ STUCK_ACTIONS=$(jq -cn --argjson threshold "$STUCK_HOURS_THRESHOLD" '
   --slurpfile restoreArr "$TEMP_DIR/restoreactions_clean.json" \
   2>/dev/null || echo '[]')
 
-if ! _ep "$STUCK_ACTIONS" | jq -e '.' >/dev/null 2>&1; then
+if ! _ep "$STUCK_ACTIONS" | jqe '.' >/dev/null 2>&1; then
   STUCK_ACTIONS='[]'
 fi
 
@@ -4364,7 +4949,7 @@ NS_PROTECTION_INPUT=$(jq -cn '
   --slurpfile all "$TEMP_DIR/nspi_all.json" \
   2>/dev/null) || { _jq_fail "namespace protection input"; NS_PROTECTION_INPUT='[]'; }
 
-if ! _ep "$NS_PROTECTION_INPUT" | jq -e '.' >/dev/null 2>&1; then
+if ! _ep "$NS_PROTECTION_INPUT" | jqe '.' >/dev/null 2>&1; then
   NS_PROTECTION_INPUT="$APP_NAMESPACES"
 fi
 
@@ -4428,10 +5013,11 @@ NS_PROTECTION_STATUS=$(jq -cn --argjson threshold "$STALE_DAYS_THRESHOLD" '
   --slurpfile backupArr "$TEMP_DIR/backupactions_clean.json" \
   --slurpfile exportArr "$TEMP_DIR/exportactions_clean.json" \
   --slurpfile restoreArr "$TEMP_DIR/restoreactions_clean.json" \
-  2>/dev/null) || { _jq_fail "namespace protection status"; NS_PROTECTION_STATUS='[]'; }
+  2>/dev/null) || { _jq_fail "namespace protection status"; NS_PROTECTION_STATUS='[]'; NSP_STATUS=NOT_ASSESSED; }
 
-if ! _ep "$NS_PROTECTION_STATUS" | jq -e '.' >/dev/null 2>&1; then
+if ! _ep "$NS_PROTECTION_STATUS" | jqe '.' >/dev/null 2>&1; then
   NS_PROTECTION_STATUS='[]'
+  NSP_STATUS=NOT_ASSESSED
 fi
 
 NS_PROTECTION_TOTAL=$(safe_int "$(_ep "$NS_PROTECTION_STATUS" | jq 'length // 0')")
@@ -4453,6 +5039,7 @@ TOTAL_PVCS=$(safe_int "$(cat "$TEMP_DIR/pvcs_raw.json" 2>/dev/null | jq '.items 
 # decimal (K/M/G/T/P) and unit-less raw bytes — the old gsub approach mis-summed
 # byte-valued PVCs as GiB (e.g. a 900 GiB volume reported in bytes showed as
 # ~9.7e11 "GiB") and errored on Mi/Ki suffixes.
+# shellcheck disable=SC2016  # jq program: $vars are jq variables, single quotes are intended
 JQ_TO_GIB='def to_gib:
   (. // "" | tostring | gsub("\\s";"")) as $s
   | if ($s == "" or $s == "0") then 0
@@ -4476,7 +5063,7 @@ SNAPSHOT_DATA=$(cat "$TEMP_DIR/volsnaps_raw.json" 2>/dev/null | jq "$JQ_TO_GIB"'
 # and a missing/misconfigured VolumeSnapshotClass for a given driver is one of
 # the most frequent root causes of backup failures.
 
-if [ -s "$TEMP_DIR/sc_raw.json" ] && jq -e '.items' "$TEMP_DIR/sc_raw.json" >/dev/null 2>&1; then
+if [ -s "$TEMP_DIR/sc_raw.json" ] && jqe '.items' "$TEMP_DIR/sc_raw.json" >/dev/null 2>&1; then
   SC_RBAC_OK="true"
 else
   SC_RBAC_OK="false"
@@ -4502,7 +5089,7 @@ SC_SUMMARY=$(_ep "$SC_JSON" | jq -c '
 
 SC_DEFAULT_COUNT=$(safe_int "$(_ep "$SC_SUMMARY" | jq '[.[] | select(.isDefault)] | length // 0')")
 
-if [ -s "$TEMP_DIR/vsc_raw.json" ] && jq -e '.items' "$TEMP_DIR/vsc_raw.json" >/dev/null 2>&1; then
+if [ -s "$TEMP_DIR/vsc_raw.json" ] && jqe '.items' "$TEMP_DIR/vsc_raw.json" >/dev/null 2>&1; then
   VSC_RBAC_OK="true"
 else
   VSC_RBAC_OK="false"
@@ -4548,19 +5135,19 @@ VSC_DEFAULT_COUNT=$(safe_int "$(_ep "$VSC_SUMMARY" | jq '[.[] | select(.isDefaul
 # reported "csidriver-api" as the classification source on clusters where the
 # read worked but returned nothing — while the verdict actually came from the
 # name fallback. Require at least one driver before claiming that provenance.
-if [ -s "$TEMP_DIR/csidrivers_raw.json" ] && jq -e '(.items | length) > 0' "$TEMP_DIR/csidrivers_raw.json" >/dev/null 2>&1; then
+if [ -s "$TEMP_DIR/csidrivers_raw.json" ] && jqe '(.items | length) > 0' "$TEMP_DIR/csidrivers_raw.json" >/dev/null 2>&1; then
   CSIDRIVER_RBAC_OK="true"
 else
   CSIDRIVER_RBAC_OK="false"
 fi
 CSIDRIVER_NAMES=$(jq -c '[(.items // [])[]?.metadata.name] | map(select(type == "string")) | unique' \
   "$TEMP_DIR/csidrivers_raw.json" 2>/dev/null || echo '[]')
-if ! _ep "$CSIDRIVER_NAMES" | jq -e '.' >/dev/null 2>&1; then
+if ! _ep "$CSIDRIVER_NAMES" | jqe '.' >/dev/null 2>&1; then
   CSIDRIVER_NAMES='[]'
 fi
 
 VSC_DRIVERS=$(_ep "$VSC_JSON" | jq -c '[.items[]?.driver] | map(select(type == "string")) | unique' 2>/dev/null || echo '[]')
-if ! _ep "$VSC_DRIVERS" | jq -e '.' >/dev/null 2>&1; then
+if ! _ep "$VSC_DRIVERS" | jqe '.' >/dev/null 2>&1; then
   VSC_DRIVERS='[]'
 fi
 
@@ -4593,7 +5180,7 @@ PROVISIONER_CLASSES=$(_ep "$SC_JSON" | jq -c \
       storageClasses: [ $sc[]? | select((.provisioner // "unknown") == $prov) | .metadata.name ]
     })
 ' 2>/dev/null) || { _jq_fail "provisioner classification"; PROVISIONER_CLASSES='[]'; }
-if ! _ep "$PROVISIONER_CLASSES" | jq -e '.' >/dev/null 2>&1; then
+if ! _ep "$PROVISIONER_CLASSES" | jqe '.' >/dev/null 2>&1; then
   PROVISIONER_CLASSES='[]'
 fi
 
@@ -4827,15 +5414,29 @@ if [ "$VM_CRD_EXISTS" = "true" ]; then
       # (docs.kasten.io usage/app_scoped_policies).
       if (.kdlAppScoped == true) then ($ns == (.metadata.namespace // ""))
       elif ($ns | glob_any($excl)) then false
-      elif $sel == null or $sel == {} or
-           ($sel.matchNames == null and $sel.matchExpressions == null and $sel.matchLabels == null)
-        then true
-      elif ($sel.matchNames // []) | length > 0 then ($ns | glob_any($sel.matchNames))
+      elif $sel == null or $sel == {} then true
+      # A non-empty selector with none of the three known forms is
+      # unrecognised: it can never count as covering the namespace.
+      elif ($sel.matchNames == null and $sel.matchExpressions == null and $sel.matchLabels == null)
+        then false
       else
+        # matchNames, matchExpressions and matchLabels are ANDed. Only the name
+        # based parts can be evaluated here (no namespace labels in this view):
+        # a label expression or a matchLabels leaves the namespace set unknown,
+        # and an unknown set never counts as covered (the direction that hides
+        # gaps). matchNames was once tested alone, which made a policy carrying
+        # matchNames AND an appNamespace expression cover by name only.
         [ ($sel.matchExpressions // [])[]?
           | select(.key == app_ns_key and .operator == "In")
           | (.values // [])[]? ] as $pats |
-        (($pats | length) > 0) and ($ns | glob_any($pats))
+        ( [ ($sel.matchExpressions // [])[]?
+            | select((.key == app_ns_key and (.operator == "In" or .operator == "NotIn")) | not) ] | length ) as $unevaluable |
+        ( ($sel.matchNames // []) | length > 0 ) as $hasNames |
+        ( ($sel.matchLabels // {}) | length ) as $nLabels |
+        (($hasNames or ($pats | length) > 0)
+          and ($unevaluable == 0) and ($nLabels == 0)
+          and ((($hasNames | not)) or ($ns | glob_any($sel.matchNames)))
+          and ((($pats | length) == 0) or ($ns | glob_any($pats))))
       end;
 
     # Does this VM policy cover the given VM?
@@ -4876,10 +5477,11 @@ if [ "$VM_CRD_EXISTS" = "true" ]; then
         protectedByNsPolicy: (([$matches[] | select(.k == "namespace")] | length) > 0)
       }
     ]
-  ' 2>/dev/null)" || { _jq_fail "VM protection coverage"; VM_COVERAGE_JSON='[]'; }
-  if ! _ep "$VM_COVERAGE_JSON" | jq -e 'type == "array"' >/dev/null 2>&1; then
+  ' 2>/dev/null)" || { _jq_fail "VM protection coverage"; VM_COVERAGE_JSON='[]'; VMC_STATUS=NOT_ASSESSED; }
+  if ! _ep "$VM_COVERAGE_JSON" | jqe 'type == "array"' >/dev/null 2>&1; then
     _jq_fail "VM protection coverage"
     VM_COVERAGE_JSON='[]'
+    VMC_STATUS=NOT_ASSESSED
   fi
 
   PROTECTED_VM_COUNT=$(safe_int "$(_ep "$VM_COVERAGE_JSON" | jq '[.[] | select((.protectedBy | length) > 0)] | length // 0')")
@@ -4933,7 +5535,7 @@ if [ "$VM_CRD_EXISTS" = "true" ]; then
       }
   ' "$TEMP_DIR/restorepoints_raw.json" 2>/dev/null) \
     || { _jq_fail "VM snapshot consistency"; VM_RP_CONSISTENCY='{"applicationConsistent":0,"crashConsistent":0,"unknown":0,"total":0}'; }
-  if ! _ep "$VM_RP_CONSISTENCY" | jq -e '.total' >/dev/null 2>&1; then
+  if ! _ep "$VM_RP_CONSISTENCY" | jqe '.total' >/dev/null 2>&1; then
     VM_RP_CONSISTENCY='{"applicationConsistent":0,"crashConsistent":0,"unknown":0,"total":0}'
   fi
   VM_RP_CRASH_CONSISTENT=$(safe_int "$(_ep "$VM_RP_CONSISTENCY" | jq '.crashConsistent // 0')")
@@ -5064,7 +5666,7 @@ else
     if [ -n "$HELM_RELEASE_RAW" ]; then
       # Helm release encoding: base64 -> base64 -> gzip -> JSON
       HELM_VALUES=$(_ep "$HELM_RELEASE_RAW" | base64 -d 2>/dev/null | base64 -d 2>/dev/null | gunzip 2>/dev/null | jq -c '.config // {}' 2>/dev/null || echo '{}')
-      if _ep "$HELM_VALUES" | jq -e 'keys | length > 0' >/dev/null 2>&1; then
+      if _ep "$HELM_VALUES" | jqe 'keys | length > 0' >/dev/null 2>&1; then
         HELM_VALUES_SOURCE="helm-secret"
       else
         HELM_VALUES='{}'
@@ -5075,7 +5677,7 @@ else
   # Fallback: helm CLI
   if [ "$HELM_VALUES_SOURCE" = "none" ] && command -v helm >/dev/null 2>&1; then
     HELM_VALUES=$(helm get values k10 -n "$NAMESPACE" -o json 2>/dev/null || echo '{}')
-    if _ep "$HELM_VALUES" | jq -e 'keys | length > 0' >/dev/null 2>&1; then
+    if _ep "$HELM_VALUES" | jqe 'keys | length > 0' >/dev/null 2>&1; then
       HELM_VALUES_SOURCE="helm-cli"
     else
       HELM_VALUES='{}'
@@ -5359,7 +5961,7 @@ if [ -z "$_ea" ]; then
   _ea=$(echo "$K10_CM_JSON" | jq -r '.excludedApps // empty' 2>/dev/null)
 fi
 if [ -n "$_ea" ]; then
-  if echo "$_ea" | jq -e 'type == "array"' >/dev/null 2>&1; then
+  if echo "$_ea" | jqe 'type == "array"' >/dev/null 2>&1; then
     EXCLUDED_APPS_JSON="$_ea"
   else
     EXCLUDED_APPS_JSON=$(echo "$_ea" | jq -Rc 'split(",") | map(gsub("^ +| +$";""))' 2>/dev/null || echo '[]')
@@ -5421,11 +6023,13 @@ UNPROTECTED_BREAKDOWN_JSON=$(jq -cn \
   }
   ' 2>/dev/null) || {
     _jq_fail "unprotected breakdown"
+    BRK_STATUS=NOT_ASSESSED
     # Fail safe toward "everything actionable" (pre-fix behaviour) rather than
     # toward "everything excluded" — an error here must never hide real gaps.
     UNPROTECTED_BREAKDOWN_JSON="{\"total\":${UNPROTECTED_COUNT:-0},\"excludedByHelm\":0,\"excludedByPolicy\":0,\"deliberatelyExcluded\":0,\"backedUpDespiteSelector\":0,\"backedUpDespiteSelectorNamespaces\":[],\"actionable\":${UNPROTECTED_COUNT:-0},\"actionableNamespaces\":${UNPROTECTED_NS_JSON:-[]}}"
   }
-if ! _ep "$UNPROTECTED_BREAKDOWN_JSON" | jq -e '.' >/dev/null 2>&1; then
+if ! _ep "$UNPROTECTED_BREAKDOWN_JSON" | jqe '.' >/dev/null 2>&1; then
+  BRK_STATUS=NOT_ASSESSED
   UNPROTECTED_BREAKDOWN_JSON="{\"total\":${UNPROTECTED_COUNT:-0},\"excludedByHelm\":0,\"excludedByPolicy\":0,\"deliberatelyExcluded\":0,\"backedUpDespiteSelector\":0,\"backedUpDespiteSelectorNamespaces\":[],\"actionable\":${UNPROTECTED_COUNT:-0},\"actionableNamespaces\":${UNPROTECTED_NS_JSON:-[]}}"
 fi
 
@@ -5544,7 +6148,7 @@ K10_RBAC_PATTERN="^k10-|^kasten-"
 
 # --- ClusterRoles ---
 CR_RAW_VALID=true
-if ! jq -e '.items' "$TEMP_DIR/clusterroles_raw.json" >/dev/null 2>&1; then
+if ! jqe '.items' "$TEMP_DIR/clusterroles_raw.json" >/dev/null 2>&1; then
   CR_RAW_VALID=false
 fi
 if [ "$CR_RAW_VALID" = "true" ]; then
@@ -5572,7 +6176,7 @@ else
   K10_CLUSTERROLES_JSON='[]'
   CLUSTERROLES_RBAC_ACCESSIBLE="false"
 fi
-if ! _ep "$K10_CLUSTERROLES_JSON" | jq -e '.' >/dev/null 2>&1; then
+if ! _ep "$K10_CLUSTERROLES_JSON" | jqe '.' >/dev/null 2>&1; then
   K10_CLUSTERROLES_JSON='[]'
 fi
 K10_CLUSTERROLES_COUNT=$(_ep "$K10_CLUSTERROLES_JSON" | jq 'length // 0')
@@ -5585,13 +6189,13 @@ debug "K10 ClusterRoles: $K10_CLUSTERROLES_COUNT (RBAC accessible: $CLUSTERROLES
 #   (a) its name matches the k10-/kasten- pattern, OR
 #   (b) its roleRef.name matches a K10 ClusterRole we just inventoried
 CRB_RAW_VALID=true
-if ! jq -e '.items' "$TEMP_DIR/clusterrolebindings_raw.json" >/dev/null 2>&1; then
+if ! jqe '.items' "$TEMP_DIR/clusterrolebindings_raw.json" >/dev/null 2>&1; then
   CRB_RAW_VALID=false
 fi
 
 # Build the list of K10 ClusterRole names for cross-reference
 K10_CR_NAMES=$(_ep "$K10_CLUSTERROLES_JSON" | jq -c '[.[].name] // []')
-if ! _ep "$K10_CR_NAMES" | jq -e '.' >/dev/null 2>&1; then
+if ! _ep "$K10_CR_NAMES" | jqe '.' >/dev/null 2>&1; then
   K10_CR_NAMES='[]'
 fi
 
@@ -5618,7 +6222,7 @@ else
   K10_CRB_JSON='[]'
   CRB_RBAC_ACCESSIBLE="false"
 fi
-if ! _ep "$K10_CRB_JSON" | jq -e '.' >/dev/null 2>&1; then
+if ! _ep "$K10_CRB_JSON" | jqe '.' >/dev/null 2>&1; then
   K10_CRB_JSON='[]'
 fi
 K10_CRB_COUNT=$(_ep "$K10_CRB_JSON" | jq 'length // 0')
@@ -5628,7 +6232,7 @@ debug "K10 ClusterRoleBindings: $K10_CRB_COUNT (RBAC accessible: $CRB_RBAC_ACCES
 
 # --- Roles (namespace-scoped) ---
 ROLES_RAW_VALID=true
-if ! jq -e '.items' "$TEMP_DIR/roles_raw.json" >/dev/null 2>&1; then
+if ! jqe '.items' "$TEMP_DIR/roles_raw.json" >/dev/null 2>&1; then
   ROLES_RAW_VALID=false
 fi
 if [ "$ROLES_RAW_VALID" = "true" ]; then
@@ -5651,7 +6255,7 @@ else
   K10_ROLES_JSON='[]'
   ROLES_RBAC_ACCESSIBLE="false"
 fi
-if ! _ep "$K10_ROLES_JSON" | jq -e '.' >/dev/null 2>&1; then
+if ! _ep "$K10_ROLES_JSON" | jqe '.' >/dev/null 2>&1; then
   K10_ROLES_JSON='[]'
 fi
 K10_ROLES_COUNT=$(_ep "$K10_ROLES_JSON" | jq 'length // 0')
@@ -5659,12 +6263,12 @@ K10_ROLES_COUNT=$(_ep "$K10_ROLES_JSON" | jq 'length // 0')
 
 # --- RoleBindings (namespace-scoped) ---
 RB_RAW_VALID=true
-if ! jq -e '.items' "$TEMP_DIR/rolebindings_raw.json" >/dev/null 2>&1; then
+if ! jqe '.items' "$TEMP_DIR/rolebindings_raw.json" >/dev/null 2>&1; then
   RB_RAW_VALID=false
 fi
 
 K10_ROLE_NAMES=$(_ep "$K10_ROLES_JSON" | jq -c '[.[].name] // []')
-if ! _ep "$K10_ROLE_NAMES" | jq -e '.' >/dev/null 2>&1; then
+if ! _ep "$K10_ROLE_NAMES" | jqe '.' >/dev/null 2>&1; then
   K10_ROLE_NAMES='[]'
 fi
 
@@ -5694,7 +6298,7 @@ else
   K10_RB_JSON='[]'
   RB_RBAC_ACCESSIBLE="false"
 fi
-if ! _ep "$K10_RB_JSON" | jq -e '.' >/dev/null 2>&1; then
+if ! _ep "$K10_RB_JSON" | jqe '.' >/dev/null 2>&1; then
   K10_RB_JSON='[]'
 fi
 K10_RB_COUNT=$(_ep "$K10_RB_JSON" | jq 'length // 0')
@@ -5715,7 +6319,7 @@ ALL_RBAC_SUBJECTS=$(jq -c -n \
   | unique_by([.kind, .name, (.namespace // "")])
 ' 2>/dev/null) || { _jq_fail "K10 RBAC subjects"; ALL_RBAC_SUBJECTS='[]'; }
 
-if ! _ep "$ALL_RBAC_SUBJECTS" | jq -e '.' >/dev/null 2>&1; then
+if ! _ep "$ALL_RBAC_SUBJECTS" | jqe '.' >/dev/null 2>&1; then
   ALL_RBAC_SUBJECTS='[]'
 fi
 
@@ -5762,7 +6366,9 @@ else
 fi
 
 # PolicyPresets Assessment
-if [ "$PRESET_COUNT" -gt 0 ]; then
+if [ "$PRESETS_READ_OK" = false ]; then
+  BP_PRESETS_STATUS="NOT_ASSESSED"
+elif [ "$PRESET_COUNT" -gt 0 ]; then
   BP_PRESETS_STATUS="IN_USE"
 else
   BP_PRESETS_STATUS="NOT_USED"
@@ -5814,7 +6420,9 @@ if [ "$POLICY_COLLECTION_PARTIAL" = "true" ] && [ "$HAS_CATCHALL_POLICY" != "tru
   PROTECTION_POLICY_SET_PARTIAL=true
   PROTECTION_STATUS="NOT_ASSESSED"
 fi
-if [ "$RBAC_NS_DENIED" = "true" ]; then
+# A failed unprotected-namespace computation leaves the list empty, which is not
+# COMPLETE: UNP_STATUS says so.
+if [ "$RBAC_NS_DENIED" = "true" ] || [ "${UNP_STATUS:-OK}" = "NOT_ASSESSED" ]; then
   BP_COVERAGE_STATUS="NOT_ASSESSED"
 elif [ "$HAS_CATCHALL_POLICY" = "true" ] || [ "${UNPROTECTED_ACTIONABLE_COUNT:-$UNPROTECTED_COUNT}" -eq 0 ]; then
   BP_COVERAGE_STATUS="COMPLETE"
@@ -5835,6 +6443,11 @@ if [ "$TOTAL_VMS" -gt 0 ]; then
   fi
 else
   BP_VM_PROTECTION_STATUS="N/A"
+fi
+# A failed coverage computation leaves every VM "unprotected", which is not a finding
+# about the cluster.
+if [ "${VMC_STATUS:-OK}" = "NOT_ASSESSED" ] && [ "$TOTAL_VMS" -gt 0 ] 2>/dev/null; then
+  BP_VM_PROTECTION_STATUS="NOT_ASSESSED"
 fi
 # #58: PARTIAL / NOT_CONFIGURED claim that VMs lack a policy; with a partial
 # policy set the policy may be one we could not read.
@@ -6036,7 +6649,7 @@ K10_PVC_SOURCE="cluster-wide"
 K10_PVCS_RAW=$(jq -c --arg ns "$NAMESPACE" \
   '{items: [((.items // [])[]? | select(.metadata.namespace == $ns))]}' \
   "$TEMP_DIR/pvcs_raw.json" 2>/dev/null || echo '{"items":[]}')
-if ! _ep "$K10_PVCS_RAW" | jq -e '.items' >/dev/null 2>&1; then
+if ! _ep "$K10_PVCS_RAW" | jqe '.items' >/dev/null 2>&1; then
   K10_PVCS_RAW='{"items":[]}'
 fi
 if [ "$(_ep "$K10_PVCS_RAW" | jq '.items | length')" -eq 0 ]; then
@@ -6057,7 +6670,7 @@ K10_PROFILE_PVC_NAMES=$(_ep "$PROFILES_JSON" | jq -c '
     | select(type == "string" and . != "")
   ] | unique
 ' 2>/dev/null) || { _jq_fail "profile-referenced PVC names"; K10_PROFILE_PVC_NAMES='[]'; }
-if ! _ep "$K10_PROFILE_PVC_NAMES" | jq -e '.' >/dev/null 2>&1; then
+if ! _ep "$K10_PROFILE_PVC_NAMES" | jqe '.' >/dev/null 2>&1; then
   K10_PROFILE_PVC_NAMES='[]'
 fi
 
@@ -6154,7 +6767,7 @@ K10_PVC_CLASSIFIED=$(_ep "$K10_PVCS_RAW" | jq -c \
       )
   ] | sort_by(.name)
 ' 2>/dev/null) || { _jq_fail "K10 infrastructure volumes"; K10_PVC_CLASSIFIED='[]'; }
-if ! _ep "$K10_PVC_CLASSIFIED" | jq -e '.' >/dev/null 2>&1; then
+if ! _ep "$K10_PVC_CLASSIFIED" | jqe '.' >/dev/null 2>&1; then
   K10_PVC_CLASSIFIED='[]'
 fi
 
@@ -6195,7 +6808,7 @@ K10_PVC_FINDINGS=$(_ep "$K10_INFRA_VOLUMES" | jq -c '
       }
   ]
 ' 2>/dev/null) || { _jq_fail "K10 infrastructure volume findings"; K10_PVC_FINDINGS='[]'; }
-if ! _ep "$K10_PVC_FINDINGS" | jq -e '.' >/dev/null 2>&1; then
+if ! _ep "$K10_PVC_FINDINGS" | jqe '.' >/dev/null 2>&1; then
   K10_PVC_FINDINGS='[]'
 fi
 
@@ -6277,7 +6890,8 @@ _sr_read_cm() {
   _cm_json=""; _cm_reason=""; _cm_state="unknown"
   _cm_err="$TEMP_DIR/sr_cm_$1.err"
   if _cm_json=$($CLI -n "$NAMESPACE" get configmap "$1" -o json 2>"$_cm_err"); then
-    if _ep "$_cm_json" | jq -e --arg n "$1" '(.kind == "ConfigMap") and (.metadata.name == $n)' >/dev/null 2>&1; then
+    # shellcheck disable=SC2016 # jq program in single quotes (jqe wraps jq -e)
+    if _ep "$_cm_json" | jqe --arg n "$1" '(.kind == "ConfigMap") and (.metadata.name == $n)' >/dev/null 2>&1; then
       _cm_state="found"
     else
       _cm_json=""; _cm_reason="the read returned something other than the ConfigMap"
@@ -6321,7 +6935,7 @@ debug "Storage repository: Found $REPO_NAMES_COUNT repositories"
 
 _sr_list_readable() {
   [ -s "$1" ] || return 1
-  jq -e 'has("items")' < "$1" >/dev/null 2>&1
+  jqe 'has("items")' < "$1" >/dev/null 2>&1
 }
 # Where each profile points NOW, so a repository can be compared against it.
 # A profile name surviving is not the same as that profile still pointing at
@@ -6377,28 +6991,17 @@ if _sr_list_readable "$TEMP_DIR/namespaces_raw.json"; then
 else
   printf 'null\n' > "$TEMP_DIR/sr_ns_uids.json"
 fi
-jq -e 'type == "object" or type == "null"' "$TEMP_DIR/sr_ns_uids.json" >/dev/null 2>&1 \
+jqe 'type == "object" or type == "null"' "$TEMP_DIR/sr_ns_uids.json" >/dev/null 2>&1 \
   || printf 'null\n' > "$TEMP_DIR/sr_ns_uids.json"
 
 
-# Query details endpoint for each repository and build maintenance info.
-#
-# One repository per call -- /details is a subresource, so there is no list
-# form to batch. At ~1.3s per call this was the single most expensive thing
-# KDL does: 210s of a 386s run on a 162-repository cluster, and it grows
-# linearly, so the biggest estates wait the longest. The calls are independent
-# and read-only, so they fan out.
-#
-# A shell FUNCTION rather than a worker script piped through `xargs -P`: the
-# jq program stays exactly where it was and is inherited by the background
-# subshells, so nothing had to be re-quoted or written to a temp file, and
-# `xargs -P` is not POSIX (it is a widely-implemented extension, but this
-# script is strict POSIX by house rule).
-_sr_fetch_details() {
-      $CLI get --raw "/apis/repositories.kio.kasten.io/v1alpha1/namespaces/${NAMESPACE}/storagerepositories/${1}/details" 2>/dev/null \
-        | jq -c --argjson profileLocs "$STORAGE_REPO_PROFILE_LOCS" \
-                --slurpfile nsUidsF "$TEMP_DIR/sr_ns_uids.json" '
-        # RFC3339Nano tolerance: status.details.kopiaMeta is Kopia'"'"'s own struct
+# The /details program is ~65 KB: it goes to a file and is read with `jq -f`, never passed as an
+# argument (Linux caps ONE argument at 131072 bytes, macOS does not, so the failure would
+# only ever show on a user's Linux host; check-argsize.sh measures what is left). The
+# file exists before the first call, so the background subshells below read it like any
+# other path of $TEMP_DIR.
+cat > "$TEMP_DIR/sr_details.jq" <<'KDL_SR_DETAILS_JQ'
+        # RFC3339Nano tolerance: status.details.kopiaMeta is Kopia's own struct
         # passed through, not a metav1.Time, so Go emits fractional seconds
         # whenever they are non-zero - per cluster, not per edge case. Without
         # this, strptime errors inside the object constructor and jq emits
@@ -7403,7 +8006,25 @@ _sr_fetch_details() {
             else "none" end
           )
         }
-      ' 2>/dev/null
+KDL_SR_DETAILS_JQ
+
+# Query details endpoint for each repository and build maintenance info.
+#
+# One repository per call -- /details is a subresource, so there is no list
+# form to batch. At ~1.3s per call this was the single most expensive thing
+# KDL does: 210s of a 386s run on a 162-repository cluster, and it grows
+# linearly, so the biggest estates wait the longest. The calls are independent
+# and read-only, so they fan out.
+#
+# A shell FUNCTION rather than a worker script piped through `xargs -P`: the
+# function and the program file ($TEMP_DIR/sr_details.jq) are inherited by the
+# background subshells, and `xargs -P` is not POSIX (it is a widely-implemented
+# extension, but this script is strict POSIX by house rule).
+_sr_fetch_details() {
+      $CLI get --raw "/apis/repositories.kio.kasten.io/v1alpha1/namespaces/${NAMESPACE}/storagerepositories/${1}/details" 2>/dev/null \
+        | jq -c --argjson profileLocs "$STORAGE_REPO_PROFILE_LOCS" \
+                --slurpfile nsUidsF "$TEMP_DIR/sr_ns_uids.json" \
+                -f "$TEMP_DIR/sr_details.jq" 2>/dev/null
 }
 
 # Fan-out width. Measured on a 162-repository cluster: 210s sequential, 21s at
@@ -7532,7 +8153,7 @@ STORAGE_REPO_MAINT_PODS=$(cat "$TEMP_DIR/pods.json" 2>/dev/null | jq -c '
           ) | if length > 0 then .[0] else null end
         )
       } ]' 2>/dev/null) || STORAGE_REPO_MAINT_PODS='[]'
-_ep "$STORAGE_REPO_MAINT_PODS" | jq -e 'type == "array"' >/dev/null 2>&1 || STORAGE_REPO_MAINT_PODS='[]'
+_ep "$STORAGE_REPO_MAINT_PODS" | jqe 'type == "array"' >/dev/null 2>&1 || STORAGE_REPO_MAINT_PODS='[]'
 
 # KDL writes {"items":[]} when the pod list cannot be read, so an empty list is
 # ambiguous on its own. A K10 namespace always runs pods, so seeing ANY pod
@@ -7660,7 +8281,7 @@ if _sr_list_readable "$TEMP_DIR/policies_raw.json"; then
 else
   printf 'null\n' > "$TEMP_DIR/sr_policy_owners.json"
 fi
-jq -e 'type == "object" or type == "null"' "$TEMP_DIR/sr_policy_owners.json" >/dev/null 2>&1 \
+jqe 'type == "object" or type == "null"' "$TEMP_DIR/sr_policy_owners.json" >/dev/null 2>&1 \
   || printf 'null\n' > "$TEMP_DIR/sr_policy_owners.json"
 debug "Storage repository: policy owners $(jq -r 'if . == null then "unreadable" else "\(length) (paused \([.[] | select(.paused == true)] | length))" end' "$TEMP_DIR/sr_policy_owners.json" 2>/dev/null)"
 
@@ -7758,7 +8379,7 @@ if [ -f "$TEMP_DIR/rpc_read.ok" ] && _sr_list_readable "$TEMP_DIR/rpc_raw.json";
 else
   printf 'null\n' > "$TEMP_DIR/sr_rpc_index.json"
 fi
-jq -e 'type == "object" or type == "null"' "$TEMP_DIR/sr_rpc_index.json" >/dev/null 2>&1 \
+jqe 'type == "object" or type == "null"' "$TEMP_DIR/sr_rpc_index.json" >/dev/null 2>&1 \
   || printf 'null\n' > "$TEMP_DIR/sr_rpc_index.json"
 debug "Storage repository: restore point index $(jq -r 'if . == null then "unreadable" else "\(.total) listed, \(.byNamespace | length) volumedata namespace(s) referenced" end' "$TEMP_DIR/sr_rpc_index.json" 2>/dev/null)"
 
@@ -7806,7 +8427,7 @@ mkdir -p "$SR_RPC_ART_DIR"
 _ep "$STORAGE_REPO_MAINTENANCE" | jq -c '[ .[]? | select(type == "object") | select(.contentType == "dr")
     | .policyName | select(type == "string") ] | unique' \
   > "$TEMP_DIR/sr_dr_pols.json" 2>/dev/null || printf '[]\n' > "$TEMP_DIR/sr_dr_pols.json"
-jq -e 'type == "array"' "$TEMP_DIR/sr_dr_pols.json" >/dev/null 2>&1 || printf '[]\n' > "$TEMP_DIR/sr_dr_pols.json"
+jqe 'type == "array"' "$TEMP_DIR/sr_dr_pols.json" >/dev/null 2>&1 || printf '[]\n' > "$TEMP_DIR/sr_dr_pols.json"
 jq -r --slurpfile vdF "$TEMP_DIR/sr_vd_apps.json" --slurpfile drF "$TEMP_DIR/sr_dr_pols.json" \
     --arg now "$STORAGE_REPO_NOW" --argjson grace "$RESIDUAL_EXPIRY_GRACE_DAYS" '
   def iso_epoch: try (strptime("%Y-%m-%dT%H:%M:%SZ") | mktime) catch null;
@@ -7848,7 +8469,7 @@ wait
 cat "$SR_RPC_ART_DIR"/*.json 2>/dev/null \
   | jq -s -c 'map(select(type == "object" and (.name | type) == "string")) | map({key: .name, value: .}) | from_entries' \
     > "$TEMP_DIR/sr_rpc_art.json" 2>/dev/null || printf '{}\n' > "$TEMP_DIR/sr_rpc_art.json"
-jq -e 'type == "object"' "$TEMP_DIR/sr_rpc_art.json" >/dev/null 2>&1 || printf '{}\n' > "$TEMP_DIR/sr_rpc_art.json"
+jqe 'type == "object"' "$TEMP_DIR/sr_rpc_art.json" >/dev/null 2>&1 || printf '{}\n' > "$TEMP_DIR/sr_rpc_art.json"
 SR_RPC_ART_REQUESTED=$_art_i
 SR_RPC_ART_READ=$(jq 'length' "$TEMP_DIR/sr_rpc_art.json" 2>/dev/null || echo 0)
 case "$SR_RPC_ART_READ" in ''|*[!0-9]*) SR_RPC_ART_READ=0 ;; esac
@@ -7893,24 +8514,12 @@ STORAGE_REPO_STRANDED_FLOOR=$(jq -n --argjson e "$STORAGE_REPO_ESTATE_BYTES" \
   '[$cap, ($e * $f)] | min | floor' 2>/dev/null)
 case "$STORAGE_REPO_STRANDED_FLOOR" in ''|*[!0-9]*) STORAGE_REPO_STRANDED_FLOOR=$STORAGE_REPO_STRANDED_FLOOR_BYTES ;; esac
 
-# Now add status field based on days since last maintenance
-STORAGE_REPO_MAINTENANCE=$(_ep "$STORAGE_REPO_MAINTENANCE" | jq -c \
-  --argjson drBlocked "$SR_DRBLOCK_PRESENT" \
-  --argjson drBlockDays "$SR_DRBLOCK_AGE" \
-  --argjson featPresent "$SR_FEAT_PRESENT" \
-  --argjson profileNames "$STORAGE_REPO_PROFILE_NAMES" \
-  --argjson policyNames "$STORAGE_REPO_POLICY_NAMES" \
-  --argjson maintPods "$STORAGE_REPO_MAINT_PODS" \
-  --argjson podsReadable "$STORAGE_REPO_PODS_READABLE" \
-  --slurpfile ownersF "$TEMP_DIR/sr_policy_owners.json" \
-  --slurpfile pcScopeF "$TEMP_DIR/pc_scope.json" \
-  --slurpfile rpcIndexF "$TEMP_DIR/sr_rpc_index.json" \
-  --slurpfile rpcArtF "$TEMP_DIR/sr_rpc_art.json" \
-  --argjson expiryGrace "$RESIDUAL_EXPIRY_GRACE_DAYS" \
-  --argjson strandedFloor "$STORAGE_REPO_STRANDED_FLOOR" \
-  --arg threshold "$STORAGE_REPO_MAINTENANCE_THRESHOLD_DAYS" \
-  --arg inactiveThreshold "$STORAGE_REPO_INACTIVE_THRESHOLD_DAYS" \
-  --arg now "$STORAGE_REPO_NOW" "$JQ_POLICY_KEY_LIB"'
+# ~96 KB of jq: a heredoc file read with -f, never an argument (Linux caps one
+# argument at 131072 bytes; see REPORT_PROGRAM).
+SR_MAINT_PROGRAM="$TEMP_DIR/kdl-sr-maint.jq"
+{
+  printf '%s\n' "$JQ_POLICY_KEY_LIB"
+  cat <<'KDL_SR_MAINT_EOF'
   # Same RFC3339Nano tolerance as the per-repo filter, and wrapped in try so a
   # single unparseable timestamp degrades that one repo to "unknown age"
   # instead of erroring out and emptying the entire array.
@@ -9393,9 +10002,28 @@ STORAGE_REPO_MAINTENANCE=$(_ep "$STORAGE_REPO_MAINTENANCE" | jq -c \
       (if (.orphaned == true) and (.orphanReason == "namespace-deleted") then "orphan-namespace-deleted" else empty end),
       (if (.orphaned == true) and (.orphanReason == "namespace-recreated") then "orphan-namespace-recreated" else empty end)
     ]})
-' 2>/dev/null) || { _jq_fail "storage repository maintenance"; STORAGE_REPO_MAINTENANCE='[]'; }
+KDL_SR_MAINT_EOF
+} > "$SR_MAINT_PROGRAM"
+# Now add status field based on days since last maintenance
+STORAGE_REPO_MAINTENANCE=$(_ep "$STORAGE_REPO_MAINTENANCE" | jq -c \
+  --argjson drBlocked "$SR_DRBLOCK_PRESENT" \
+  --argjson drBlockDays "$SR_DRBLOCK_AGE" \
+  --argjson featPresent "$SR_FEAT_PRESENT" \
+  --argjson profileNames "$STORAGE_REPO_PROFILE_NAMES" \
+  --argjson policyNames "$STORAGE_REPO_POLICY_NAMES" \
+  --argjson maintPods "$STORAGE_REPO_MAINT_PODS" \
+  --argjson podsReadable "$STORAGE_REPO_PODS_READABLE" \
+  --slurpfile ownersF "$TEMP_DIR/sr_policy_owners.json" \
+  --slurpfile pcScopeF "$TEMP_DIR/pc_scope.json" \
+  --slurpfile rpcIndexF "$TEMP_DIR/sr_rpc_index.json" \
+  --slurpfile rpcArtF "$TEMP_DIR/sr_rpc_art.json" \
+  --argjson expiryGrace "$RESIDUAL_EXPIRY_GRACE_DAYS" \
+  --argjson strandedFloor "$STORAGE_REPO_STRANDED_FLOOR" \
+  --arg threshold "$STORAGE_REPO_MAINTENANCE_THRESHOLD_DAYS" \
+  --arg inactiveThreshold "$STORAGE_REPO_INACTIVE_THRESHOLD_DAYS" \
+  --arg now "$STORAGE_REPO_NOW" -f "$SR_MAINT_PROGRAM" 2>/dev/null) || { _jq_fail "storage repository maintenance"; STORAGE_REPO_MAINTENANCE='[]'; }
 
-if ! _ep "$STORAGE_REPO_MAINTENANCE" | jq -e '.' >/dev/null 2>&1; then
+if ! _ep "$STORAGE_REPO_MAINTENANCE" | jqe '.' >/dev/null 2>&1; then
   STORAGE_REPO_MAINTENANCE='[]'
 fi
 
@@ -9404,7 +10032,7 @@ STORAGE_REPO_COUNT=$(_ep "$STORAGE_REPO_MAINTENANCE" | jq 'length // 0')
 # summary rows read these, so a summary count IS the number of rows carrying
 # its key. Small object, safe as an argument.
 SR_CAT_COUNTS=$(_ep "$STORAGE_REPO_MAINTENANCE" | jq -c '[.[].categories[]?] | group_by(.) | map({key: .[0], value: length}) | from_entries' 2>/dev/null)
-_ep "$SR_CAT_COUNTS" | jq -e 'type == "object"' >/dev/null 2>&1 || SR_CAT_COUNTS='{}'
+_ep "$SR_CAT_COUNTS" | jqe 'type == "object"' >/dev/null 2>&1 || SR_CAT_COUNTS='{}'
 STORAGE_REPO_UNKNOWN_COUNT=$(_ep "$STORAGE_REPO_MAINTENANCE" | jq '[.[] | select(.status == "UNKNOWN")] | length // 0')
 STORAGE_REPO_STALE_COUNT=$(_ep "$STORAGE_REPO_MAINTENANCE" | jq '[.[] | select(.status == "STALE")] | length // 0')
 STORAGE_REPO_FAILING_COUNT=$(_ep "$STORAGE_REPO_MAINTENANCE" | jq '[.[] | select(.status == "FAILING")] | length // 0')
@@ -9508,7 +10136,7 @@ STORAGE_REPO_FAILSET=$(_ep "$STORAGE_REPO_MAINTENANCE" | jq -c '
       quietIdle:   ([ $quiet[] | select(.inactive == true) ] | length),
       quietOrphan: ([ $quiet[] | select(.orphaned == true) ] | length) }' 2>/dev/null) \
   || STORAGE_REPO_FAILSET='{"eligible":0,"active":0,"activeNeverRan":0,"activeRetained":0,"activeRetainedUncounted":0,"activeUnverified":0,"activeExpiring":0,"activeWritten":0,"quiet":0,"quietNeverWritten":0,"quietCountZero":0,"quietProfileUnreachable":0,"quietNoRetainer":0,"quietNoRestorePoints":0,"quietDrOwnershipBlock":0,"quietMaintenanceFeatureOff":0,"quietIdle":0,"quietOrphan":0}'
-_ep "$STORAGE_REPO_FAILSET" | jq -e 'type == "object"' >/dev/null 2>&1 \
+_ep "$STORAGE_REPO_FAILSET" | jqe 'type == "object"' >/dev/null 2>&1 \
   || STORAGE_REPO_FAILSET='{"eligible":0,"active":0,"activeNeverRan":0,"activeRetained":0,"activeRetainedUncounted":0,"activeUnverified":0,"activeExpiring":0,"activeWritten":0,"quiet":0,"quietNeverWritten":0,"quietCountZero":0,"quietProfileUnreachable":0,"quietNoRetainer":0,"quietNoRestorePoints":0,"quietDrOwnershipBlock":0,"quietMaintenanceFeatureOff":0,"quietIdle":0,"quietOrphan":0}'
 STORAGE_REPO_ACTIVE_FAILING_COUNT=$(_ep "$STORAGE_REPO_FAILSET" | jq -r '.active')
 STORAGE_REPO_ACTIVE_NEVER_RAN_COUNT=$(_ep "$STORAGE_REPO_FAILSET" | jq -r '.activeNeverRan // 0')
@@ -10215,13 +10843,1000 @@ _track_gap "$RANSOM_TLS" "$RANSOM_TLS_MAX" "TLS verification"
 debug "Ransomware readiness: ${RANSOM_TOTAL}/${RANSOM_MAX_TOTAL} (${RANSOM_GRADE}) | biggest gap: $RANSOM_BIGGEST_GAP (-${RANSOM_BIGGEST_GAP_POINTS} pts)"
 
 ##############################################################################
-# OUTPUT REDIRECTION
+# ANONYMIZATION (--anonymize) -- rules and limits: docs/anonymization.md
+#
+# A transformation of the FINAL JSON, in three jq passes, never a change to a
+# collection section:
+#   1. collect: list the identifiers found in the report (names read at known
+#      keys, plus anything shaped like a URL, host, IP, UUID or e-mail);
+#   2. assign: give each one a pseudonym (the original -> pseudonym table lives
+#      only in $TEMP_DIR, or in the --anonymize-map file when asked for);
+#   3. apply: rewrite every string value and every label key with them.
+# The raw report is written to $TEMP_DIR; nothing but the anonymized report is
+# ever sent to the output file or to stdout.
 ##############################################################################
-if [ -n "$OUTPUT_FILE" ]; then
-  exec 3>&1  # save original stdout
-  exec > "$OUTPUT_FILE"
-fi
+_anon_write_programs() { # $1 = directory
+  cat > "$1/lib.jq" <<'KDL_ANON_LIB_EOF'
+# KDL --anonymize: shared library, pure jq (jq 1.6 compatible).
+# Concatenated in front of the collect, assign and apply programs.
+def set($a): reduce $a[] as $x ({}; .[$x] = true);
 
+# Standard Kasten names that cannot be mistaken for a customer name: prefixed
+# literals, licenses, "-svc" services. Kept at the object classes that K10 owns
+# (secret, ConfigMap, license, role, binding, service account, object) and, for
+# the two disaster-recovery / reports policies, at the policy class.
+set(["default","k10-disaster-recovery-policy","k10-system-reports-policy",
+     "k10-license","k10-trial-license","starter-license","trialstarter-license",
+     "k10-k10-prometheus-config","k10-config","k10-features","k10-dr-secret",
+     "k10-admin","k10-basic","k10-ns-admin","k10-config-view","k10-config-edit",
+     "k10-mc-admin","k10-virtualmachines-admin","k10-prometheus-server",
+     "k10-id-provider","k10-kasten-operator-rhmp-controller-manager",
+     "aggregatedapis-svc","auth-svc","bloblifecyclemanager-svc","catalog-svc",
+     "console-plugin-proxy","controllermanager-svc","crypto-svc","dashboardbff-svc",
+     "events-svc","executor-svc","frontend-svc","garbagecollector-svc","jobs-svc",
+     "kanister-svc","logging-svc","metering-svc","repositories-svc","state-svc",
+     "vbrintegrationapi-svc","mc-svc","k10-grafana"]) as $K10LIT |
+
+# Bare component words of K10 (container and component names). They are also
+# ordinary words a customer picks for a namespace, a policy or a bucket
+# (frontend, gateway, logging, state, catalog...): standard ONLY for the pods and
+# containers of K10 (section k10Resources), never by resemblance elsewhere.
+set(["aggregatedapis","auth","catalog","console-plugin","controllermanager","crypto",
+     "dashboardbff","executor","frontend","gateway","jobs","kanister","kanister-sidecar",
+     "logging","manager","metering","nginx","prometheus-server",
+     "prometheus-server-configmap-reload","server","state","grafana"]) as $K10COMP |
+
+# Values that stand for "no identifier": never collected, never rewritten at an
+# identifier position.
+set(["all","none","null","true","false","N/A","n/a","unknown","HOST","UUID","IP",
+     "enabled","disabled","paused","active"]) as $SENT |
+
+# Domains that carry no customer information: never masked, never collected.
+set(["kasten.io","kubernetes.io","k8s.io","openshift.io","openshift.com","coreos.com",
+     "veeam.com","redhat.com","golang.org","example.invalid","localhost","svc",
+     "cluster.local"]) as $STDDOM |
+
+# Top-level domains that mark a dotted token in prose as a host name.
+set(["com","net","org","io","edu","gov","local","lan","home","internal","intranet",
+     "corp","localdomain","cloud","dev","info","biz","eu","uk","de","fr","nl","ch",
+     "us","fi","se","no","dk","be","at","it","es","pl","cz"]) as $TLD |
+
+# Keys whose string value is a customer identifier (single valued).
+{ "namespace":"ns","appNamespace":"ns","targetNamespace":"ns","policyNamespace":"ns",
+  "k10Namespace":"ns","sourceNamespace":"ns","app":"ns","appName":"ns",
+  "policy":"policy","policyName":"policy","displayName":"policy",
+  "profile":"profile","exportProfile":"profile","importProfile":"profile",
+  "blockModeProfile":"profile","overrideLocationProfile":"profile",
+  "secret":"secret","customer":"customer","licenseId":"license",
+  "pvcName":"pvc","pvc":"pvc","volumeName":"pv","pv":"pv",
+  "vbrRepoName":"vbrrepo","clusterName":"cluster","primaryName":"cluster",
+  "clusterId":"cluster","vm":"vm","vmName":"vm","vmRef":"vmref",
+  "storageClass":"sc","storageClassName":"sc",
+  "bucket":"bucket","bucketName":"bucket","container":"bucket","containerName":"bucket",
+  "target":"target","region":"region",
+  "host":"hosty","hostname":"hosty","fqdn":"hosty","server":"hosty","issuer":"hosty",
+  "providerURL":"hosty","endpoint":"hosty","url":"hosty",
+  "node":"node","nodeName":"node","user":"user","group":"group","owner":"owner",
+  "release":"release","repository":"repo","repoName":"repo",
+  "configSource":"cm","configMap":"cm","customCaCertificate":"cm","presetRef":"preset",
+  "blueprint":"blueprint","blueprintName":"blueprint","runActionName":"action",
+  "actionName":"action","roleRef":"roleref" } as $IDKEYS |
+
+# Keys whose value is an array of identifiers, or whose parent names the kind of
+# the string items below it ("items" arrays).
+{ "targetedNamespaces":"ns","matchedNamespaces":"ns","sharedNamespaces":"ns",
+  "nonExistingReferences":"ns","actionableNamespaces":"ns",
+  "backedUpDespiteSelectorNamespaces":"ns","namespaces":"ns","policyNamespaces":"ns",
+  "matchNames":"ns","unprotectedNamespaces":"ns","excludedApps":"ns",
+  "protectedNamespaces":"ns","catchallPolicies":"policy","labelSelectorPolicies":"policy",
+  "policies":"policy","policyDisplayNames":"policy","retainerPolicies":"policy",
+  "policiesWithoutExport":"policy","snapshotRetentionZero":"policy",
+  "exportWithoutExplicitRetention":"policy","profiles":"profile",
+  "unprotectedVmList":"vmref","patterns":"ns","storageClasses":"sc","vmRefs":"vmref",
+  "unresolvedPolicies":"policy","unresolvablePolicies":"policy","sameProfileTwice":"policy",
+  "retainerOnDemandPolicies":"policy","retainerPausedPolicies":"policy","protectedBy":"policy",
+  "namespacesDenied":"ns","vmNamespaces":"ns" } as $LISTKEYS |
+
+# Keys whose string value is read by the report logic or is a version: left as is.
+set(["kdlVersion","kastenVersion","kubernetesVersion","version","detectedMajorMinor",
+     "validatedUpTo","provisioner","driver","drivers","provisioners","timestamp",
+     "lastBackup","lastExport","lastRestore","creationTimestamp","dateStart","dateEnd"]) as $KEEPKEYS |
+
+# KDL-authored subtrees: constant texts, codes and rule tables, never customer
+# data. Nothing in them is collected or rewritten (a customer namespace called
+# "monitoring" must not turn the check key "monitoring" into a pseudonym).
+set(["bestPracticesCatalog","severityGateRules","schedulerStateRules"]) as $STRUCTKEYS |
+
+# The values KDL publishes at positions that are not identifiers: every string of an
+# enumeration of kdl-report.schema.json, plus the values it passes through from the
+# cluster at a free-string key (backend, locationType, an action state). A profile
+# called S3, Azure, NFS, error or OK is legitimate; the enumeration at its own key
+# (backend: "S3", statusLevel: "error") is not a leak, and a constant text of KDL
+# ("colour: error, warn, info or ok") is not rewritten for such a name. Kept by hand:
+# kdl-anonymize-test.sh fails when the schema has an enumeration this list lacks.
+# ENUMV-BEGIN
+set([
+    "A", "absent", "actionName", "active", "AKS", "all-namespaces", "appScoped",
+    "attempts-evicted", "AWS KMS", "Azure", "Azure Key Vault", "B", "BackupAction",
+    "Basic Auth", "blocked", "BLOCKED_DR_OWNERSHIP", "both", "Bound", "byLabel", "byRef",
+    "byRef+byLabel", "C", "Cancelled", "catchall", "cksum", "clock-skew", "cluster",
+    "cluster-wide", "ClusterIP", "ClusterRestorePoint", "COMPLETE", "Complete", "CONFIGURED",
+    "CONFIGURED_INCOMPLETE", "CONFIGURED_NOT_HEALTHY", "count-zero", "crit", "csi",
+    "csidriver-api", "D", "deleted", "DISABLED", "DISABLED_BY_CONFIG", "dr-ownership-block",
+    "DRIFT", "dropped", "EKS", "ENABLED", "enabled", "ENTERPRISE", "ERROR", "error",
+    "EXCEEDED", "EXCEEDS_PAID", "EXPIRED", "expiring", "export", "ExportAction",
+    "External Gateway", "F", "Failed", "FAILING", "Failing", "FAILING_INACTIVE",
+    "FAILING_STALE", "FileStore", "GAPS_DETECTED", "GCS", "GKE", "Harvester",
+    "HashiCorp Vault", "Healthy", "helm", "helm-cli", "helm-release",
+    "helm-release+known-name", "helm-secret", "IDLE", "import", "IN_USE", "index-garbage",
+    "info", "infrastructure", "Ingress", "inTree", "k10-only", "K3s", "known-name",
+    "Kubernetes", "KubeVirt", "label", "LDAP", "live", "location", "maintenance",
+    "maintenance-feature-off", "maintenance-off", "matchExpressions", "matchLabels",
+    "matchLabels+matchExpressions", "matchNames", "matchNames+matchExpressions",
+    "matchNames+matchLabels", "matchNames+matchLabels+matchExpressions", "mostly-garbage",
+    "N/A", "name-heuristic", "namespace", "namespace-deleted", "namespace-recreated",
+    "namespace-scoped", "namespaces", "never-processed", "never-written", "NEVER_RAN", "NFS",
+    "no-longer-exports", "no-restore-points", "no-retainer", "NO_PAID_LICENSE", "None", "none",
+    "NOT_ASSESSED", "NOT_CONFIGURED", "NOT_ENABLED", "NOT_FOUND", "NOT_USED", "ObjectStore",
+    "OIDC", "OK", "ok", "OpenShift", "OpenShift OAuth", "OpenShift Virtualization", "openssl",
+    "other", "OVERDUE", "parked", "PARTIAL", "paused", "Pending", "per-namespace",
+    "policy-deleted", "policy-stopped-exporting", "PRESENT", "primary", "principle",
+    "probe_refused", "procedure", "profile-deleted", "profile-unreachable", "projects",
+    "pure-garbage", "quiet", "Rancher/RKE", "random", "read-only", "READ_ONLY", "Ready",
+    "recreated", "reports", "RestoreAction", "RestorePoint", "RestorePointContent", "retained",
+    "retained-uncounted", "Route", "Running", "running", "S3", "scan", "scans-only",
+    "scheduled", "schema_absent", "schema_confirmed", "secondary", "sha256sum", "shasum",
+    "Skipped", "skipped", "SMB", "STALE", "STARTER", "state", "Success", "supplied",
+    "SUSE Virtualization (Harvester)", "tasks", "Token", "TRIAL", "Unbound", "undated",
+    "Undetermined", "undetermined", "Unhealthy", "UNKNOWN", "unknown", "UNPARSEABLE",
+    "unrecognised", "unverified", "upgrade", "VALID", "value-dependent", "VBR", "Veeam",
+    "VeeamVault", "VeeamVaultAWS", "VeeamVaultAzure", "virtualMachine", "vm", "vm+namespace",
+    "WARN", "warn", "written"
+]) as $ENUMV |
+# ENUMV-END
+
+# Words KDL itself writes in its fixed texts and enumerations. In free text, a
+# customer name equal to one of them is replaced only where it is used as a name
+# (inside a dashed token, quoted, around a "/", or after namespace/policy/profile/...), never as a bare
+# word ("monitoring is not configured"). The keys of the report are added at run
+# time. Not used at identifier positions: there the value IS the identifier.
+(set(["all","none","null","true","false","N/A","n/a","unknown","namespace","namespaces",
+     "cluster","backup","backups","export","exports","import","imports","restore",
+     "snapshot","snapshots","local","enabled","disabled","paused","active","system",
+     "default","policy","policies","profile","profiles","status","state","name","items",
+     "primary","secondary","live","deleted","csi","volumedata","monitoring",
+     "authentication","encryption","logging","storage","repository","repositories",
+     "retention","schedule","license","immutable","catalog","kanister","blueprint",
+     "blueprints","restorepoint","restorepoints","action","actions","error","errors",
+     "warning","healthy","unhealthy","ready","failed","success","completed","running",
+     "pending","stale","orphaned","residual","expired","expiring","bound","unbound",
+     "manual","protected","unprotected","scheduler","maintenance","disaster","recovery",
+     "frontend","gateway","server","manager","auth","jobs","executor","metering",
+     "Route","Ingress","LoadBalancer","NodePort","ClusterIP","HOST","UUID","IP"]) + $ENUMV) as $VOC |
+
+# Built-in Kubernetes / OpenShift cluster roles: never customer names.
+set(["cluster-admin","admin","edit","view","basic-user","cluster-reader","cluster-status",
+     "self-provisioner","registry-admin","registry-editor","registry-viewer",
+     "system:authenticated","system:unauthenticated"]) as $K8SROLES |
+
+# Words that, before a name in free text, mark it as the name of an object.
+set(["namespace","namespaces","ns","policy","policies","profile","profiles",
+     "application","applications","app","apps","repository","repositories",
+     "repo","cluster","vm","bucket","storageclass"]) as $KINDW |
+
+# Public cloud regions, an explicit closed list (AWS, Azure, GCP). Any other value
+# at a region key is a customer's (a custom S3 region, "acme-prod-1"): a pattern
+# such as word-word-N would keep it, and the shape of a name proves nothing.
+set(["us-east-1","us-east-2","us-west-1","us-west-2","af-south-1","ap-east-1","ap-south-1",
+     "ap-south-2","ap-southeast-1","ap-southeast-2","ap-southeast-3","ap-southeast-4",
+     "ap-southeast-5","ap-northeast-1","ap-northeast-2","ap-northeast-3","ca-central-1",
+     "ca-west-1","eu-central-1","eu-central-2","eu-west-1","eu-west-2","eu-west-3",
+     "eu-south-1","eu-south-2","eu-north-1","il-central-1","me-south-1","me-central-1",
+     "sa-east-1","mx-central-1","us-gov-east-1","us-gov-west-1","cn-north-1","cn-northwest-1",
+     "eastus","eastus2","westus","westus2","westus3","centralus","southcentralus",
+     "northcentralus","westcentralus","canadacentral","canadaeast","brazilsouth",
+     "northeurope","westeurope","uksouth","ukwest","francecentral","francesouth",
+     "germanywestcentral","germanynorth","switzerlandnorth","switzerlandwest",
+     "swedencentral","norwayeast","norwaywest","polandcentral","italynorth","spaincentral",
+     "eastasia","southeastasia","japaneast","japanwest","koreacentral","koreasouth",
+     "australiaeast","australiasoutheast","australiacentral","centralindia","southindia",
+     "westindia","uaenorth","uaecentral","southafricanorth","southafricawest","qatarcentral",
+     "israelcentral","mexicocentral","newzealandnorth",
+     "us-central1","us-east1","us-east4","us-east5","us-south1","us-west1","us-west2",
+     "us-west3","us-west4","northamerica-northeast1","northamerica-northeast2",
+     "southamerica-east1","southamerica-west1","europe-central2","europe-north1",
+     "europe-southwest1","europe-west1","europe-west2","europe-west3","europe-west4",
+     "europe-west6","europe-west8","europe-west9","europe-west10","europe-west12",
+     "asia-east1","asia-east2","asia-northeast1","asia-northeast2","asia-northeast3",
+     "asia-south1","asia-south2","asia-southeast1","asia-southeast2","australia-southeast1",
+     "australia-southeast2","me-central2","me-west1","africa-south1","auto"]) as $PUBREGION |
+
+# A dotted lowercase token of three labels or more is taken for a host name in a
+# sentence even under an unknown top-level domain (kopia.internal.acme), unless it
+# starts like a field path of the report (spec.retention.daily) or ends like a file
+# name (kdl-report.schema.json).
+set(["spec","status","metadata","data","items","labels","annotations","policy","policies",
+     "profile","profiles","report","kind","k10","kasten","namespace","namespaces","summary",
+     "actions","retention","selector","exports","backup","export","bestpractices"]) as $PATHROOT |
+set(["json","yaml","yml","html","htm","txt","sh","md","jq","conf","cfg","log","csv","xml",
+     "go","py","js","css","toml","ini","lock","tar","gz","zip"]) as $FILEEXT |
+
+# Maps whose KEYS are label keys chosen by the customer.
+set(["labels","matchLabels","vmLabels","annotations","nodeSelector"]) as $LABMAPS |
+
+# When one value is met in several roles, the first role of this list wins.
+["ns","policy","profile","repo","vm","vmref","pvc","pv","secret","cm","user","group",
+ "sa","role","rbinding","blueprint","kbinding","transformset","preset","sc","vsc",
+ "cluster","customer","license","target","bucket","region","vbrrepo","node","owner",
+ "release","action","rp","obj","hosty","host","domain","email","ip","ip6","uuid","acct",
+ "label","lval"] as $PRIO |
+
+def isstr: type == "string";
+
+# Role of the value stored under key $k: "id" (the string IS an identifier of the
+# customer), "keep" (read by the report logic: never touched), "plain" (anything
+# else: an enumeration, a status, a code, a sentence). $prole is the role of the
+# container ("keep" is inherited by the whole subtree), $pk the key of the
+# container, $top the top-level section. Shared by the apply pass and by the
+# post-check, so that both agree on what may change.
+def role_for($k; $prole; $pk; $top):
+  if $prole == "keep" then "keep"
+  elif ($STRUCTKEYS[$k] == true) or ($KEEPKEYS[$k] == true) then "keep"
+  elif ($IDKEYS[$k] != null) or ($LISTKEYS[$k] != null) or ($k == "name") then "id"
+  elif ($k == "id") and ($top == "license") then "id"
+  elif ($k == "details") and ($pk == "authentication") then "id"
+  elif ($k == "items") and ($pk | isstr) and ($LISTKEYS[$pk] != null) then "id"
+  else "plain" end;
+
+def lex:
+  [ match("([A-Za-z0-9]+)|([^A-Za-z0-9]+)"; "g")
+    | [(.captures[0].string != null), .string] ];
+
+# Namespaces that are never customer namespaces: the standard ones, the K10
+# namespace itself ($k10ns, the namespace KDL was run against), kube-* and
+# openshift-* (a customer namespace created under those prefixes is kept too).
+def is_std_ns($v):
+  ($v == "default") or ($v == "openshift") or ($v == "kasten-io") or ($v == "kasten-io-mc")
+  or (($k10ns | length) > 0 and $v == $k10ns)
+  or ($v | test("^(kube|openshift)-"));
+# Standard Kasten names that carry a prefix or a "-svc" suffix.
+def is_std_lit($v):
+  ($K10LIT[$v] == true)
+  or ($v | test("^k10-kasten-operator-"))
+  or ($v | test("^kasten-io-k10-"))
+  or ($v | test("^kasten-[a-z]+-svc$"))
+  or ($v | test("^k10-license-[a-z0-9]{5}$"));
+# A K10 pod name: <deployment>-<replicaset hash>-<id> for any K10 component, or
+# <daemonset>-<id> for the "-svc" ones only (catalog-prod1 is not a pod).
+def is_pod_k10($v):
+  ([$v | capture("^(?<b>.+)-[a-z0-9]{6,10}-[a-z0-9]{5}$")] | .[0].b) as $b1
+  | ([$v | capture("^(?<b>.+)-[a-z0-9]{5}$")] | .[0].b) as $b2
+  | (($b1 != null) and (($K10LIT[$b1] == true) or ($K10COMP[$b1] == true)))
+    or (($b2 != null) and ($K10LIT[$b2] == true));
+# What the sentence scanner copies whole, so that a name inside it is never
+# rewritten (openshift-monitoring): no class is known there.
+def is_std($v): is_std_ns($v) or is_std_lit($v) or is_pod_k10($v);
+# A name met in the K10 pods section: the component words count too.
+def is_std_k10obj($v): is_std($v) or ($K10COMP[$v] == true);
+# Is $v, read as a name of class $c, a standard name? The class decides: a
+# customer's profile, PVC, bucket or policy is never standard because it looks
+# like one. $k10: the name sits in the K10 pods section.
+def std_for($c; $v; $k10):
+  if $v == "default" then true
+  elif $k10 then is_std_k10obj($v)
+  elif $c == "ns" then is_std_ns($v)
+  elif ($c == "policy") then ($v == "k10-disaster-recovery-policy" or $v == "k10-system-reports-policy")
+  elif $c == "rp" then ($v | test("^(kube-|openshift-|kasten-io-)"))
+  elif ($c == "profile" or $c == "pvc" or $c == "pv" or $c == "bucket" or $c == "repo"
+        or $c == "vm" or $c == "vmref" or $c == "sc" or $c == "vsc" or $c == "cluster"
+        or $c == "target" or $c == "region" or $c == "vbrrepo"
+        or $c == "preset" or $c == "transformset" or $c == "action"
+        or $c == "node" or $c == "owner" or $c == "release" or $c == "blueprint"
+        or $c == "label" or $c == "lval") then false
+  else is_std_lit($v) end;
+def is_junk($v):
+  ($v | length) < 2 or ($v | length) > 253 or ($v | test("^[0-9.:_-]*$"))
+  or ($SENT[$v] == true) or ($v | test("[[:cntrl:]]"));
+def infra_key($k):
+  ($k | test("(^|[.])(kubernetes|k8s|openshift|kasten|coreos|cncf|istio|knative|tekton|operatorframework)[.](io|com)(/|$)"))
+  or ($k | test("^olm[.]"));
+def generic_key($k):
+  $k | test("^(name|app|component|release|version|tier|managed-by|part-of|instance)$");
+def std_dom($h):
+  ($h | ascii_downcase) as $x
+  | ([ $STDDOM | keys[] | . as $d | select($x == $d or ($x | endswith("." + $d))) ] | length) > 0;
+def isip($h):
+  ($h | test("^([0-9]{1,3}[.]){3}[0-9]{1,3}$"))
+  and ([$h | split(".")[] | tonumber] | all(. <= 255))
+  and ($h != "0.0.0.0") and ($h | test("^127[.]") | not);
+
+# An IPv6 literal, bare or without its brackets: hex groups of at most four digits,
+# "::" at most once, or exactly eight groups. A time (10:20:30) or a MAC address
+# (aa:bb:cc:dd:ee:ff) has neither and is not one. ::1 stays (loopback).
+def isip6($h):
+  ($h | test("^[0-9A-Fa-f:]{2,45}$"))
+  and ($h | test(":::") | not)
+  and ([$h | match("::"; "g")] | length) <= 1
+  and ($h | split(":") | map(length <= 4) | all)
+  and ($h != "::") and ($h != "::1")
+  and (if ($h | test("::")) then (($h | split(":") | map(select(length > 0)) | length) <= 7)
+       else (($h | split(":") | length) == 8) end);
+def IP6_RE: "(?<![0-9A-Za-z:])[0-9A-Fa-f:]{2,45}(?![0-9A-Za-z:])";
+
+# Replace every regex match of a string; f gets the match object.
+def rewrite($re; f):
+  . as $s
+  | [match($re; "g")] as $ms
+  | if ($ms | length) == 0 then $s
+    else (reduce $ms[] as $m ({out: "", pos: 0};
+            .out += ($s[.pos:$m.offset] + ($m | f)) | .pos = ($m.offset + $m.length))
+          | .out + $s[.pos:])
+    end;
+
+# URLs, shared by the collect and apply passes.
+def URL_RE: "[A-Za-z][A-Za-z0-9+.-]*://(\\[[0-9A-Fa-f:.]+\\])?[^\\s\"'<>(){},;|\\[\\]]*";
+def url_parts:
+  . as $u
+  | ($u | index("://")) as $i
+  | ($u[0:$i]) as $scheme
+  | ($u[($i + 3):]) as $rest
+  | ($rest | sub("[/?#].*$"; "") | sub("^.*@"; "")) as $hp
+  | ($hp | sub(":[0-9]+$"; "") | sub("^\\["; "") | sub("\\]$"; "")) as $host
+  | ([$hp | capture(":(?<p>[0-9]+)$")] | .[0].p) as $port
+  | {scheme: $scheme, host: $host, port: $port};
+def url_keep($p):
+  ($p.host | length) == 0 or $p.host == "HOST" or $p.host == "host" or ($p.host | test("^[<]"))
+  or std_dom($p.host);
+
+# Host part of a value read at a host-bearing key (URL, host, host:port, IP).
+def host_of:
+  if index("://") != null then url_parts.host
+  elif startswith("[") then (sub("^\\["; "") | sub("\\].*$"; ""))
+  elif isip6(.) then .
+  else sub("[/?#].*$"; "") | sub(":[0-9]+$"; "") end;
+KDL_ANON_LIB_EOF
+  cat > "$1/collect.jq" <<'KDL_ANON_COLLECT_EOF'
+# KDL --anonymize, pass 1: list the identifiers found in the final report.
+# Input: the report. Output: [{c: class, o: original, s: scan}] (sorted).
+# s=false entries (label keys / label values) are replaced as whole keys or
+# values, never searched for inside prose.
+. as $R
+| { "policies":"policy","policyAnalysis":"policy","policyRunStats":"policy",
+    "importPolicies":"policy","policiesWithoutExport":"policy",
+    "retentionAnalysis":"policy","profiles":"profile","profileValidation":"profile",
+    "ransomwareReadiness":"profile","storageRepositories":"repo",
+    "policyPresets":"preset","transformSets":"transformset","k10InfraVolumes":"pvc",
+    "storageClasses":"sc","volumeSnapshotClasses":"vsc","virtualization":"vm",
+    "coverage":"ns","namespaceProtectionStatus":"ns","restorePointsByNamespace":"ns",
+    "failedActionsTop5":"action","stuckActions":"action","residualSnapshots":"rp",
+    "orphanedRestorePoints":"rp","health":"action" } as $SEC
+
+| def prio($c): ($PRIO | index($c)) // 999;
+  def mk($c; $o; $s): {c: $c, o: $o, s: $s};
+  # kobj, ksa, kpvc: the same classes, read in K10's own sections (component
+  # words are standard there).
+  def emit($c; $v):
+    (if $c == "kobj" then "obj" elif $c == "ksa" then "sa" elif $c == "kpvc" then "pvc" else $c end) as $cc
+    | if ($v | isstr) and (is_junk($v) | not)
+         and (std_for($cc; $v; ($c == "kobj" or $c == "ksa" or $c == "kpvc")) | not)
+      then mk($cc; $v; true) else empty end;
+  # A namespace value may be a glob such as "prod-*": the literal parts are the
+  # identifier, the wildcard is kept by the replacement pass.
+  def emit_ns($v):
+    if ($v | isstr | not) then empty
+    elif ($v | index("*")) != null then
+      ($v | split("*")[] | . as $lit
+       | ($lit | sub("[-_.]+$"; "") | sub("^[-_.]+"; "")) as $st
+       | select((is_std_ns($lit) | not) and (is_std_ns($st) | not))
+       | emit("ns"; $st))
+    else emit("ns"; $v) end;
+  def emit_host($v):
+    if ($v | isstr | not) or ($SENT[$v] == true) then empty else
+      ($v | host_of) as $h
+      | if ($h | length) < 2 or ($h | test("^[<]")) or ($SENT[$h] == true)
+           or (($h | test("^[A-Za-z0-9._-]+$") | not) and (isip6($h) | not)) then empty
+        elif isip6($h) then mk("ip6"; $h; true)
+        elif isip($h) then mk("ip"; $h; true)
+        elif std_dom($h) then empty
+        else mk("host"; $h; true) end
+    end;
+  def emit_vmref($v):
+    if ($v | isstr | not) then empty else
+      ($v | split("/")) as $a
+      | if ($a | length) >= 2 then emit("ns"; $a[0]), emit("vm"; ($a[1:] | join("/")))
+        else emit("vm"; $v) end
+    end;
+  # roleRef: "ClusterRole/name" or "Role/name"
+  def emit_roleref($v):
+    if ($v | isstr | not) then empty else
+      ($v | split("/")) as $a
+      | ((if ($a | length) >= 2 then ($a[1:] | join("/")) else $v end)) as $r
+      | if ($K8SROLES[$r] == true) or ($r | test("^system:")) then empty else emit("role"; $r) end
+    end;
+  def by_class($c; $v):
+    if $c == "ns" then emit_ns($v)
+    elif $c == "roleref" then emit_roleref($v)
+    elif $c == "hosty" then emit_host($v)
+    elif $c == "vmref" then emit_vmref($v)
+    elif $c == "region" then (if ($v | isstr) and ($PUBREGION[$v] != true) then emit("region"; $v) else empty end)
+    else emit($c; $v) end;
+  def nameclass($p):
+    ($R | getpath($p[0:-1])) as $o
+    | ($o | if type == "object" then (.kind // null) else null end) as $kind
+    | if $kind == "User" then "user"
+      elif $kind == "Group" then "group"
+      elif $kind == "ServiceAccount" then
+        (if ($o.namespace | isstr) and is_std_ns($o.namespace) then "ksa" else "sa" end)
+      elif $p[0] == "k10Rbac" then
+        (if ($p[1] == "clusterRoleBindings" or $p[1] == "roleBindings") then "rbinding" else "role" end)
+      elif $p[0] == "kanister" then (if $p[1] == "blueprints" then "blueprint" else "kbinding" end)
+      elif $p[0] == "k10Resources" then "kobj"
+      elif $p[0] == "k10InfraVolumes" then "kpvc"
+      elif ($p[0] | isstr) and ($SEC[$p[0]] != null) then $SEC[$p[0]]
+      else "obj" end;
+  def label_entry($k; $v):
+    (if (infra_key($k) or generic_key($k)) then empty else mk("label"; $k; false) end),
+    (if ($v | isstr | not) then empty
+     elif ($k == "kubernetes.io/metadata.name" or $k == "k10.kasten.io/appName"
+           or $k == "k10.kasten.io/appNamespace" or $k == "k10.kasten.io/policyNamespace")
+       then emit("ns"; $v)
+     elif $k == "k10.kasten.io/policyName" then emit("policy"; $v)
+     elif $k == "k10.kasten.io/exportProfile" then emit("profile"; $v)
+     elif $k == "k10.kasten.io/runActionName" then emit("action"; $v)
+     elif infra_key($k) then empty
+     elif is_junk($v) or is_std_ns($v) or is_std_lit($v) then empty
+     else mk("lval"; $v; false) end);
+
+  # ---- identifiers named by their key or by their place in the report ---------
+  def key_seeds:
+    ($R | paths) as $p
+    | ($R | getpath($p)) as $v
+    | ($p[-1]) as $k
+    | ($p | if length >= 2 then .[-2] else null end) as $pk
+    | ([$p[] | select(isstr)]) as $ks
+    | ($ks | last) as $nk
+    | ($ks | if length >= 2 then .[-2] else null end) as $nk2
+    | if ($v | isstr | not) then empty
+      elif ($ks | any($STRUCTKEYS[.] == true)) then empty
+      elif ($k | isstr) then
+        if ($pk | isstr) and ($LABMAPS[$pk] == true) then label_entry($k; $v)
+        elif $KEEPKEYS[$k] == true then empty
+        elif $IDKEYS[$k] != null then by_class($IDKEYS[$k]; $v)
+        elif $k == "name" then by_class(nameclass($p); $v)
+        elif $k == "id" and $p[0] == "license" then emit("license"; $v)
+        elif $k == "details" and $pk == "authentication" then by_class("hosty"; $v)
+        else empty end
+      else
+        if $nk == "values" then
+          ($R | getpath($p[0:-2] + ["key"])) as $sk
+          | if ($sk | isstr) and $sk == "k10.kasten.io/appNamespace" then emit_ns($v)
+            elif ($sk | isstr) and (infra_key($sk) or generic_key($sk)) then empty
+            elif is_junk($v) or is_std_ns($v) or is_std_lit($v) then empty
+            else mk("lval"; $v; false) end
+        elif $KEEPKEYS[$nk] == true then empty
+        elif $LISTKEYS[$nk] != null then by_class($LISTKEYS[$nk]; $v)
+        elif $nk == "items" and $LISTKEYS[$nk2] != null then by_class($LISTKEYS[$nk2]; $v)
+        else empty end
+      end;
+
+  # ---- identifiers recognised by their shape, in any string --------------------
+  def pat_seeds:
+    . as $s
+    | if ($s | length) < 5 then empty else
+        ( match(URL_RE; "g") | .string | url_parts as $p
+          | select(url_keep($p) | not) | $p.host
+          | if isip6(.) then mk("ip6"; .; true) elif isip(.) then mk("ip"; .; true) else mk("host"; .; true) end ),
+        ( match(IP6_RE; "g") | .string | select(isip6(.)) | mk("ip6"; .; true) ),
+        ( match("arn:[A-Za-z0-9-]+:[A-Za-z0-9-]*:[A-Za-z0-9-]*:([0-9]{12})(?![0-9])"; "g")
+          | .captures[0].string | mk("acct"; .; true) ),
+        ( match("[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+([.][A-Za-z0-9-]+)+"; "g") | .string
+          | mk("email"; .; true) ),
+        ( match("(?<![0-9A-Za-z.])([0-9]{1,3}[.]){3}[0-9]{1,3}(?![0-9A-Za-z]|[.][0-9A-Za-z])"; "g")
+          | .string | select(isip(.)) | mk("ip"; .; true) ),
+        ( match("(?<![0-9A-Za-z])[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}(?![0-9A-Za-z])"; "g")
+          | .string | mk("uuid"; .; true) )
+      end;
+  # $c3: the string is a value (a sentence), where an unknown-TLD FQDN can be
+  # recognised; object keys (label keys such as olm.operatorgroup.uid) never are.
+  def tok_seeds($DOM; $KEEPVAL; $c3):
+    if (test("[A-Za-z0-9][.][A-Za-z0-9]") | not) then empty else
+      . as $str
+      | ( match("[A-Za-z0-9_*.-]+"; "g") as $m | $m.string
+        | sub("^[*.]+"; "") | sub("[.-]+$"; "")
+        | select(index(".") != null)
+        | . as $t | ($t | split(".")) as $L
+        | select(($L | length) >= 2 and ($L | all(test("^[A-Za-z0-9_-]+$"))))
+        | select(std_dom($t) | not)
+        | select($KEEPVAL[$t] != true)
+        | select(isip($t) | not)
+        | select(([range(0; ($L | length) - 1) | ($L[.:] | join("."))]
+                  | map(select($DOM[.] == true)) | length) > 0
+                 or ($TLD[($L | last | ascii_downcase)] == true)
+                 or ($c3 and ($L | length) >= 3
+                     and ($str[($m.offset + $m.length):($m.offset + $m.length + 1)] != "/")
+                     and ($L | all(test("^[a-z][a-z0-9-]*$")))
+                     and ($L | last | test("^[a-z]{2,24}$"))
+                     and ($PATHROOT[$L[0]] != true) and ($FILEEXT[($L | last)] != true)))
+        | mk("host"; $t; true) )
+    end;
+
+  # Strings to scan, with the keys: a leaf under a read-by-the-logic key is skipped.
+  [ $R | paths(isstr) | select(any(.[]; isstr and ($STRUCTKEYS[.] == true)) | not) ] as $SP
+  | [ $SP[] | . as $p
+      | ([$p[] | select(isstr)] | last) as $nk
+      | select(($KEEPKEYS[$nk] != true))
+      | ($R | getpath($p)) ] as $STRS
+  | (set([ $SP[] | . as $p
+           | ([$p[] | select(isstr)] | last) as $nk
+           | select($KEEPKEYS[$nk] == true) | ($R | getpath($p)) ])) as $KEEPVAL
+  | [ $R | paths | select(.[-1] | isstr)
+      | select(any(.[]; isstr and ($STRUCTKEYS[.] == true)) | not) | .[-1] ] | unique as $KEYS
+  | [ key_seeds ] as $S1
+  | [ ($STRS[] , $KEYS[]) | pat_seeds ] as $S2
+  | ( $S1 + $S2 | map(select(.c == "host") | .o) | unique ) as $HOSTS
+  | ( [ $HOSTS[] | split(".") as $L
+        | range(1; ($L | length) - 1) as $i | ($L[$i:] | join("."))
+        | select(std_dom(.) | not) ] | unique ) as $DOMS
+  | (set($DOMS)) as $DOM
+  | [ $DOMS[] | mk("domain"; .; true) ] as $S3
+  | ([ $STRS[] | tok_seeds($DOM; $KEEPVAL; true) ] + [ $KEYS[] | tok_seeds($DOM; $KEEPVAL; false) ]) as $S4
+  | ($S1 + $S2 + $S3 + $S4) as $ALL
+  | ( [ $ALL[] | select(.s) ] | group_by(.o) | map(min_by(prio(.c))) ) as $A
+  | (set([ $A[] | .o ])) as $AS
+  | ( [ $ALL[] | select(.s | not) ] | group_by([.c, .o]) | map(.[0])
+      | map(select(.c == "label" or ($AS[.o] != true))) ) as $B
+  | ($A + $B) | map(select(.o | test("[[:cntrl:]]") | not)) | sort_by([.c, .o])
+KDL_ANON_COLLECT_EOF
+  cat > "$1/assign.jq" <<'KDL_ANON_ASSIGN_EOF'
+# KDL --anonymize, pass 2: give every identifier its pseudonym.
+# Input: none (jq -n). Args: --slurpfile ids FILE (output of pass 1),
+# --rawfile hashes FILE (one line per identifier, same order: "x<hex>" from a
+# SHA-256 tool or "d<decimal>" from cksum; empty when no salt was supplied),
+# --arg salted true|false, --arg salt S.
+# Output: {ids, labk, labv, counts}: original -> pseudonym, never put in the report.
+($ids[0]) as $I
+| ($salted == "true") as $SAL
+| ($hashes | split("\n")) as $HL
+| def oh($s): reduce ($s | explode[]) as $c (5381; (. * 33 + $c) % 2147483629);
+  def hexval:
+    explode | reduce .[] as $c (0;
+      . * 16 + (if $c >= 97 then $c - 87 elif $c >= 65 then $c - 55 else $c - 48 end));
+  def zeros($n): if $n > 0 then ([range($n) | "0"] | join("")) else "" end;
+  def pad($n; $w): ($n | tostring) as $s | zeros($w - ($s | length)) + $s;
+  def hx($v; $k):
+    def dig: if . < 10 then ([48 + .] | implode) else ([87 + .] | implode) end;
+    if $k == 0 then "" else hx(($v / 16 | floor); $k - 1) + (($v % 16) | dig) end;
+  def hex12($n): hx($n; 12);
+  def hex4($n): hx($n; 4);
+  def space($c):
+    if $c == "ip" then 16777214 elif $c == "uuid" then 17592186044416
+    elif $c == "ip6" then 4294967295 else 999999 end;
+  # first n of an entry from its hash line
+  def n0($h; $c):
+    ($h[0:1]) as $t
+    | (if $t == "x" then ($h[1:12] | hexval) else (($h[1:] | tonumber? // 0) * 1031 + 7) end) as $v
+    | ($v % space($c)) + 1;
+  def fmt($c; $n; $w):
+    if $c == "ip" then
+      "10.\(($n / 65536 | floor) % 256).\(($n / 256 | floor) % 256).\($n % 256)"
+    elif $c == "uuid" then "00000000-0000-4000-8000-" + hex12($n)
+    elif $c == "ip6" then "2001:db8::" + hex4(($n / 65536 | floor)) + ":" + hex4($n % 65536)
+    elif $c == "host" then "host-" + pad($n; $w) + ".example.invalid"
+    elif $c == "domain" then "domain-" + pad($n; $w) + ".example.invalid"
+    elif $c == "email" then "mail-" + pad($n; $w) + "@example.invalid"
+    else $c + "-" + pad($n; $w) end;
+  ( [ range(0; ($I | length)) as $i | $I[$i] + {h: ($HL[$i] // "")} ] ) as $E
+  | (if $SAL then
+       reduce ($E | sort_by([.h, .o])[]) as $e ({used: {}, out: []};
+         ($e.c) as $c
+         | ({n: n0($e.h; $c), used: .used}
+            | until(.used["\($c):\(.n)"] | not; .n = ((.n % space($c)) + 1))) as $r
+         | .used = ($r.used + {"\($c):\($r.n)": true})
+         | .out += [{c: $c, o: $e.o, s: $e.s, p: fmt($c; $r.n; 6)}])
+       | .out
+     else
+       reduce ($E | sort_by([oh($salt + "\n" + .o), .o])[]) as $e ({cnt: {}, out: []};
+         ($e.c) as $c
+         | ((.cnt[$c] // 0) + 1) as $n
+         | .cnt[$c] = $n
+         | .out += [{c: $c, o: $e.o, s: $e.s, p: fmt($c; $n; 4)}])
+       | .out
+     end) as $OUT
+  | { ids: (reduce ($OUT[] | select(.s)) as $e ({}; .[$e.o] = $e.p)),
+      shape: (reduce ($OUT[] | select(.s and (.c == "host" or .c == "domain" or .c == "email"
+                                              or .c == "ip" or .c == "ip6" or .c == "uuid"
+                                              or .c == "acct"))) as $e ({}; .[$e.o] = $e.p)),
+      labk: (reduce ($OUT[] | select(.c == "label")) as $e ({}; .[$e.o] = $e.p)),
+      labv: (reduce ($OUT[] | select(.c == "lval")) as $e ({}; .[$e.o] = $e.p)),
+      counts: ($OUT | group_by(.c) | map({key: .[0].c, value: length}) | from_entries) }
+KDL_ANON_ASSIGN_EOF
+  cat > "$1/scan.jq" <<'KDL_ANON_SCAN_EOF'
+# KDL --anonymize: the replacement machinery, shared by pass 3 (rewrite) and the
+# post-check (which re-applies it to the anonymized report and must find nothing
+# left to replace). Input: the RAW report. Args: --slurpfile map FILE (output of
+# pass 2). Defines xs, xprose, xshape, xk, labv, xf; leaves the pipeline open.
+($map[0]) as $M
+| ($M.ids) as $IDS
+| ($M.shape) as $SH
+| ($M.labk) as $LABK
+| ($M.labv) as $LABV
+# Words of the report itself (its field names, label maps excluded): see $VOC.
+| (set([ paths | select(.[-1] | isstr)
+         | select(any(.[:-1][]; isstr and ($LABMAPS[.] == true)) | not) | .[-1] ])) as $RK
+# First run of each identifier -> the run counts it can span (longest first), so
+# that most positions of a string cost one lookup.
+| def bfirst($T):
+    reduce ($T | keys[]) as $o ({};
+      ($o | lex) as $L
+      | ($L | length) as $n
+      | if $L[0][0] and $L[$n - 1][0] then .[$L[0][1]] += [$n] else . end)
+    | map_values(unique | reverse);
+  bfirst($IDS) as $BYFIRST
+| bfirst($SH) as $BFSH
+# Identifiers that begin or end with a character that is not a letter or a digit
+# ("Acme Inc.", "Acme (Prod)", "+ops"): the run scanner indexes an identifier by
+# its first run and requires it to start and end on one, so these are replaced
+# first, by literal match, longest first. The side that is a letter or a digit
+# must sit on a word boundary.
+| ( [ $IDS | keys[] | . as $o | ($o | lex) as $L
+      | select(($L | length) > 0 and (($L[0][0] | not) or ($L[($L | length) - 1][0] | not))) | $o ]
+    | sort_by(-length) ) as $EDGE
+
+# Replace identifiers inside a string with the table $T (original -> pseudonym,
+# $BF = bfirst($T)): leftmost-longest match over whole runs of letters and digits.
+# A short single-word identifier (4 characters or fewer, e.g. "app" or "test")
+# matches only when it stands alone: a name that continues through "-", "_" or "."
+# (kdrill-app-x, app.example) is a different token. With $vc, an identifier that
+# is also a word of KDL's own texts ($VOC, the field names) is replaced only where
+# it is used as a name (inside a dashed token, quoted, next to a "/", after namespace/policy/profile/...).
+| def idscan($T; $BF; $vc):
+    . as $s
+    | if ($s | test("[A-Za-z0-9]") | not) then $s else
+        (lex) as $L
+        | ($L | length) as $n
+        | def jb($i): ($i >= 2) and ($L[$i - 1][1] | test("^[-_.]$"));
+          def ja($j): ($j + 1 < $n) and ($L[$j][1] | test("^[-_.]$"));
+          # Last run of the name-like token that starts at run $j (runs joined by a
+          # single "-", "_" or "."); a standard name is copied whole so that an
+          # identifier inside it (openshift-monitoring) is never rewritten.
+          def tend($j):
+            if ($j + 2 < $n) and ($L[$j + 1][1] | test("^[-_.]$")) then tend($j + 2) else $j end;
+          def tstart($j):
+            if ($j >= 2) and ($L[$j - 1][1] | test("^[-_.]$")) and $L[$j - 2][0] then tstart($j - 2) else $j end;
+          # A dotted path of the report's own field names (status.details.modifiedTime,
+          # protection.status) is KDL's text, not a use of a name: a customer called
+          # "status" does not rename the field.
+          def fpath($i; $k):
+            ([range(tstart($i); tend($i + $k - 1) + 1) | $L[.]]) as $rs
+            | (($rs | length) > 1)
+              and ($rs | map(select(.[0] | not) | .[1]) | all(. == "."))
+              and ($rs | map(select(.[0]) | .[1]) | all(($RK[.] == true) or ($VOC[.] == true)));
+          def vname($i; $k):
+            ((jb($i) or ja($i + $k)) and (fpath($i; $k) | not))
+            or (($i >= 1) and ($L[$i - 1][0] | not) and ($L[$i - 1][1] | test("[\"'`/]$")))
+            or ((($i + $k) < $n) and ($L[$i + $k][0] | not) and ($L[$i + $k][1] | test("^[\"'`/]")))
+            or (($i >= 2) and ($L[$i - 1][1] == " ") and $L[$i - 2][0]
+                and ($KINDW[($L[$i - 2][1] | ascii_downcase)] == true));
+          def vok($i; $k; $t):
+            if $vc and (($VOC[$t] == true) or ($RK[$t] == true)) then vname($i; $k) else true end;
+          def go($i; $acc):
+            if $i >= $n then $acc
+            elif ($L[$i][0] | not) then go($i + 1; $acc + $L[$i][1])
+            elif ((jb($i) | not)
+                  and (tend($i) as $te | ($te > $i)
+                       and (($L[$i:($te + 1)] | map(.[1]) | join("")) as $tok
+                            | ($T[$tok] == null) and is_std($tok)))) then
+              (tend($i)) as $te
+              | go($te + 1; $acc + ($L[$i:($te + 1)] | map(.[1]) | join("")))
+            else
+              ( first( ($BF[$L[$i][1]] // [])[] | select($i + . <= $n)
+                       | . as $k
+                       | ($L[$i:($i + $k)] | map(.[1]) | join("")) as $t
+                       | select($T[$t] != null)
+                       | select(($k > 1) or (($t | length) > 4)
+                                or ((jb($i) | not) and (ja($i + 1) | not)))
+                       | select(vok($i; $k; $t))
+                       | {k: $k, t: $t} ) // null ) as $m
+              | if $m == null then go($i + 1; $acc + $L[$i][1])
+                else go($i + $m.k; $acc + $T[$m.t]) end
+            end;
+          go(0; "")
+      end;
+  def url_sub:
+    rewrite(URL_RE;
+      .string as $u
+      | ($u | url_parts) as $p
+      | if url_keep($p) then $u
+        elif $IDS[$p.host] == null then $u
+        else $p.scheme + "://" + (if isip6($p.host) then "[" + $IDS[$p.host] + "]" else $IDS[$p.host] end)
+             + (if $p.port != null then ":" + $p.port else "" end) end);
+  # IPv6 literals: "::"-forms end on a separator, which the run scanner cannot
+  # match, so they are replaced here
+  def ip6_sub:
+    rewrite(IP6_RE; .string as $a | if isip6($a) and ($IDS[$a] != null) then $IDS[$a] else $a end);
+  def reesc: gsub("(?<c>[\\[\\]\\\\.^$|?*+(){}-])"; "\\" + .c);
+  def edge_sub($E; $T):
+    reduce $E[] as $o (.;
+      if index($o) == null then .
+      else ($o | explode) as $cp
+           | (if ($cp[0] >= 48 and $cp[0] <= 57) or ($cp[0] >= 65 and $cp[0] <= 90) or ($cp[0] >= 97 and $cp[0] <= 122)
+              then "(?<![A-Za-z0-9])" else "" end) as $pre
+           | (if ($cp[-1] >= 48 and $cp[-1] <= 57) or ($cp[-1] >= 65 and $cp[-1] <= 90) or ($cp[-1] >= 97 and $cp[-1] <= 122)
+              then "(?![A-Za-z0-9])" else "" end) as $post
+           | rewrite($pre + ($o | reesc) + $post; $T[$o]) end);
+  def sub_all($T; $BF; $vc; $E):
+    if isstr then (url_sub | ip6_sub | edge_sub($E; $T) | idscan($T; $BF; $vc)) else . end;
+  # identifier position: the value is the identifier (or contains it). The exact
+  # value is tried first: it is the identifier whatever its first and last character.
+  def xs: if isstr and ($IDS[.] != null) then $IDS[.] else sub_all($IDS; $BYFIRST; false; $EDGE) end;
+  # sentence of the report: every identifier, with the vocabulary guard
+  def xprose: sub_all($IDS; $BYFIRST; true; $EDGE);
+  # one bare word at a non-identifier key (a status, a code): only what is
+  # recognised by its SHAPE (URL, host, IP, UUID, e-mail), never a name
+  def xshape: sub_all($SH; $BFSH; false; []);
+  def xplain: if test("\\s") then xprose else xshape end;
+  def xk: if test("[-./: ]") then idscan($IDS; $BYFIRST; false) else . end;
+  def lkey($k):
+    if infra_key($k) or generic_key($k) then ($k | idscan($IDS; $BYFIRST; false)) else ($LABK[$k] // $k) end;
+  def labv($k; $v):
+    if ($v | isstr | not) then $v
+    elif is_junk($v) or is_std_ns($v) or is_std_lit($v) then $v
+    elif $IDS[$v] != null then ($v | xs)
+    elif infra_key($k) then ($v | xs)
+    else ($LABV[$v] // $v) end;
+  def xf($pk; $role; $top):
+    if isstr then
+      (if $role == "keep" then .
+       elif $role == "id" then
+         (if (($top == "k10Resources") or ($top == "k10InfraVolumes")) and is_std_k10obj(.) then . else xs end)
+       else xplain end)
+    elif type == "array" then map(xf($pk; $role; $top))
+    elif type == "object" then
+      . as $o
+      | $top as $t0
+      | if ($pk | isstr) and ($LABMAPS[$pk] == true) and ($role != "keep") then
+          reduce ($o | keys_unsorted[]) as $k ({}; .[lkey($k)] = labv($k; $o[$k]))
+        elif ($o | has("key")) and ($o | has("values"))
+             and (($o.key | isstr)) and (($o.values | type) == "array") and ($role != "keep") then
+          ($o.key) as $sk
+          | reduce ($o | keys_unsorted[]) as $k ({};
+              .[$k | xk] =
+                (if $k == "key" then lkey($sk)
+                 elif $k == "values" then
+                   (if $sk == "k10.kasten.io/appNamespace" then ($o[$k] | map(xs))
+                    else ($o[$k] | map(labv($sk; .))) end)
+                 else ($o[$k] | xf($k; role_for($k; $role; $pk; $t0); ($t0 // $k))) end))
+        else
+          (($o.kind == "ServiceAccount") and ($o.namespace | isstr) and is_std_ns($o.namespace)) as $ksa
+          | reduce ($o | keys_unsorted[]) as $k ({};
+            .[(if $role == "keep" then $k else ($k | xk) end)] =
+              (if $ksa and ($k == "name") and ($o[$k] | isstr) and is_std_k10obj($o[$k]) then $o[$k]
+               else ($o[$k] | xf($k; role_for($k; $role; $pk; $t0); ($t0 // $k))) end))
+        end
+    else . end;
+
+KDL_ANON_SCAN_EOF
+  cat > "$1/apply.jq" <<'KDL_ANON_APPLY_EOF'
+# KDL --anonymize, pass 3: rewrite the report with the pseudonyms.
+# Input: the report. Args: --slurpfile map FILE (output of pass 2),
+# --arg saltmode supplied|random, --arg hashalg NAME. Concatenated after scan.jq.
+  xf(null; "plain"; null)
+  | .anonymized = {
+      enabled: true,
+      schema: 1,
+      saltMode: $saltmode,
+      stable: ($saltmode == "supplied"),
+      hash: $hashalg,
+      saltId: (if $saltid == "" then null else $saltid end),
+      pseudonymFormat: (if $saltmode == "supplied" then "class-NNNNNN" else "class-NNNN" end),
+      identifiers: ($M.counts | [.[]] | add // 0),
+      byClass: $M.counts,
+      rules: "docs/anonymization.md",
+      notAnonymized: ["standard Kubernetes, OpenShift and Kasten names",
+                      "CSI provisioners and drivers", "versions, dates, numbers, statuses"]
+    }
+KDL_ANON_APPLY_EOF
+  cat > "$1/verify.jq" <<'KDL_ANON_VERIFY_EOF'
+# KDL --anonymize, post-check, concatenated after scan.jq (verify_head.jq makes the
+# RAW report the input of that pipeline).
+# Input: none (jq -n). Args: --slurpfile raw FILE, --slurpfile anon FILE,
+# --slurpfile map FILE (output of pass 2).
+# Output: one line per violation. Two kinds, both named by KEY PATH, never by value:
+#  - a position that holds an enumeration, a status, a code, a number or KDL's own
+#    text and that the anonymization changed;
+#  - a LEAK: a collected identifier that is still in the anonymized report, found by
+#    re-applying the replacement to it (anything left to replace is a name that no
+#    rule of pass 3 reached, typically a key that is not in the lists of lib.jq).
+($raw[0]) as $A
+| ($anon[0] | del(.anonymized)) as $B
+| def shaped:
+    test("://|[0-9]{1,3}[.][0-9]{1,3}[.][0-9]{1,3}[.][0-9]{1,3}|[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-|@|[A-Za-z0-9][.][A-Za-z0-9]|[0-9A-Fa-f]{0,4}:[0-9A-Fa-f]{0,4}:|[0-9]{12}");
+  def w($a; $b; $role; $pk; $top; $p):
+    if ($a | type) != ($b | type) then "\($p): type changed"
+    elif ($a | type) == "object" then
+      if ($a | length) != ($b | length) then "\($p): keys added or removed"
+      else
+        ($a | keys_unsorted) as $ka
+        | ($b | keys_unsorted) as $kb
+        | ((($pk | isstr) and ($LABMAPS[$pk] == true)) and ($role != "keep")) as $lm
+        | ((($a | has("key")) and ($a | has("values")) and (($a.key | isstr)) and ($role != "keep"))) as $sel
+        | range(0; ($ka | length)) as $i
+        | $ka[$i] as $x
+        | $kb[$i] as $y
+        | (if $x != $y and ($lm | not) and (($role == "keep") or (($x | test("[-./: ]")) | not))
+           then "\($p).\($x): key rewritten" else empty end),
+          (if $lm then empty
+           elif $sel and ($x == "key" or $x == "values") then empty
+           else w($a[$x]; $b[$y]; role_for($x; $role; $pk; $top); $x; ($top // $x); "\($p).\($x)") end)
+      end
+    elif ($a | type) == "array" then
+      if ($a | length) != ($b | length) then "\($p): array length changed"
+      else range(0; ($a | length)) as $i | w($a[$i]; $b[$i]; $role; $pk; $top; "\($p)[\($i)]") end
+    elif ($a | type) == "string" then
+      if $a == $b then empty
+      elif $role == "id" then empty
+      elif $role == "keep" then "\($p): value changed"
+      elif ($a | test("\\s")) or ($a | shaped) then empty
+      else "\($p): value changed" end
+    elif $a == $b then empty
+    else "\($p): value changed" end;
+  # A bare word at a non-identifier key is an enumeration, a status or a code, never
+  # a name (see docs/anonymization.md). It is a leak only when it is a collected
+  # identifier that cannot be one of KDL's words: it carries a separator or a digit
+  # and is neither KDL vocabulary nor a value of one of its enumerations ($ENUMV:
+  # a profile called S3 next to backend "S3").
+  def bare_leak($s):
+    ($IDS[$s] != null) and ($VOC[$s] != true) and ($RK[$s] != true) and ($SENT[$s] != true)
+    and ($ENUMV[$s] != true)
+    and ($s | test("[-./:@0-9]"));
+  def lk($b; $role; $pk; $top; $p):
+    if $role == "keep" then empty
+    elif ($b | type) == "object" then
+      ((($pk | isstr) and ($LABMAPS[$pk] == true))) as $lm
+      | ((($b | has("key")) and ($b | has("values")) and ($b.key | isstr)
+          and (($b.values | type) == "array"))) as $sel
+      | (($b.kind == "ServiceAccount") and ($b.namespace | isstr) and is_std_ns($b.namespace)) as $ksa
+      | $b | to_entries[] | .key as $k | .value as $v
+      | if $lm then
+          (if ($LABK[$k] != null) then "\($p): a label key of the customer is left" else empty end),
+          (if ($v | isstr) and (($LABV[$v] != null) or ($IDS[$v] != null))
+           then "\($p).[label]: a label value of the customer is left" else empty end)
+        elif $sel and ($k == "key" or $k == "values") then
+          (if $k == "key" and ($LABK[$v] != null) then "\($p).key: a label key of the customer is left"
+           elif $k == "values" and ($v | type) == "array"
+                and ([$v[] | select(isstr and (($LABV[.] != null) or ($IDS[.] != null)))] | length) > 0
+           then "\($p).values: a label value of the customer is left" else empty end)
+        else
+          (if ($k | test("[-./: ]")) and (($k | idscan($IDS; $BYFIRST; false)) != $k)
+           then "\($p).[key]: a collected identifier is left in an object key" else empty end),
+          (if $ksa and $k == "name" and ($v | isstr) and is_std_k10obj($v) then empty
+           else lk($v; role_for($k; $role; $pk; $top); $k; ($top // $k); "\($p).\($k)") end)
+        end
+    elif ($b | type) == "array" then
+      range(0; ($b | length)) as $i | lk($b[$i]; $role; $pk; $top; "\($p)[\($i)]")
+    elif ($b | isstr) then
+      if $role == "id" then
+        (if (($top == "k10Resources") or ($top == "k10InfraVolumes")) and is_std_k10obj($b) then empty
+         elif ($b | xs) != $b then "\($p): a collected identifier is left in the report" else empty end)
+      elif ($b | test("\\s")) then
+        (if ($b | xprose) != $b then "\($p): a collected identifier is left in the report" else empty end)
+      elif (($b | xshape) != $b) or bare_leak($b) then "\($p): a collected identifier is left in the report"
+      else empty end
+    else empty end;
+  w($A; $B; "plain"; null; null; ""), lk($B; "plain"; null; null; "")
+KDL_ANON_VERIFY_EOF
+  # verify_head.jq: the post-check runs the scan machinery over the RAW report, as pass 3 does
+  cat > "$1/verify_head.jq" <<'KDL_ANON_VHEAD_EOF'
+$raw[0] |
+KDL_ANON_VHEAD_EOF
+  cat "$1/lib.jq" "$1/collect.jq" > "$1/pass1.jq"
+  cat "$1/lib.jq" "$1/scan.jq" "$1/apply.jq" > "$1/pass3.jq"
+  cat "$1/lib.jq" "$1/verify_head.jq" "$1/scan.jq" "$1/verify.jq" > "$1/pass4.jq"
+}
+
+# Strongest hash available. sha256sum, shasum and openssl are not guaranteed on a
+# minimal host; cksum (POSIX) is the last resort and is NOT dictionary-resistant.
+_anon_hash_tool() {
+  if command -v sha256sum >/dev/null 2>&1; then echo sha256sum
+  elif command -v shasum >/dev/null 2>&1; then echo shasum
+  elif command -v openssl >/dev/null 2>&1; then echo openssl
+  else echo cksum; fi
+}
+
+# stdin -> "x<hex>" (SHA-256) or "d<decimal>" (cksum)
+_anon_hash() {
+  case "$1" in
+    sha256sum) sha256sum | cut -c1-64 | sed 's/^/x/' ;;
+    shasum) shasum -a 256 | cut -c1-64 | sed 's/^/x/' ;;
+    openssl) openssl dgst -sha256 | sed 's/^.*= *//' | sed 's/^/x/' ;;
+    *) cksum | cut -d' ' -f1 | sed 's/^/d/' ;;
+  esac
+}
+
+_anon_random() {
+  _ar_s=""
+  if [ -r /dev/urandom ]; then
+    _ar_s=$(od -An -N16 -tx1 /dev/urandom 2>/dev/null | tr -d ' \n')
+  fi
+  if [ -z "$_ar_s" ]; then
+    _ar_s=$(awk 'BEGIN { srand(); for (i = 0; i < 4; i++) printf "%08x", int(rand() * 4294967296) }')$(date +%s)$$
+  fi
+  printf '%s' "$_ar_s"
+}
+
+# $1 = raw report, $2 = destination of the anonymized report
+anonymize_report() {
+  _an_dir="$TEMP_DIR/anon"
+  mkdir -p "$_an_dir" || return 1
+  _anon_write_programs "$_an_dir"
+  jq --arg k10ns "${NAMESPACE-}" -f "$_an_dir/pass1.jq" "$1" > "$_an_dir/ids.json" || return 1
+  if [ -n "$ANON_SALT" ]; then
+    _an_tool=$(_anon_hash_tool)
+    if [ "$_an_tool" = cksum ]; then
+      warn "No SHA-256 tool (sha256sum, shasum, openssl): the salt is mixed with cksum, which does not resist a dictionary attack on the pseudonyms."
+    fi
+    jq -r '.[] | .o' "$_an_dir/ids.json" | while IFS= read -r _an_v; do
+      printf '%s\n' "$(printf '%s\n%s' "$ANON_SALT" "$_an_v" | _anon_hash "$_an_tool")"
+    done > "$_an_dir/hashes.txt"
+    # A short one-way fingerprint of the salt (never the salt): lets kdl-diff tell
+    # that two anonymized reports do not share their pseudonyms.
+    _an_sid=$(printf '%s\nkdl-salt-id' "$ANON_SALT" | _anon_hash "$_an_tool" | cut -c2-9)
+    _an_salted=true; _an_mode=supplied; _an_salt=""
+  else
+    _an_tool=none
+    _an_sid=""
+    : > "$_an_dir/hashes.txt"
+    _an_salted=false; _an_mode=random; _an_salt=$(_anon_random)
+  fi
+  jq -n --slurpfile ids "$_an_dir/ids.json" --rawfile hashes "$_an_dir/hashes.txt" \
+    --arg salted "$_an_salted" --arg salt "$_an_salt" -f "$_an_dir/assign.jq" \
+    > "$_an_dir/map.json" || return 1
+  jq --slurpfile map "$_an_dir/map.json" --arg saltmode "$_an_mode" --arg hashalg "$_an_tool" \
+    --arg k10ns "${NAMESPACE-}" --arg saltid "$_an_sid" \
+    -f "$_an_dir/pass3.jq" "$1" > "$2" || return 1
+  jqe . "$2" >/dev/null 2>&1 || return 1
+  # Post-check: nothing but identifier positions may differ from the raw report.
+  # A violation is a defect of the anonymizer, never something to ship: no report.
+  if ! jq -rn --slurpfile raw "$1" --slurpfile anon "$2" --slurpfile map "$_an_dir/map.json" --arg k10ns "${NAMESPACE-}" -f "$_an_dir/pass4.jq" \
+       > "$_an_dir/violations.txt" 2>"$_an_dir/verify.err"; then
+    echo "ERROR: --anonymize post-check could not run; no report written." >&2
+    return 1
+  fi
+  if [ -s "$_an_dir/violations.txt" ]; then
+    echo "ERROR: --anonymize check failed ($(wc -l < "$_an_dir/violations.txt" | tr -d ' ') position(s)): a position that is not an identifier was changed, or a collected identifier is still in the report; no report written. First ones (key paths, never values):" >&2
+    head -n 5 "$_an_dir/violations.txt" >&2
+    return 1
+  fi
+  if [ -n "$ANON_MAP" ]; then
+    # original -> pseudonym: the one file that can undo the anonymization.
+    # A symbolic link would send the real names wherever it points; an existing
+    # file keeps its old (possibly world-readable) mode when it is only
+    # truncated. So: refuse a link, replace the file, and fall back to chmod 600
+    # BEFORE the first byte is written when it cannot be removed.
+    if [ -L "$ANON_MAP" ]; then
+      echo "ERROR: the --anonymize-map file is a symbolic link: $ANON_MAP" >&2
+      return 1
+    fi
+    ( umask 077
+      rm -f "$ANON_MAP" 2>/dev/null || chmod 600 "$ANON_MAP" || exit 1
+      jq --arg w "Maps pseudonyms back to the real names. Keep it on the customer side; never send it with the report." \
+        'del(.shape) | . + {warning: $w}' \
+        "$_an_dir/map.json" > "$ANON_MAP" ) || return 1
+  fi
+  _an_count=$(jq -r '.anonymized.identifiers' "$2" 2>/dev/null || echo "?")
+  echo "Anonymized report: $_an_count identifiers pseudonymized (salt: $_an_mode)." >&2
+  if [ "$_an_mode" = random ]; then
+    echo "No salt supplied: pseudonyms change at every run. Use --anonymize-salt or KDL_ANON_SALT to compare two anonymized reports with kdl-diff.sh." >&2
+  fi
+  return 0
+}
+
+##############################################################################
+# OUTPUT
+##############################################################################
+# The report is always built as JSON first (below), then either emitted as is
+# (--json) or rendered as the terminal text from that JSON. Nothing is written
+# to stdout or to --output before the final emission.
 ##############################################################################
 # VALIDATE JSON ARGUMENTS (prevent silent failures in the big jq call)
 ##############################################################################
@@ -10336,7 +11951,30 @@ printf '%s' "$K10_INFRA_VOLUMES" > "$TEMP_DIR/k10InfraVolumes.json"
 printf '%s' "$K10_PVC_FINDINGS" > "$TEMP_DIR/k10InfraVolumeFindings.json"
 printf '%s' "$K10_PVC_EXCLUDED" > "$TEMP_DIR/k10InfraVolumesExcluded.json"
 printf '%s' "$STORAGE_REPO_MAINTENANCE" > "$TEMP_DIR/storageRepoMaintenance.json"
-_ep "$PRESETS_JSON" | jq -c '.items | map({name: .metadata.name, frequency: .spec.frequency, retention: .spec.retention})' > "$TEMP_DIR/presets.json" 2>/dev/null || echo '[]' > "$TEMP_DIR/presets.json"
+# A failing computation is NOT_ASSESSED, never a silent empty list next to a count
+# of N: presets.json is checked against the count, and per-preset failures are counted.
+PRESETS_STATUS=OK
+PRESETS_REASON=""
+if [ "$PRESETS_READ_OK" = false ]; then
+  echo '[]' > "$TEMP_DIR/presets.json"
+  PRESETS_STATUS=NOT_ASSESSED
+  PRESETS_REASON="$PRESETS_READ_REASON"
+elif ! _ep "$PRESETS_JSON" | jq -c "$JQ_PRESET_LIB"'(.items // []) | map(preset_norm)' > "$TEMP_DIR/presets.json" 2>/dev/null; then
+  echo '[]' > "$TEMP_DIR/presets.json"
+  PRESETS_STATUS=NOT_ASSESSED
+  PRESETS_REASON="the policy presets could not be parsed"
+elif [ "$(jq 'length' "$TEMP_DIR/presets.json" 2>/dev/null || echo -1)" != "$PRESET_COUNT" ]; then
+  PRESETS_STATUS=NOT_ASSESSED
+  PRESETS_REASON="the policy presets read do not match the number listed"
+fi
+PRESETS_UNREADABLE=$(jq '[.[] | select(.unreadable == true)] | length' "$TEMP_DIR/presets.json" 2>/dev/null || echo 0)
+case "$PRESETS_UNREADABLE" in ''|*[!0-9]*) PRESETS_UNREADABLE=0 ;; esac
+if [ "$PRESETS_STATUS" = OK ] && [ "$PRESETS_UNREADABLE" -gt 0 ]; then PRESETS_STATUS=PARTIAL; fi
+if [ "$PRESETS_STATUS" != OK ] && [ "$PRESETS_READ_OK" = true ]; then
+  warn "Policy presets: $PRESET_COUNT listed, $PRESETS_UNREADABLE unreadable; the preset details are $PRESETS_STATUS."
+fi
+# count is null when the list could not be read: a zero would be a fallback, not a result
+if [ "$PRESETS_READ_OK" = true ]; then PRESETS_COUNT_JSON=$PRESET_COUNT; else PRESETS_COUNT_JSON=null; fi
 jq -c '.items | map({name: .metadata.name, namespace: .metadata.namespace, actions: ((.actions // .spec.actions // {}) | keys)})' "$BLUEPRINTS_FILE" > "$TEMP_DIR/blueprints.json" 2>/dev/null || echo '[]' > "$TEMP_DIR/blueprints.json"
 jq -c '.items | map({name: .metadata.name, namespace: .metadata.namespace, blueprint: (.spec.blueprintRef.name // "N/A")})' "$BINDINGS_FILE" > "$TEMP_DIR/bindings.json" 2>/dev/null || echo '[]' > "$TEMP_DIR/bindings.json"
 _ep "$TRANSFORMSETS_JSON" | jq -c '.items | map({name: .metadata.name, transformCount: ((.spec.transforms // []) | length)})' > "$TEMP_DIR/transformsets.json" 2>/dev/null || echo '[]' > "$TEMP_DIR/transformsets.json"
@@ -10344,15 +11982,1117 @@ _ep "$TRANSFORMSETS_JSON" | jq -c '.items | map({name: .metadata.name, transform
 ##############################################################################
 # JSON OUTPUT
 ##############################################################################
-if [ "$MODE" = "json" ]; then
+# Seconds the discovery took, taken once, published as discoveryDurationSeconds.
+DISCOVERY_ELAPSED=$(($(date +%s) - START_TIME))
+printf '%s' "$(_safe_arg "$PROTECTED_NAMESPACES" '[]')" > "$TEMP_DIR/protectedNamespaces.json"
+# The report program is ~91 KB. It goes to a file and is read with `jq -n -f`,
+# never as an argument: Linux caps a single argument at 131072 bytes
+# (MAX_ARG_STRLEN), and macOS does not, so an overflow would break KDL only for
+# Linux users and never in local testing.
+REPORT_PROGRAM="$TEMP_DIR/kdl-report.jq"
+{
+  printf '%s\n' "$JQ_SELECTOR_LIB" "$JQ_PROFILE_LIB"
+  cat <<'KDL_REPORT_EOF'
+    ( $immutableProfiles[0] ) as $immutableProfiles |
+    ( $restoreActionsRecent[0] ) as $restoreActionsRecent |
+    ( $snapshotData[0] ) as $snapshotData |
+    ( $licenseBlock[0] ) as $licenseBlock |
+    ( $policyLastRun[0] ) as $policyLastRun |
+    ( $policyRunPhaseStats[0] ) as $policyRunPhaseStats |
+    ( $unprotectedNs[0] ) as $unprotectedNs |
+    ( $unprotectedBreakdown[0] ) as $unprotectedBreakdown |
+    ( $protectionUnresolvedPolicies[0] // [] ) as $protectionUnresolvedPolicies |
+    ( $protectionNonStandard[0] // [] ) as $protectionNonStandard |
+    ( $nsInventory[0] ) as $nsInventory |
+    ( $k10ClusterRoles[0] ) as $k10ClusterRoles |
+    ( $k10ClusterRoleBindings[0] ) as $k10ClusterRoleBindings |
+    ( $k10Roles[0] ) as $k10Roles |
+    ( $k10RoleBindings[0] ) as $k10RoleBindings |
+    ( $k10RbacSubjects[0] ) as $k10RbacSubjects |
+    ( $effectiveRpo[0] ) as $effectiveRpo |
+    ( $policyAnalysis[0] ) as $policyAnalysis |
+    ( $profileTlsSkipped[0] ) as $profileTlsSkipped |
+    ( $k10Resources[0] ) as $k10Resources |
+    ( $k10Deployments[0] ) as $k10Deployments |
+    ( $orphanedRp[0] ) as $orphanedRp |
+    ( $residualSnapshots[0] ) as $residualSnapshots |
+    ( $residualExpiry[0] ) as $residualExpiry |
+    ( $vmDetails[0] ) as $vmDetails |
+    ( $vmPolicyDetails[0] ) as $vmPolicyDetails |
+    ( $vmRpConsistency[0] ) as $vmRpConsistency |
+    ( $unprotectedVmList[0] ) as $unprotectedVmList |
+    ( $multiExportPolicies[0] ) as $multiExportPolicies |
+    ( $multiExportSameProfile[0] ) as $multiExportSameProfile |
+    ( $excludedApps[0] ) as $excludedApps |
+    ( $policyExclusions[0] ) as $policyExclusions |
+    ( $failedActionsTop5[0] ) as $failedActionsTop5 |
+    ( $stuckActions[0] ) as $stuckActions |
+    ( $nsProtectionStatus[0] ) as $nsProtectionStatus |
+    ( $rpByNamespaceTop5[0] ) as $rpByNamespaceTop5 |
+    ( $profileValidation[0] ) as $profileValidation |
+    ( $scSummary[0] ) as $scSummary |
+    ( $vscSummary[0] ) as $vscSummary |
+    ( $csiDriversWithoutVsc[0] ) as $csiDriversWithoutVsc |
+    ( $inTreeProvisioners[0] ) as $inTreeProvisioners |
+    ( $unknownProvisioners[0] ) as $unknownProvisioners |
+    ( $provisionerClasses[0] ) as $provisionerClasses |
+    ( $importPolicies[0] ) as $importPolicies |
+    ( $policiesNoExportList[0] ) as $policiesNoExportList |
+    ( $highSnapPolicies[0] ) as $highSnapPolicies |
+    ( $zeroSnapPolicies[0] ) as $zeroSnapPolicies |
+    ( $exportNoRetentionPolicies[0] ) as $exportNoRetentionPolicies |
+    ( $k10InfraVolumes[0] // [] ) as $k10InfraVolumes |
+    ( $k10InfraVolumeFindings[0] // [] ) as $k10InfraVolumeFindings |
+    ( $k10InfraVolumesExcluded[0] // [] ) as $k10InfraVolumesExcluded |
+    ( $storageRepoMaintenance[0] // [] ) as $storageRepoMaintenance |
+    ( $presets[0] ) as $presets |
+    ( $blueprints[0] ) as $blueprints |
+    ( $bindings[0] ) as $bindings |
+    ( $transformsets[0] ) as $transformsets |
+    ($policiesArr[0] // {"items":[]}) as $policies |
+    ($profilesArr[0] // {"items":[]}) as $profiles |
+    {
+      kdlVersion: $kdlVersion,
+      schemaVersion: $schemaVersion,
+      generatedAt: (if $generatedAt == "" then null else $generatedAt end),
+      # Seconds the discovery took (time-dependent, like generatedAt).
+      discoveryDurationSeconds: $discoveryDuration,
+      platform: $platform,
+      kastenVersion: $version,
+      # Compatibility signal (#kasten-v9): highest Kasten release this KDL
+      # build was validated against, and whether the cluster is newer.
+      kastenCompatibility: {
+        detectedMajorMinor: (if $kastenMajorMinor == "" then null else $kastenMajorMinor end),
+        validatedUpTo: $kdlKastenTestedMax,
+        newerThanValidated: ($kastenNewerThanTested == "true"),
+        # Fields this tool reads vs the OpenAPI schema the cluster serves; one
+        # judgement, read by the terminal and the HTML (docs/report-sections.md).
+        schemaDrift: $schemaDrift
+      },
+      rbacLimited: $rbacLimited,
+
+      # #58: which policies this report could see. mode cluster = the
+      # cluster-wide list worked and the set is complete; per-namespace /
+      # k10-only = it was refused and `partial` says whether anything may be
+      # missing. Terminal and HTML read this same object.
+      policyCollection: $policyCollection,
+
+      license: $licenseBlock,
+
+      health: {
+        pods: {
+          total: $pods,
+          running: $podsRunning,
+          ready: $podsReady
+        },
+        backups: {
+          totalActions: $totalActions,
+          finishedActions: $finishedActions,
+          completedActions: $completedActions,
+          failedActions: $failedActions,
+          backupActions: {
+            total: $backupActionsTotal,
+            completed: $backupActionsCompleted,
+            failed: $backupActionsFailed
+          },
+          exportActions: {
+            total: $exportActionsTotal,
+            completed: $exportActionsCompleted,
+            failed: $exportActionsFailed
+          },
+          restoreActions: {
+            total: $restoreActionsTotal,
+            completed: $restoreActionsCompleted,
+            failed: $restoreActionsFailed,
+            running: $restoreActionsRunning,
+            other: $restoreActionsOther,
+            recent: $restoreActionsRecent
+          },
+          restorePoints: $restorePoints,
+          successRate: $successRate,
+          successRateNote: "Covers Backup + Export finished actions only (Complete + Failed). Restore actions are reported separately under restoreActions and are excluded from this rate and from totalActions/completedActions/failedActions."
+        }
+      },
+
+      multiCluster: {
+        role: $mcRole,
+        clusterCount: (if $mcRole == "primary" then $mcClusterCount else null end),
+        primaryName: (if $mcRole == "secondary" and $mcPrimaryName != "" then $mcPrimaryName else null end),
+        clusterId: (if $mcRole == "secondary" and $mcClusterId != "" then $mcClusterId else null end)
+      },
+
+      disasterRecovery: {
+        enabled: $kdrEnabled,
+        status: $kdrStatus,
+        mode: $kdrMode,
+        frequency: $kdrFrequency,
+        profile: $kdrProfile,
+        # Three-state (true/false/null), not `// false`: the shell side hands
+        # these through as the literal strings "true"/"false"/"null" (#53),
+        # and a missing/unrecognised reading must reach the JSON as a real
+        # `null`, never as the string "null" or "" (see the quick-mode and
+        # KDR classification comments in the Disaster Recovery block above).
+        quickMode: (if $kdrQuickMode == "true" then true elif $kdrQuickMode == "false" then false else null end),
+        localCatalogSnapshot: (if $kdrLocalSnapshot == "true" then true elif $kdrLocalSnapshot == "false" then false else null end),
+        exportCatalogSnapshot: (if $kdrExportCatalog == "true" then true elif $kdrExportCatalog == "false" then false else null end),
+        lastRunState: $kdrLastRunState,
+        lastSuccessfulRun: (if $kdrLastSuccessfulRun == "" then null else $kdrLastSuccessfulRun end)
+      },
+
+      policyPresets: {
+        count: $presetCount,
+        status: $presetsStatus,
+        reason: (if $presetsReason == "" then null else $presetsReason end),
+        unreadable: $presetsUnreadable,
+        items: $presets
+      },
+
+      kanister: {
+        blueprints: {
+          count: $blueprintCount,
+          items: $blueprints
+        },
+        bindings: {
+          count: $bindingCount,
+          items: $bindings
+        }
+      },
+
+      transformSets: {
+        count: $transformsetCount,
+        items: $transformsets
+      },
+
+      monitoring: {
+        prometheus: ($prometheusEnabled == "true"),
+        prometheusPodsRunning: $prometheusPodsRunning,
+        prometheusRemoteWrite: {
+          # null when the Prometheus config could not be read at all - that is
+          # not the same answer as "configured without remote_write".
+          enabled: (if $promRemoteWriteEnabled == "unknown" then null
+                    else ($promRemoteWriteEnabled == "true") end),
+          configSource: (if $promRemoteWriteSource == "" then null else $promRemoteWriteSource end)
+        }
+      },
+
+      virtualization: {
+        crdPresent: ($vmCrdExists == "true"),
+        platform: $virtPlatform,
+        version: $virtVersion,
+        totalVMs: $totalVms,
+        vmsRunning: $vmsRunning,
+        vmsStopped: $vmsStopped,
+        vmPolicies: {
+          count: $vmPolicyCount,
+          byRefSelector: $vmPolicyRefCount,
+          byLabelSelector: $vmPolicyLabelCount,
+          items: $vmPolicyDetails
+        },
+        protection: {
+          protectedVMs: $protectedVmCount,
+          unprotectedVMs: $unprotectedVmCount,
+          explicitVmRefs: $protectedVmExplicit,
+          coveredByVmPolicies: $vmProtectedByVmPolicy,
+          coveredByNamespacePolicies: $vmCoveredByNsPolicy,
+          hasWildcardPatterns: ($vmHasWildcards == "true"),
+          unprotectedVmList: $unprotectedVmList,
+          note: $vmProtectionNote
+        },
+        vmRestorePoints: $vmRestorePoints,
+        vmRestorePointConsistency: $vmRpConsistency,
+        freezeConfiguration: {
+          timeout: $freezeTimeout,
+          vmsWithFreezeDisabled: $vmsFreezeDisabled
+        },
+        snapshotConcurrency: $vmSnapshotConcurrency,
+        vms: $vmDetails
+      },
+
+      coverage: {
+        policiesTargetingAllNamespaces: $allNs,
+        protectedNamespaces: $protectedNamespaces[0],
+        catchallPolicies: (if $catchallPolicies == "" then [] else ($catchallPolicies | split(", ")) end),
+        labelSelectorPolicies: (if $labelSelectorPolicies == "" then [] else ($labelSelectorPolicies | split(", ")) end),
+        hasCatchallPolicy: ($hasCatchallPolicy == "true"),
+        unprotectedNamespaces: {
+          count: $unprotectedCount,
+          items: $unprotectedNs
+        },
+        unprotectedBreakdown: {
+          total: ($unprotectedBreakdown.total // $unprotectedCount),
+          excludedByHelm: ($unprotectedBreakdown.excludedByHelm // 0),
+          excludedByPolicy: ($unprotectedBreakdown.excludedByPolicy // 0),
+          deliberatelyExcluded: ($unprotectedBreakdown.deliberatelyExcluded // 0),
+          # Namespaces the selector analysis called unprotected that nonetheless
+          # have a completed backup or export. Each one is a selector-resolution
+          # miss, not a protection gap, and is excluded from actionable
+          # (#selector-evidence).
+          backedUpDespiteSelector: ($unprotectedBreakdown.backedUpDespiteSelector // 0),
+          backedUpDespiteSelectorNamespaces: ($unprotectedBreakdown.backedUpDespiteSelectorNamespaces // []),
+          actionable: ($unprotectedBreakdown.actionable // $unprotectedCount),
+          actionableNamespaces: ($unprotectedBreakdown.actionableNamespaces // $unprotectedNs)
+        },
+        # OK | NOT_ASSESSED. NOT_ASSESSED means the selector analysis could not
+        # be trusted on this cluster — an unimplemented selector operator, an
+        # empty namespace inventory, or a disagreement with the backup history
+        # of the cluster itself. The gap counts must not be read as verified.
+        protection: {
+          status: $protectionStatus,
+          # #58: true when NOT_ASSESSED is because policies outside the read
+          # set could be protecting the namespaces reported as gaps.
+          policySetPartial: $protectionPolicySetPartial,
+          unresolvedPolicyCount: $protectionUnresolvedCount,
+          unresolvedPolicies: $protectionUnresolvedPolicies,
+          # Selectors placing a wildcard where Kasten documents none
+          # (#glob-shape). Kasten documents "*" (all applications) and a
+          # trailing wildcard (prefix match); anything else has no defined
+          # meaning, so coverage for those policies is NOT_ASSESSED rather than
+          # guessed in either direction.
+          nonStandardPatternCount: $protectionNonStandardCount,
+          nonStandardPatterns: $protectionNonStandard
+        },
+        namespacesInventory: {
+          total: ($nsInventory | length),
+          system: [$nsInventory[] | select(.isSystem)] | length,
+          application: [$nsInventory[] | select(.isSystem | not)] | length,
+          items: $nsInventory
+        },
+        note: "Excludes system policies (DR, reporting) and system namespaces. unprotectedBreakdown.deliberatelyExcluded = unprotected namespaces matched by Helm excludedApps or a policy-level selector exception (see k10Configuration.excludedApps / k10Configuration.policyExclusions). backedUpDespiteSelector = reported unprotected by selector analysis yet demonstrably backed up, i.e. a selector-resolution miss rather than a gap. actionable = the remainder, and is 0 when every reported gap is explained. Read protection.status first: NOT_ASSESSED means these counts are not verified."
+      },
+
+      policyAnalysis: {
+        summary: $policyAnalysis.summary,
+        emptyPolicies: $policyAnalysis.empty,
+        unresolvablePolicies: $policyAnalysis.unresolvable,
+        policiesWithNonExistingReferences: $policyAnalysis.withNonExistingNs,
+        redundantPairs: $policyAnalysis.redundantPairs,
+        resolved: $policyAnalysis.resolved,
+        note: "Scope: app policies only (system DR/reports excluded). Empty = selector resolves to 0 existing namespaces. Redundant = pair of policies sharing >=1 namespace AND >=1 action. Pairs flagged involvesCatchall=true are by-design when a catch-all policy exists; genuine pairs are the actionable subset."
+      },
+
+      policyRunStats: {
+        lastRuns: $policyLastRun,
+        averageDuration: {
+          seconds: $avgDuration,
+          min: $minDuration,
+          max: $maxDuration,
+          sampleCount: $durationSampleCount,
+          scope: "app-policies",
+          systemExcludedCount: $runstatsSystemExcluded,
+          unknownAttributionCount: $runstatsUnknownAttribution,
+          scopedPolicyCount: $runstatsScopedPolicyCount,
+          note: ("App policies only (system DR/reports policies excluded), same scope as policyAnalysis and lastRuns above. " + ($runstatsScopedPolicyCount | tostring) + " app polic" + (if $runstatsScopedPolicyCount == 1 then "y" else "ies" end) + " in scope over the last 14 days. " + ($runstatsSystemExcluded | tostring) + " system-policy run(s) and " + ($runstatsUnknownAttribution | tostring) + " run(s) with an unresolved policy owner were excluded from this sample, not folded into it.")
+        },
+        phaseBreakdown: (
+          ($policyRunPhaseStats // {scope:"app-policies",window:"14 days",durationMethod:"envelope",systemExcludedCount:0,unknownAttributionCount:0,scopedPolicyCount:0,overall:{total:{count:0,avg:null,min:null,max:null},snapshot:{measuredCount:0,avg:null,min:null,max:null,unknownCount:0},export:{measuredCount:0,avg:null,min:null,max:null,unknownCount:0,notConfiguredCount:0}},byPolicy:[]})
+          | . + {
+              note: "Snapshot and export phase durations, same 14-day window and app-policy scope as averageDuration above. The export phase duration is the WALL-CLOCK ENVELOPE of a run export action set (latest end minus earliest start), not their sum -- a policy can carry more than one export action since Kasten 9.0 (additional export), and summing overlapping/parallel exports would let the reported export phase exceed the total duration of the run itself. snapshotSeconds/exportSeconds are only meaningful where the matching phase state is \"measured\": \"unknown\" means the phase action object could not be found in the window (evicted or otherwise unreadable), not a zero-duration measurement; \"not_configured\" (export only) means the current policy spec declares no export action at all. snapshotPhase plus exportPhase is NOT expected to equal the total duration of the run: queue time between phases belongs to neither and is not reported as a third phase."
+            }
+        ),
+        effectiveRpo: {
+          summary: {
+            totalPolicies: $rpoTotal,
+            withKnownFrequency: $rpoWithFreq,
+            withEnoughSamples: $rpoWithSamples,
+            inDrift: $rpoInDrift,
+            # #51: 0 samples reads very differently depending on this -- a
+            # paused policy earns no alarm, anything else is worth a look.
+            paused: $rpoPausedCount,
+            pausedSchemaStatus: $policyPausedSchemaStatus,
+            driftThreshold: "median > theoretical x 1.5",
+            window: "14 days",
+            note: "Median interval between consecutive successful (Complete) RunActions per policy. Custom cron expressions are reported with stats but no drift judgement. Paused policies stay in totalPolicies/items (see pausedState on each item) -- a policy with 0 samples because it is paused is a decision, not an incident."
+          },
+          items: $effectiveRpo
+        }
+      },
+
+      k10Resources: {
+        summary: {
+          totalPods: ($k10Resources.pods | length),
+          totalContainers: $k10ContainersTotal,
+          withLimits: $k10ContainersWithLimits,
+          withoutLimits: $k10ContainersWithoutLimits,
+          totalDeployments: $k10Deployments.total,
+          multiReplicaDeployments: ([$k10Deployments.deployments[]? | select(.replicas > 1)] | length)
+        },
+        deployments: $k10Deployments.deployments,
+        pods: $k10Resources.pods
+      },
+
+      catalog: {
+        pvcName: $catalogPvcName,
+        size: $catalogSize,
+        freeSpacePercent: (if $catalogFreePercent == "N/A" then null else ($catalogFreePercent | tonumber) end),
+        usedPercent: (if $catalogUsedPercent == "N/A" then null else ($catalogUsedPercent | tonumber) end)
+      },
+
+      orphanedRestorePoints: {
+        count: $orphanedRpCount,
+        items: $orphanedRp,
+        # OK | NOT_ASSESSED. NOT_ASSESSED means the computation failed (jq
+        # error) and count MUST NOT be read as a verified zero (#orphan-rp).
+        status: $orphanedRpStatus,
+        # RestorePoints with no spec.source.actionName: cannot be attributed to
+        # any policy, so neither orphaned nor confirmed-attached.
+        unattributable: $rpUnattributableCount,
+        # Imported RestorePoints, left out of the check: the policy of the
+        # source cluster retires them.
+        importedExcluded: $rpImportedCount,
+        # #58: RestorePoints naming a policy that may live in a namespace this
+        # run could not read: neither orphaned nor confirmed attached. status
+        # is PARTIAL when this is non-zero (a zero count is then not a clean
+        # verdict).
+        unverifiable: $rpUnverifiableCount,
+        # #67: ClusterRestorePoints are judged with the RestorePoints (items
+        # carry kind). false = their list could not be read: status is then
+        # PARTIAL at best, and a zero is not a clean verdict.
+        clusterRestorePointsRead: $crpRead,
+        clusterRestorePointsListed: $crpListed
+      },
+
+      # Local Kasten snapshots (RestorePointContents with NO exportProfile
+      # label) still present past thresholdDays. Exported restore points are
+      # out of scope: they sit in an export repository under its own retention.
+      residualSnapshots: {
+        thresholdDays: $residualThresholdDays,
+        # OK | NOT_ASSESSED. NOT_ASSESSED means the RestorePointContent list
+        # itself failed (RBAC, aggregated API) or the computation errored, and
+        # every count below MUST NOT be read as a verified zero.
+        status: $residualSnapStatus,
+        # RestorePointContents the cluster returned, exports included. The gap
+        # with localSnapshots is how many were exports or imports.
+        listed: $residualSnapListed,
+        # #67: ClusterRestorePoints listed, judged with the RestorePointContents
+        # (items carry kind). false = their list could not be read: the best
+        # practice is then NOT_ASSESSED unless a finding outranks it.
+        clusterRestorePointsRead: $crpRead,
+        clusterRestorePointsListed: $crpListed,
+        localSnapshots: $residualSnapLocal,
+        # Imported content left out of localSnapshots: it lives in the
+        # repository of the source cluster, which retires it.
+        imported: $residualSnapImported,
+        # Past the threshold. Not a finding on its own: a GFS policy
+        # legitimately retains monthly and yearly points.
+        beyondThreshold: $residualSnapCount,
+        # The actionable subset, and what the best practice keys on: nothing
+        # alive retains these.
+        unretained: $residualSnapUnretained,
+        breakdown: {
+          onDemand: $residualSnapOnDemand,
+          policyDeleted: $residualSnapPolicyDeleted,
+          unbound: $residualSnapUnbound,
+          # Ranked at or past everything the declared snapshot
+          # retention could hold, while newer points exist for the same
+          # application: nothing retains these.
+          policyOverRetention: $residualSnapOverRetention,
+          # Manual runs (isRunNow), judged on their expiresAt label and never
+          # ranked against the policy retention: no expiry = nothing retires
+          # them; expired = past the label by more than the grace.
+          manualNoExpiry: $residualSnapManualNoExpiry,
+          manualExpired: $residualSnapManualExpired,
+          # Context, not findings: a manual run still inside its expiry window
+          # (retired by Kasten at the date), and Kasten own DR snapshots.
+          manualExpires: $residualSnapManualExpires,
+          k10Dr: $residualSnapK10Dr,
+          # expiresAt present but unparsable: unknown, which gates the verdict
+          # to not-assessed rather than passing.
+          manualExpiryUnknown: $residualSnapManualUnknown,
+          policyRetained: $residualSnapRetained,
+          # Carry a policy name that could NOT be checked, because the policy
+          # list came back empty or unreadable. Never reported as deleted.
+          policyUnverifiable: $residualSnapUnverifiable,
+          # Live policy that declares no snapshot retention at all: the window
+          # is unknown, so these are neither a finding nor a pass.
+          policyRetentionUnknown: $residualSnapRetentionUnknown
+        },
+        # Local snapshots whose reference timestamp is absent or unparsable (a
+        # numeric UTC offset is deliberately left unparsed rather than
+        # converted by hand): age unknown, so they are counted neither inside
+        # nor outside the threshold.
+        unknownAge: $residualSnapUnknownAge,
+        # The oldest snapshot among the findings, in whole days, or null when
+        # there are none. Not the oldest past the threshold: that one can be a
+        # legitimately retained GFS point and read as a finding.
+        oldestUnretainedDays: (if $residualSnapOldestUnret < 0 then null else $residualSnapOldestUnret end),
+        # Sum of the status.physicalSizeBytes that ARE numeric, with the rest
+        # counted in sizeUnknownCount rather than folded in as zero. Never a
+        # promise of reclaimable space: what the storage layer reports back
+        # varies by CSI driver.
+        physicalSizeBytes: $residualSnapBytes,
+        sizeUnknownCount: $residualSnapSizeUnknown,
+        # Capped at the 25 most actionable (unretained first, then oldest); the
+        # counters above stay exact.
+        items: $residualSnapshots,
+        # Expiry overview over ALL non-imported RestorePointContents, local and
+        # exported (issue #63). Information, not a finding: exports with no
+        # expiration are not residual snapshots (they sit in the export
+        # repository) and never move the residualSnapshots best practice.
+        # Label semantics verified on Kasten 9.0.x only.
+        expiry: $residualExpiry
+      },
+
+      dataUsage: {
+        totalPvcs: $totalPvcs,
+        totalCapacityGi: ($totalCapacity | tonumber? // 0),
+        snapshotDataGi: $snapshotData,
+        exportStorage: {
+          display: $exportStorage,
+          physicalBytes: $exportStorageBytes,
+          logicalBytes: $exportLogicalBytes,
+          dataSource: $exportDataSource
+        },
+        deduplication: {
+          ratio: $dedupRatio,
+          display: $dedupDisplay
+        }
+      },
+
+      k10Configuration: {
+        source: $helmValuesSource,
+        security: {
+          authentication: {
+            method: $authMethod,
+            details: (if $authDetails != "" then $authDetails else null end)
+          },
+          encryption: {
+            provider: $encryptionProvider,
+            details: (if $encryptionDetails != "" then $encryptionDetails else null end)
+          },
+          fipsMode: ($fipsEnabled == "true"),
+          networkPolicies: ($netpolEnabled == "true"),
+          auditLogging: {
+            enabled: ($auditEnabled == "true"),
+            targets: (if $auditTargets != "" then $auditTargets else null end)
+          },
+          customCaCertificate: (if $customCa != "" then $customCa else null end),
+          securityContext: {
+            runAsUser: $scRunAsUser,
+            fsGroup: $scFsGroup
+          },
+          scc: ($sccCreated == "true"),
+          vap: ($vapEnabled == "true")
+        },
+        dashboardAccess: {
+          method: $dashboardAccess,
+          host: (if $dashboardHost != "" then $dashboardHost else null end)
+        },
+        concurrencyLimiters: {
+          csiSnapshotsPerCluster: $limCsiSnap,
+          snapshotExportsPerCluster: $limExports,
+          snapshotExportsPerAction: $limExportsAct,
+          volumeRestoresPerCluster: $limRestores,
+          volumeRestoresPerAction: $limRestoresAct,
+          vmSnapshotsPerCluster: $limVmSnap,
+          genericVolumeBackupsPerCluster: $limGvb,
+          executorReplicas: $limExecReplicas,
+          executorThreads: $limExecThreads,
+          workloadSnapshotsPerAction: $limWlSnap,
+          workloadRestoresPerAction: $limWlRestore,
+          volumeRetiresPerCluster: $limVolRetires
+        },
+        timeouts: {
+          blueprintBackup: $toBpBackup,
+          blueprintRestore: $toBpRestore,
+          blueprintHooks: $toBpHooks,
+          blueprintDelete: $toBpDelete,
+          workerPodReady: $toWorker,
+          jobWait: $toJob,
+          csiSnapshotCreation: $toCsiSnapCreate,
+          csiSnapshotReady: $toCsiSnapReady
+        },
+        datastore: {
+          parallelUploads: $dsUploads,
+          parallelDownloads: $dsDownloads,
+          parallelBlockUploads: $dsBlkUploads,
+          parallelBlockDownloads: $dsBlkDownloads,
+          contentCacheSizeMB: (if $dsContentCache == "" then null else $dsContentCache end),
+          metadataCacheSizeMB: (if $dsMetadataCache == "" then null else $dsMetadataCache end)
+        },
+        persistence: {
+          defaultSize: $persistSize,
+          catalogSize: $persistCatalog,
+          jobsSize: $persistJobs,
+          loggingSize: $persistLogging,
+          meteringSize: $persistMetering,
+          storageClass: (if $persistSc != "" then $persistSc else null end)
+        },
+        excludedApps: {
+          count: $excludedAppsCount,
+          items: $excludedApps
+        },
+        policyExclusions: {
+          count: $policyExclusionsCount,
+          byPolicy: $policyExclusions
+        },
+        features: {
+          gvbSidecarInjection: ($gvbSidecar == "true")
+        },
+        garbageCollector: {
+          keepMaxActions: $gcKeepMax,
+          daemonPeriod: $gcPeriod
+        },
+        logLevel: $logLevelSetting,
+        clusterName: (if $clusterNameSetting != "" then $clusterNameSetting else null end),
+        nonDefaultSettings: {
+          count: $nonDefaultCount,
+          items: (if $nonDefaultItems != "" then $nonDefaultItems else null end)
+        }
+      },
+
+      k10Rbac: {
+        accessibility: {
+          fullyAccessible: ($rbacFullyAccessible == "true"),
+          clusterRoles: ($clusterRolesAccessible == "true"),
+          clusterRoleBindings: ($crbAccessible == "true"),
+          roles: ($rolesAccessible == "true"),
+          roleBindings: ($rbAccessible == "true"),
+          note: "ClusterRoleBindings cluster-wide read is not in K10 standard ClusterRole. If false, re-run with a kubeconfig holding cluster-wide RBAC view permissions."
+        },
+        clusterRoles: {
+          count: ($k10ClusterRoles | length),
+          items: $k10ClusterRoles
+        },
+        clusterRoleBindings: {
+          count: ($k10ClusterRoleBindings | length),
+          items: $k10ClusterRoleBindings
+        },
+        roles: {
+          count: ($k10Roles | length),
+          items: $k10Roles
+        },
+        roleBindings: {
+          count: ($k10RoleBindings | length),
+          items: $k10RoleBindings
+        },
+        subjects: {
+          total: $rbacSubjectsTotal,
+          users: $rbacUsers,
+          groups: $rbacGroups,
+          serviceAccounts: $rbacSAs,
+          items: $k10RbacSubjects
+        }
+      },
+
+      ransomwareReadiness: {
+        grade: $ransomGrade,
+        score: $ransomTotal,
+        maxScore: $ransomMaxTotal,
+        scoreIsLowerBound: ($ransomExportAssessed | not),
+        biggestGap: (if $ransomBiggestGap != "" then {pillar: $ransomBiggestGap, pointsLost: $ransomBiggestGapPoints} else null end),
+        pillars: {
+          immutability:     {score: $ransomImmut,   max: $ransomImmutMax,   evidence: ($immutability == "true" and $immutableProfiles > 0)},
+          # assessed:false = the policy set was partial and no exporting policy
+          # was visible: score 0 here means "not seen", not "absent" (#58).
+          offClusterExport: {score: $ransomExport,  max: $ransomExportMax,  evidence: ($policiesWithActiveExport > 0), assessed: $ransomExportAssessed, activeExportPolicies: $policiesWithActiveExport},
+          authentication:   {score: $ransomAuth,    max: $ransomAuthMax,    evidence: ($authMethod != "none" and $authMethod != "")},
+          disasterRecovery: {score: $ransomDr,      max: $ransomDrMax,      evidence: ($kdrStatus == "ENABLED")},
+          auditLogging:     {score: $ransomAudit,   max: $ransomAuditMax,   evidence: ($auditEnabled == "true")},
+          kmsEncryption:    {score: $ransomKms,     max: $ransomKmsMax,     evidence: ($encryptionProvider != "none" and $encryptionProvider != "")},
+          networkPolicies:  {score: $ransomNetpol, max: $ransomNetpolMax, evidence: ($netpolEnabled == "true")},
+          tlsVerification:  {score: $ransomTls,    max: $ransomTlsMax,    evidence: ($profileTlsSkippedCount == 0), profilesSkippingTls: $profileTlsSkipped}
+        },
+        gradeThresholds: {
+          A: ">=85",
+          B: "70-84",
+          C: "55-69",
+          D: "40-54",
+          F: "<40"
+        },
+        note: "Synthesis of 8 security pillars. Score and grade are intended for executive/CISO communication. Pillar weighting validated empirically; review against your org threat model."
+      },
+
+      # Declared once in BP_CATALOG_TABLE; `bestPractices` below must hold
+      # exactly these keys (checked by .github/scripts/check-bp-catalog.sh).
+      bestPracticesCatalog: $bpCatalog,
+
+      bestPractices: {
+        disasterRecovery: $bpDr,
+        immutability: $bpImmutability,
+        policyPresets: $bpPresets,
+        monitoring: $bpMonitoring,
+        resourceLimits: $bpResources,
+        namespaceProtection: $bpCoverage,
+        vmProtection: $bpVmProtection,
+        vmSnapshotConsistency: $bpVmConsistency,
+        authentication: $bpAuth,
+        encryption: $bpEncryption,
+        auditLogging: $bpAudit,
+        snapshotRetentionHigh: $bpSnapRetentionHigh,
+        snapshotRetentionZero: $bpSnapRetentionZero,
+        exportRetentionExplicit: $bpExportRetention,
+        clusterScopedResources: $bpClusterScoped,
+        policiesWithoutExport: $bpNoExport,
+        k10InfraVolumeAccessMode: $bpK10PvcAccess,
+        storageRepositoryMaintenance: $bpStorageRepo,
+        residualSnapshots: $bpResidualSnapshots
+      },
+
+      cluster: {
+        kubernetesVersion: $k8sServerVersion,
+        distribution: $k8sDistribution
+      },
+
+      failedActionsTop5: {
+        # OK | NOT_ASSESSED. NOT_ASSESSED: the list could not be built (or came
+        # back empty beside a non-zero total), so count 0 is NOT "no failures".
+        status: $failedActionsStatus,
+        count: $failedActionsTop5Count,
+        total: $failedActionsTotal,
+        items: $failedActionsTop5
+      },
+
+      stuckActions: {
+        thresholdHours: $stuckHoursThreshold,
+        count: $stuckActionsCount,
+        items: $stuckActions
+      },
+
+      namespaceProtectionStatus: {
+        thresholdDays: $staleDaysThreshold,
+        total: $nsProtectionTotal,
+        stale: $nsStaleCount,
+        neverBackedUp: $nsNeverBackedUp,
+        items: $nsProtectionStatus,
+        note: "Stale = last successful backup older than thresholdDays"
+      },
+
+      restorePointsByNamespace: {
+        top5: $rpByNamespaceTop5
+      },
+
+      profileValidation: {
+        failedCount: $profileFailedCount,
+        items: $profileValidation
+      },
+
+      reportsPolicy: {
+        exists: ($reportsPolicyExists == "true"),
+        frequency: $reportsPolicyFrequency,
+        lastRun: {
+          state: $reportsPolicyLastState,
+          timestamp: $reportsPolicyLastTs
+        },
+        reportActionsCount: $reportActionsCount,
+        note: "k10-system-reports-policy is required for Export Storage / Dedup metrics"
+      },
+
+      storageClasses: {
+        rbacAccessible: ($scRbacOk == "true"),
+        count: $scCount,
+        defaultCount: $scDefaultCount,
+        items: $scSummary
+      },
+
+      volumeSnapshotClasses: {
+        rbacAccessible: ($vscRbacOk == "true"),
+        count: $vscCount,
+        defaultCount: $vscDefaultCount,
+        items: $vscSummary,
+        csiDriversWithoutVsc: {
+          count: $csiDriversWithoutVscCount,
+          drivers: $csiDriversWithoutVsc
+        },
+        # Provisioner classification (#csi-detect). classificationSource tells
+        # whether the CSI verdict came from the authoritative CSIDriver API or
+        # from the name-based fallback.
+        provisionerClassification: {
+          classificationSource: (if ($csiDriverRbacOk == "true") then "csidriver-api" else "name-heuristic" end),
+          items: $provisionerClasses,
+          # Legacy kubernetes.io/* provisioners: CSI snapshots do not apply, so
+          # Kasten falls back to generic volume backup for these volumes.
+          inTree: {
+            count: $inTreeProvisionerCount,
+            provisioners: $inTreeProvisioners
+          },
+          # Neither CSI nor in-tree: requires manual verification.
+          unrecognised: {
+            count: $unknownProvisionerCount,
+            provisioners: $unknownProvisioners
+          }
+        }
+      },
+
+      importPolicies: {
+        count: $importPolicyCount,
+        items: $importPolicies
+      },
+
+      policiesWithoutExport: {
+        count: $policiesNoExportCount,
+        items: $policiesNoExportList
+      },
+
+      k10InfraVolumes: {
+        namespace: $k10Namespace,
+        source: $k10PvcSource,
+        scope: $k10PvcScope,
+        total: $k10PvcTotal,
+        readWriteManyCount: $k10PvcRwxCount,
+        sharedFilesystemCount: $k10PvcSharedFsCount,
+        storageClassUnresolvedCount: $k10PvcUnknownScCount,
+        backendUnrecognisedCount: $k10PvcUnknownBackendCount,
+        items: $k10InfraVolumes,
+        findings: $k10InfraVolumeFindings,
+        excludedCount: $k10PvcExcludedCount,
+        excluded: $k10InfraVolumesExcluded,
+        note: "Scoped to the PVCs the Kasten Helm chart creates for the K10 services (catalog, jobs, logging, metering, prometheus). Each is mounted by a single pod, so ReadWriteOnce on a block-backed StorageClass is recommended; ReadWriteMany and shared-filesystem backends add locking/permission overhead with no benefit, and have caused stale advisory locks on the catalog database across upgrades. PVCs referenced by a profile (FileStore export targets, which are shared on purpose) and any other PVC in the namespace are listed under excluded and are never flagged.",
+        scopeNote: "scope=helm-release: identified by Helm ownership of the K10 release. scope=known-name: Helm labels were absent (operator install or stripped labels) and the canonical K10 PVC name list carried the scoping, which is weaker - verify the list against this deployment."
+      },
+
+      storageRepositories: {
+        listed: $storageRepoListed,
+        total: $storageRepoCount,
+        staleCount: $storageRepoStaleCount,
+        failingCount: $storageRepoFailingCount,
+        failingStaleCount: $storageRepoFailingStaleCount,
+        overdueCount: $storageRepoOverdueCount,
+        okCount: $storageRepoOkCount,
+        idleCount: $storageRepoIdleCount,
+        idleStrandedCount: $storageRepoIdleStrandedCount,
+        strandedFloorBytes: $storageRepoStrandedFloor,
+        estateStoredBytes: $storageRepoEstateBytes,
+        neverRanCount: $storageRepoNeverRanCount,
+        # The split, published rather than left for each renderer to derive.
+        # The terminal had it and the HTML did not, so the same repository was
+        # an [INFO] "not due" in one output and a red "Never Ran" in the other
+        # -- and the HTML could not have done better, because only the total
+        # reached it. neverRanCount stays the sum so the status tally still
+        # reconciles.
+        neverRanDueCount: $storageRepoNeverRanDueCount,
+        # The never-ran subset of activeFailingCount, so the advice after a
+        # FAILING verdict compares like with like.
+        activeNeverRanCount: $storageRepoActiveNeverRanCount,
+        neverRanNotDueCount: $storageRepoNeverRanNotDueCount,
+        disabledCount: $storageRepoDisabledCount,
+        ageUnknownCount: $storageRepoUnknownCount,
+        inactiveCount: $storageRepoInactiveCount,
+        unusedCount: $storageRepoUnusedCount,
+        unusedReadOnlyCount: $storageRepoUnusedReadOnlyCount,
+        activeFailingCount: $storageRepoActiveFailingCount,
+        # The quietened failures and why. Published rather than left for a
+        # renderer to re-derive from items: the HTML did re-derive it, with a
+        # looser predicate, and told the reader "each of them is idle" about a
+        # set three times larger than the one the downgrade was computed over.
+        quietFailingCount: $storageRepoQuietFailingCount,
+        # The partition of activeFailingCount, by reason, and it sums to it by
+        # construction: activeWrittenCount + activeRetainedCount +
+        # activeRetainedUncountedCount + activeUnverifiedCount +
+        # activeExpiringCount.
+        # activeWrittenCount: written inside the threshold, or last write
+        # undated (the remainder, counted, never derived by a renderer).
+        # activeRetainedCount: quiet repositories kept critical because a live
+        # policy can retire restore points in them, snapshot count known.
+        # activeRetainedUncountedCount: the same, but no storage scan has
+        # reported a snapshot count; the verdict folds it into the retained
+        # clause, the row says the count is unknown.
+        # activeUnverifiedCount: quiet ones the gate could not settle.
+        # activeExpiringCount: quiet ones with no live policy, kept critical
+        # because restore points in them have an expiry date (#64).
+        activeWrittenCount: $storageRepoActiveWrittenCount,
+        activeRetainedCount: $storageRepoActiveRetainedCount,
+        activeRetainedUncountedCount: $storageRepoActiveRetainedUncountedCount,
+        activeUnverifiedCount: $storageRepoActiveUnverifiedCount,
+        activeExpiringCount: $storageRepoActiveExpiringCount,
+        # #69: local restore points with an expiry date whose /details
+        # artifacts were requested, and how many answered. An unread one is
+        # matched by its policy backup profile, as before.
+        expiryArtifactsRequested: $srRpcArtRequested,
+        expiryArtifactsRead: $srRpcArtRead,
+        quietCountZeroCount: $storageRepoQuietCountZeroCount,
+        quietProfileUnreachableCount: $storageRepoQuietUnreachableCount,
+        quietNoRetainerCount: $storageRepoQuietNoRetainerCount,
+        quietNoRestorePointsCount: $storageRepoQuietNoRestorePointsCount,
+        # Whether every listed repository was read AND answered. The
+        # reassuring sentences are claims about the whole estate and must not
+        # be made when part of it was not seen.
+        fullyAssessed: $storageRepoFullyAssessed,
+        quietFailingNeverWrittenCount: $storageRepoQuietNeverWrittenCount,
+        quietFailingIdleCount: $storageRepoQuietIdleCount,
+        quietFailingOrphanCount: $storageRepoQuietOrphanCount,
+        orphanedCount: $storageRepoOrphanedCount,
+        orphanedOwnerDeletedCount: $storageRepoOrphanedOwnerDeletedCount,
+        orphanedStoppedExportingCount: $storageRepoOrphanedStoppedCount,
+        orphanedNamespaceDeletedCount: $storageRepoOrphanedNsDeletedCount,
+        orphanedNamespaceRecreatedCount: $storageRepoOrphanedNsRecreatedCount,
+        profileMismatchCount: $storageRepoProfileMismatchCount,
+        readOnlyCount: $storageRepoReadOnlyCount,
+        maintenanceThresholdDays: 7,
+        inactiveThresholdDays: $storageRepoInactiveThresholdDays,
+        # The best-practices line, written once beside the verdict and printed
+        # verbatim by the terminal and the HTML (verdictNote).
+        verdictGloss: $storageRepoVerdictGloss,
+        verdictDetail: $storageRepoVerdictDetail,
+        verdictNotes: ($storageRepoVerdictNotes | split("\n") | map(select(. != ""))),
+        summary: $storageRepoSummary,
+        # The two cluster-wide preconditions above every row (preconditionsNote).
+        k10MaintenancePreconditions: $storageRepoPreconditions,
+        quietDrOwnershipBlockCount: $storageRepoQuietDrBlockCount,
+        quietMaintenanceFeatureOffCount: $storageRepoQuietFeatureOffCount,
+        items: $storageRepoMaintenance,
+        note: "Kopia repositories used for exports and imports. Maintenance should run regularly to keep the repository compact and avoid performance degradation. Status is derived from evidence that a run SUCCEEDED, not from the newest recorded timestamp: a failed run records nothing, so the previous success keeps its timestamp and reads as fresh. FAILING_STALE means the last run failed and none has succeeded within the threshold; FAILING means it failed but a success is still recent; STALE means the last success is older than the threshold; OVERDUE means a whole cycle passed with no maintenance running and nothing recorded (a storage scan does not count); NEVER_RAN means readable history with no run in it; UNKNOWN means the outcome could not be established: neither the procedure record nor the task history answered, or a success cannot be dated, or the repository is past due and the pod list could not be read so whether a run is in flight is unknown - that last case DOES have a recent success behind it. None of them is the same as healthy.",
+        profileMismatchNote: "profileMismatch = the profile named by the repository label still exists, but its current locationSpec no longer points where the repository sits: a different objectStore bucket, or a FileStore path outside the current prefix. Compared against ITS OWN profile, deliberately, not against every profile: a repository is reached only through the profile it refers to, so another profile pointing at the same bucket does not make it reachable. It will not be processed and maintenance on it can never succeed again. Measured on a 162-repository cluster: 5 mismatched, all FAILING_STALE, no healthy repository mismatched. Confirmed on FileStore separately: 3 of 5 repositories sat outside their profile current path prefix, all three FAILING_STALE and all three reporting a failure to fetch the profile and the location, while the two inside the prefix reported none. It feeds the severity gate for a quiet failure only: retirement cannot reach a repository whose profile points elsewhere, which is one of the proofs that nothing more accumulates there. It does not set orphaned, never quietens a repository written to recently, and the row prints the profile remedy (profileNote). Whether the old bucket or share still exists is NOT checked, so this is not authority to delete: confirm nothing in it is needed, or open a support case. The FileStore path is read for the comparison and never published, because it carries the K10 cluster UUID.",
+        inactivityNote: "inactive = no data written for longer than inactiveThresholdDays, from status.details.modifiedTime, which neither maintenance nor a storage scan advances. Inactivity NEVER changes a repository status or a count. It only makes a failure a candidate for a warning instead of a critical, and severityGateRules says when the downgrade is made. A failing repository is quiet for one of FOUR reasons - idle past the threshold, never written to at all, ONLY where the last write date is unknown - orphaned, or, however recent the write, every restore point retired since it (countZeroAfterWrite). orphaned = the owner is gone: the profile was deleted; for metadata and dr, the labelled policy was deleted or no longer exports or backs up to the profile; for volumedata, the namespace the repository was created for was deleted, or deleted and recreated with the same name (compared by UID). The policy label of a volumedata repository names only its first writer, and other policies can share the repository, so policyMissing alone does not make it orphaned, and orphaned is null while the namespace state is not known. orphanReason names which, and orphanedOwnerDeletedCount, orphanedStoppedExportingCount, orphanedNamespaceDeletedCount and orphanedNamespaceRecreatedCount split orphanedCount by it. A known write date always wins over a lost owner: a repository written to yesterday is never quietened by one. Idle and orphaned are typically cleanup after a profile migration; never-written is not, because its first export has produced nothing and that is worth investigating. No repository is ever deleted or acted on by this tool, and none of these is authority to delete one. A repository whose last write cannot be dated counts as active, so an unknown ON ITS OWN never downgrades a finding - it takes a lost owner alongside it, which is the third reason above. unusedCount counts repositories that have NEVER BEEN WRITTEN TO - neverWritten, which compares modifiedTime against creationTimestamp. It used to count storageUsage present-and-empty, which only means no storage scan has measured the repository: the scan populates that field, so an unprocessed repository reads empty whatever it holds, and on a 547-repository estate 191 of the 364 reading empty had been written to. repositoryEmpty still reports the scan-derived value and is null for a read-only repository, which Kasten never scans at all.",
+        readNote: "listed = repositories the cluster returned; total = those whose /details subresource could be read. When total is lower than listed the difference was not assessed (RBAC on storagerepositories/details, or an older Kasten). The best practice then reports NOT_ASSESSED - UNLESS a verdict from the repositories that WERE read outranks it - any of FAILING, FAILING_INACTIVE or PARTIAL - in which case that verdict stands and the unread count is printed beside it. Ordering it that way is deliberate: one unreadable repository must not hide repositories that are definitively failing, and a partial read must never render as clean.",
+        durationNote: "lastRunDurationSeconds is the inner MaintenanceRun command window (endTime - startTime of one record, so immune to clock skew between writers); lastRunSpanSeconds is the first task start to the last task end of the newest observed run. BOTH exclude time spent queued, and the renderers prefer the first and fall back to the second, because the procedure record the first comes from is evicted within hours on a busy repository. lastFullMaintenanceDurationSeconds is the legacy completedTime - scheduledTime figure: it ABSORBS queue time, overstated by 4-5x on measured clusters, and goes negative on a hand-triggered run. It is retained for continuity and is not what the reports show.",
+        redactionNote: "procedureError and lastRunError are cluster-supplied text, published verbatim except that scheme://host, UUIDs and IPv4 addresses are masked and the string is truncated at 300 characters. Collected FIELDS carry names only - an object-store bucket or a FileStore claim - never an endpoint, region or path, because a repository path is k10/<cluster-uuid>/... .",
+        # The severity gate rules, published once (replaces the prose severityGateNote). Every code a repository carries in quietReason or activeReason resolves here; an entry of kind principle states a rule no repository code stands for. summary is one short sentence, detail the full rule.
+        severityGateRules: [
+          {"code":"eligible-failure","kind":"principle","summary":"Only FAILING_STALE, or NEVER_RAN once its first run is due, can be critical. The gate then sorts it active or quiet.","detail":"An eligible failure (FAILING_STALE, or NEVER_RAN once due) is active - the section critical - while unreclaimed space can still grow: written inside inactiveThresholdDays (written), a last write that cannot be dated with no owner known to be gone (undated), or quiet but kept by the gate (retained, retained-uncounted, expiring, unverified). Every other status is outside the gate: severityGate, quietReason and activeReason are null."},
+          {"code":"decision-fields","kind":"principle","summary":"severityGate, quietReason and activeReason carry the decision on each eligible repository. Their values are the codes of this catalogue.","detail":"severityGate, quietReason and activeReason carry the decision per repository. severityGate is active or quiet; quietReason holds a code of kind quiet and activeReason a code of kind active."},
+          {"code":"quiet-needs-proof","kind":"principle","summary":"A quiet failure (idle, or orphaned with no datable write) drops to a warning only when the record proves nothing more accumulates.","detail":"A quiet one (idle, or orphaned with no datable write) drops to a warning only when the record proves nothing more accumulates: every restore point has retired (count-zero), retirement cannot reach it (profile-unreachable), or no live policy retires restore points in it and none of its restore points has an expiry date (no-retainer). Otherwise it stays active, quiet but kept by the gate (retained, retained-uncounted, expiring or unverified)."},
+          {"code":"unknown-keeps-critical","kind":"principle","summary":"Anything the record cannot establish keeps the failure critical.","detail":"Anything unknown keeps the critical."},
+          {"code":"cluster-wide-cause","kind":"principle","summary":"A cluster-wide cause (the DR ownership block, or background maintenance switched off) quiets every eligible failure; the section verdict names it.","detail":"A never-written repository is quiet, and so is every eligible failure while the Kasten DR ownership block is in place (dr-ownership-block) or background maintenance is switched off in k10-features (maintenance-feature-off): the cause is cluster-wide, and the section verdict names it."},
+          {"code":"retainer-definition","kind":"principle","summary":"A retainer is a scheduled, unpaused policy exporting to the profile; for volumedata it also covers the namespace or wrote first.","detail":"retainerPolicies names the policies that can retire restore points in it: scheduled, not paused and exporting to the profile (for dr, backing up to it also counts); for volumedata, also covering the namespace or being the labelled first writer. KDL checks the policy spec and does not see a retirement happen."},
+          {"code":"expiry-artifacts","kind":"principle","summary":"How a restore point with an expiry date is tied to a repository: a Kanister profile counts, a CSI snapshot or resource spec alone writes nowhere.","detail":"A local restore point counts where a Kanister artifact on its /details names the profile, a CSI snapshot or resource spec alone writes to no repository, any other artifact counts, and an unread /details falls back to the backup profile of its policy - expiryArtifactsRequested and expiryArtifactsRead."},
+          {"code":"written","kind":"active","summary":"Data was written inside inactiveThresholdDays, so unreclaimed space can still grow.","detail":"An eligible failure is active while unreclaimed space can still grow: written inside inactiveThresholdDays. A zero snapshot count taken after that write outranks it (count-zero)."},
+          {"code":"undated","kind":"active","summary":"The last write cannot be dated and no owner is known to be gone, so the repository counts as active.","detail":"An eligible failure is active while unreclaimed space can still grow: a last write that cannot be dated with no owner known to be gone."},
+          {"code":"retained","kind":"active","summary":"A live policy can retire restore points here, and each retirement leaves space that only maintenance reclaims.","detail":"Quiet (idle, or orphaned with no datable write) but kept by the gate: a live policy can retire restore points in the repository, and each retirement leaves space that only maintenance reclaims. retainerPolicies names those policies (retainer-definition)."},
+          {"code":"retained-uncounted","kind":"active","summary":"As retained, but no storage scan has counted the snapshots, so how many restore points remain is not known.","detail":"A live policy can retire restore points in the repository (retained), and no storage scan has reported a snapshot count for it, so how many restore points remain is not known."},
+          {"code":"expiring","kind":"active","summary":"No live policy retires here, but a restore point using this repository has an expiry date, and K10 retires it with no policy run.","detail":"K10 retires an expired restore point with no policy run, so a count above 0 keeps the critical as activeReason expiring, and an unknown count keeps it too. The count is expiringRestorePoints; expiry-artifacts says which restore points count."},
+          {"code":"unverified","kind":"active","summary":"KDL could not establish whether anything retires restore points here, so the failure stays critical until that is known.","detail":"Quiet, and the gate could not establish either way: a RestorePointContents or ClusterRestorePoints list that could not be read, or a retainer that could not be determined. Anything unknown keeps the critical (unknown-keeps-critical)."},
+          {"code":"count-zero","kind":"quiet","summary":"A storage scan ending at least an hour after the last write counted no snapshots: nothing is left to retire.","detail":"One thing outranks a recent write: a zero snapshot count taken after it (countZeroAfterWrite, from a storage scan ending at least an hour after modifiedTime), because nothing is left to retire and the next export moves the write past the scan. Every restore point has retired (snapshotCount 0, counted after the last write - an earlier count can miss snapshots written since)."},
+          {"code":"no-restore-points","kind":"quiet","summary":"volumedata: the RestorePointContents list was read and none references the namespace, so nothing is left to retire.","detail":"For volumedata, no RestorePointContents referencing the namespace (restorePointRefs 0, read from a list that was readable and not empty) proves it directly and outranks an inferred retainer: the snapshot count is refreshed only by a successful scan, so on a failing repository it can be weeks old."},
+          {"code":"profile-unreachable","kind":"quiet","summary":"The profile is gone or points elsewhere (profileMismatch), so retirement cannot reach the repository.","detail":"Retirement cannot reach it (profile gone or profileMismatch)."},
+          {"code":"no-retainer","kind":"quiet","summary":"No live policy retires restore points here and none has an expiry date, so nothing retires them automatically.","detail":"No live policy retires restore points in it (retainer false: a deleted or paused policy retires nothing, since retirement is a phase of a policy run, and an on-demand policy has no retention) and none of its restore points has an expiry date (expiringRestorePoints 0). An unknown count keeps the critical (expiring)."},
+          {"code":"never-written","kind":"quiet","summary":"Never written to since creation, so nothing accumulates here. The finding is the export that wrote nothing.","detail":"A never-written repository is quiet (neverWritten: modifiedTime compared against creationTimestamp). Its first export has produced nothing, which is worth investigating."},
+          {"code":"dr-ownership-block","kind":"quiet","summary":"The Kasten DR ownership block is in place: K10 processes no repository, so every eligible failure is quiet.","detail":"The Kasten DR ownership block is in place (dr-ownership-block): K10 processes no repository, so every eligible failure is quiet (cluster-wide-cause). The block is tested before the maintenance flag."},
+          {"code":"maintenance-feature-off","kind":"quiet","summary":"Background maintenance is switched off in k10-features, so every eligible failure is quiet.","detail":"Background maintenance is switched off in k10-features (maintenance-feature-off): every eligible failure is quiet (cluster-wide-cause)."}
+        ],
+        idleStatusNote: "IDLE = K10 has parked the repository: five maintenance results scheduled since the last write, every task since succeeded, so the service stopped scheduling it until the next write (k10SchedulerState parked). Not a fault, and above STALE and OVERDUE because the lapsed schedule is what parking looks like. Stricter than the K10 rule: the newest procedure must not have failed. strandedSignal names what a parked repository still holds - pure-garbage (no snapshot left, blobs above the floor), mostly-garbage (stored above three times in use, the difference above the floor), index-garbage (the smaller of unused content and stored minus in use above the floor) - each bounded by physical bytes, because content can be marked unused after its blobs are deleted. strandedFloorBytes is 1 GB or a quarter of estateStoredBytes, whichever is smaller. A stranded IDLE (idleStranded) rolls up to PARTIAL; a plain one is not a finding.",
+        # k10SchedulerState values and the fields beside them, published once (replaces the prose schedulerNote). Every non-null k10SchedulerState resolves here.
+        schedulerStateRules: [
+          {"code":"first-match-wins","kind":"principle","summary":"k10SchedulerState is what the K10 repositories service is doing with the repository. The first matching state wins.","detail":"k10SchedulerState is what the K10 repositories service is doing with the repository, first match wins. The order is read-only, blocked, running, maintenance-off, scheduled, parked, dropped."},
+          {"code":"read-only","kind":"state","summary":"The repository is read-only (status.readOnly) and never processed here.","detail":"read-only: status.readOnly; never processed here."},
+          {"code":"blocked","kind":"state","summary":"The Kasten DR ownership block is in place: K10 processes no repository until the block is removed.","detail":"blocked: the Kasten DR ownership block is in place; K10 processes no repository until ConfigMap k10-dr-remove-to-get-ownership is removed."},
+          {"code":"running","kind":"state","summary":"An owner or repo-access pod is present for the repository, Pending included.","detail":"running: an owner or repo-access pod is present, Pending included; k10SchedulerPodType names it, and a scan pod is never full maintenance."},
+          {"code":"maintenance-off","kind":"state","summary":"Background maintenance is switched off in k10-features: scans still run, the service does not maintain.","detail":"maintenance-off: background maintenance is switched off in k10-features; below running because scans still run, above the next three because none of them describes a service that is not maintaining at all."},
+          {"code":"scheduled","kind":"state","summary":"The service holds a timer for the repository (status.details.nextProessTime).","detail":"scheduled: the service holds a timer: status.details.nextProessTime, misspelled in Kasten, published as nextProcessTime."},
+          {"code":"parked","kind":"state","summary":"No timer, and five maintenance results scheduled since the last write all succeeded: healthy by design.","detail":"parked: no timer, and the service idle rule holds - five maintenance results scheduled since the last write and every task since succeeded; healthy by design."},
+          {"code":"dropped","kind":"state","summary":"No timer and not parked, with the pod list readable: K10 is not scheduling the repository.","detail":"dropped: no timer, not parked, pod list readable."},
+          {"code":"undetermined","kind":"state","summary":"k10SchedulerState is null: the state could not be determined.","detail":"null: not determinable."},
+          {"code":"timer-overdue","kind":"principle","summary":"k10TimerOverdueSeconds is set only when a held timer is more than 300 seconds in the past with no pod.","detail":"k10TimerOverdueSeconds is set only when a held timer is more than 300 seconds in the past with no pod."},
+          {"code":"restart-wont-help","kind":"principle","summary":"k10RestartWontHelp is true when all ten retained process results failed at or after the last write; null otherwise.","detail":"k10RestartWontHelp is true when the ten retained process results are all failures started at or after the last write, so a crypto-svc restart skips the repository until it is next written to; null, never false, otherwise."},
+          {"code":"pod-fields","kind":"principle","summary":"ownerPodRunning excuses an overdue run; maintenanceRunning counts full-maintenance pods only.","detail":"ownerPodRunning (an owner pod of any kind running, upgrades included) is what excuses an overdue run; maintenanceRunning counts full-maintenance pods only."},
+          {"code":"row-sentences","kind":"principle","summary":"k10SchedulerNote, failureCauseNote and profileNote are row sentences; rowNotes collects them all and every output prints it.","detail":"k10SchedulerNote, failureCauseNote and profileNote are row sentences; rowNotes collects every sentence for the row, and every output prints it verbatim."}
+        ],
+        maintenanceTypeNote: "recentResults holds only runs Kopia exited 0 on: Kasten appends an entry only after kopia maintenance run --full exits 0. The newest entry is chosen by completedTime, not by position; the list was observed newest-first on a live Kasten 9.0.5 cluster, but nothing in the payload states it. The entries carry no full/quick discriminator, but they are spaced one per day against a configured full interval of 24h and a quick interval of 1h (maintenanceInfo.full.interval / .quick.interval), and quick runs would produce roughly 24x more entries than observed - so recentResults holds full runs. runsTotal exceeds the number of entries kept, so the list is truncated to the most recent.",
+        verdictNote: "verdictGloss, verdictDetail and verdictNotes are the best-practices line for this section: the gloss after the verdict, the detail in brackets, and one sentence per line beneath it. Written once, beside the verdict; the terminal and the HTML print them verbatim.",
+        labelNote: "statusLabel is the status every output prints for a repository, and statusLevel its colour: error, warn, info or ok. summary holds the section counts as every output prints them: the total, the status rows (every repository counted once) and the context rows (already counted by status), or a message when there is nothing to count. Written once; the terminal and the HTML print them verbatim.",
+        preconditionsNote: "k10MaintenancePreconditions holds the two settings above every repository decision. drOwnershipBlock: ConfigMap k10-dr-remove-to-get-ownership, placed by every Kasten DR restore; while it exists K10 processes no repository (k10SchedulerState blocked, the section BLOCKED_DR_OWNERSHIP) and policies keep running. backgroundMaintenanceFeature: the backgroundMaintenanceRun key of ConfigMap k10-features; its presence enables background maintenance whatever its value, its absence leaves storage scans only (the section DISABLED_BY_CONFIG). present is null when the read failed or, for k10-features, when the ConfigMap was not found; null is never read as absent. summary.preconditionNotes is what both outputs print about them."
+      },
+
+      retentionAnalysis: {
+        snapshotRetentionHigh: {
+          count: $highSnapCount,
+          items: $highSnapPolicies,
+          note: "Policies with at least one snapshot retention key > 7 (source storage I/O impact at high simultaneous snapshot counts)"
+        },
+        snapshotRetentionZero: {
+          count: $zeroSnapCount,
+          items: $zeroSnapPolicies,
+          note: "Policies with no/zero snapshot retention (no fast local recovery)"
+        },
+        exportWithoutExplicitRetention: {
+          count: $exportNoRetentionCount,
+          items: $exportNoRetentionPolicies,
+          note: "Export action inherits snapshot retention when no .retention is set on the export action"
+        }
+      },
+
+      collectionFlags: {
+        skipHelm: ($skipHelm == "true")
+      },
+
+      immutabilitySignal: ($immutability == "true"),
+      immutabilityDays: $immutabilityDays,
+      # Raw protection period of the profiles ("168h0m0s"), null when none: shown
+      # when immutabilityDays rounds to 0.
+      immutabilityProtectionPeriod: (if $immutabilityProtectionPeriod == "" then null else $immutabilityProtectionPeriod end),
+
+      policies: (
+        ($policies.items | map(
+          {
+            name: .metadata.name,
+            # #58: policies live in application namespaces too.
+            namespace: (.metadata.namespace // null),
+            frequency: .spec.frequency,
+            subFrequency: .spec.subFrequency,
+            actions: [.spec.actions[]?.action],
+            # scope: "virtualMachine" for policies using either VM selector key
+            # (virtualMachineRef, or virtualMachineNamespace new in Kasten 9.0).
+            scope: policy_scope,
+            selector: (
+              # Every form the policy carries is published, never one of them:
+              # Kasten ANDs matchNames, matchExpressions and matchLabels, so a
+              # policy can hold several at once, and dropping one reads as a
+              # wider selector than the real one. A Kasten 9.0 label-based VM
+              # policy carries matchExpressions (the namespace patterns) AND
+              # matchLabels (the VM labels); a name-restricted policy may carry
+              # matchNames next to matchExpressions. policy_target_ns applies
+              # the same three forms with AND.
+              ( {}
+                + (if .spec.selector.matchNames != null then {matchNames: .spec.selector.matchNames} else {} end)
+                + (if .spec.selector.matchExpressions != null then {matchExpressions: .spec.selector.matchExpressions} else {} end)
+                + (if (.spec.selector.matchLabels // {}) | length > 0
+                   then {matchLabels: .spec.selector.matchLabels} else {} end) ) as $selForms |
+              # "all" only for a genuinely empty selector (the catch-all
+              # policy_target_ns uses). A non-empty selector carrying none of
+              # the three known forms (an unknown key from a newer Kasten) is
+              # published as its real content with an explicit marker: "all"
+              # there would read as a catch-all protection, the dangerous
+              # direction, while the coverage already treats it as
+              # unresolvable.
+              if ($selForms | length) > 0 then $selForms
+              elif (.spec.selector == null) or (.spec.selector == {}) then "all"
+              else { unrecognised: true,
+                     keys: ((.spec.selector | if type == "object" then keys else [] end)) } end
+            ),
+            retention: (.spec.retention // {}),
+            # The snapshot retention the policy declares: the policy-level one,
+            # else the first action-level one; null when it declares none.
+            snapshotRetentionEffective: (
+              if (.spec.retention and (.spec.retention | length) > 0) then .spec.retention
+              elif ([.spec.actions[]? | select(.snapshotRetention and (.snapshotRetention | length) > 0)] | length) > 0 then
+                ([.spec.actions[]? | select(.snapshotRetention and (.snapshotRetention | length) > 0) | .snapshotRetention] | first)
+              else null end),
+            # Take the first export action retention, or null. Must NOT be a
+            # bare generator: (.spec.actions[] | select(...)) yields nothing
+            # for policies without an export action, which makes the whole
+            # object construction empty and silently drops those policies from
+            # `items` (count/items mismatch). Wrapping in [] + .[0] keeps one
+            # value (null when absent) and de-duplicates multi-export policies.
+            # Kept for backward compatibility; `exports` below is authoritative
+            # once a policy has more than one export action (Kasten 9.0).
+            exportRetention: ([.spec.actions[]? | select(.action == "export") | .retention] | .[0] // null),
+            # Full per-destination export view (#kasten-v9). Kasten 9.0
+            # additional export allows two export actions on one policy, each
+            # with its own profile, frequency and retention.
+            exports: [.spec.actions[]? | select(.action == "export") | {
+              profile: (.exportParameters.profile.name // null),
+              frequency: (.exportParameters.frequency // null),
+              retention: (.retention // null),
+              exportData: (.exportParameters.exportData.enabled // null),
+              # blockModeProfile = send volume snapshot data to a Veeam
+              # Backup & Replication repository while metadata goes to the
+              # profile above (VBR metadata support, Kasten 9.0).
+              blockModeProfile: (.exportParameters.blockModeProfile.name // null),
+              metadataOnly: (.exportParameters.exportData.enabled == false)
+            }],
+            presetRef: .spec.presetRef.name
+          # #51: covers every policy here, system DR/reports policies included
+          # (policyAnalysis.summary.pausedCount is the app-policies-only twin
+          # of this same field, used by coverage and redundant-pair checks).
+          } + paused_state($policyPausedSchemaStatus)
+        )) as $policyItemsOut |
+        {
+          count: ($policies.items | length),
+          appCount: $policiesAppCount,
+          systemCount: $policiesSystemCount,
+          withExport: $policiesWithExport,
+          withPresets: $policiesWithPresets,
+          # Kasten 9.0 additional export (Technical Preview): app policies with
+          # more than one export destination (#kasten-v9).
+          additionalExport: {
+            count: $multiExportCount,
+            items: $multiExportPolicies,
+            sameProfileTwice: $multiExportSameProfile
+          },
+          pausedCount: ([$policyItemsOut[] | select(.pausedState == "paused")] | length),
+          pausedSchemaStatus: $policyPausedSchemaStatus,
+          items: $policyItemsOut
+        }
+      ),
+
+      profiles: {
+        # count is the raw CR total and spans both families. locationCount /
+        # infraCount are the numbers that match the Kasten UI, which lists
+        # Location and Infrastructure profiles on separate pages (#profile-kind).
+        count: ($profiles.items | length),
+        locationCount: $profileLocationCount,
+        infraCount: $profileInfraCount,
+        undeterminedCount: $profileUndeterminedCount,
+        # immutableCount stays protectionPeriod-based for backward
+        # compatibility; immutableCountTotal adds hardened VBR repositories.
+        immutableCount: $immutableProfiles,
+        immutableCountTotal: $immutableProfilesTotal,
+        vbrCount: $vbrProfileCount,
+        vbrHardenedCount: $vbrHardenedCount,
+        veeamVaultCount: $veeamVaultProfileCount,
+        items: [
+          $profiles.items[] |
+          # Bounded deep scan: the live CRD nesting differs from the published
+          # schema (`locationSpec.type` vs `locationSpec.location.locationType`),
+          # so probe by field name rather than by fixed path.
+          ( [ .spec | .. | objects | (.objectStoreType? // empty) | select(. != null and . != "") ] | first ) as $storeType |
+          ( [ .spec | .. | objects | (.locationType? // empty)  | select(. != null and . != "") ] | first ) as $locType |
+          ( [ .spec | .. | objects | (.repoType? // empty)      | select(. != null and . != "") ] | first ) as $repoType |
+          ( [ .spec | .. | objects | (.repoName? // empty)      | select(. != null and . != "") ] | first ) as $repoName |
+          {
+            name: .metadata.name,
+            # "location" | "infrastructure" | "undetermined" (#profile-kind)
+            profileType: profile_kind,
+            backend: (
+              # Broadened detection (#43), refined in v2.2.0 (#kasten-v9): the
+              # SPECIFIC store type now wins over the generic location type.
+              # Previously `locationSpec.type` was tested first, so every object
+              # store reported the useless "ObjectStore" and the Veeam Vault
+              # backends (VeeamVaultAzure / VeeamVaultAWS) — the ones that
+              # actually carry immutability — were never named in the report.
+              # "Undetermined" (not "Unknown") signals "could not classify",
+              # not a collection failure.
+              if .spec.infrastoreBlobStore then "S3"
+              elif ($storeType // "") != "" then $storeType
+              elif ($locType // "") != "" then $locType
+              elif (.spec.locationSpec.type // "") != "" then .spec.locationSpec.type
+              elif (.spec.type // "") != "" then .spec.type
+              else "Undetermined"
+              end
+            ),
+            locationType: ($locType // .spec.locationSpec.type // null),
+            # VBR repository details (Kasten 9.0 can send metadata + snapshot
+            # data to a single Veeam repository). repoType conveys immutability
+            # (LinuxHardened, object lock); serverAddress is deliberately NOT
+            # collected to keep infrastructure addresses out of the report.
+            vbrRepoName: $repoName,
+            vbrRepoType: $repoType,
+            vbrImmutable: (($repoType // "") | test("hardened|objectlock|immutab"; "i")),
+            region: (
+              ( [ .spec | .. | objects | (.region? // empty) | select(. != null and . != "") ] | first ) // "N/A"
+            ),
+            endpoint: (
+              ( [ .spec | .. | objects | (.endpoint? // empty) | select(. != null and . != "") ] | first ) // "N/A"
+            ),
+            protectionPeriod: (
+              ( [ .spec | .. | objects | (.protectionPeriod? // empty) | select(. != null and . != "") ] | first )
+            )
+          }
+        ]
+      }
+    }
+KDL_REPORT_EOF
+} > "$REPORT_PROGRAM"
   jq -n \
     --arg kdlVersion "$KDL_VERSION" \
+    --argjson discoveryDuration "$DISCOVERY_ELAPSED" \
+    --arg immutabilityProtectionPeriod "$PROTECTION_PERIOD_RAW" \
+    --argjson policiesAppCount "$APP_POLICY_COUNT" \
+    --argjson policiesSystemCount "$SYSTEM_POLICY_COUNT" \
+    --arg catchallPolicies "$CATCHALL_POLICIES" \
+    --arg labelSelectorPolicies "$COMPLEX_SELECTOR_POLICIES" \
+    --slurpfile protectedNamespaces "$TEMP_DIR/protectedNamespaces.json" \
+    --argjson prometheusPodsRunning "${PROMETHEUS_RUNNING:-0}" \
+    --arg vmCrdExists "$VM_CRD_EXISTS" \
+    --argjson bpCatalog "$(printf '%s\n' "$BP_CATALOG_TABLE" | jq -Rcn '[inputs | select(length > 0) | split("|") | {key: .[0], severity: (.[1] | split(":")[0])} + (if (.[1] | startswith("value-dependent:")) then {baseSeverity: (.[1] | split(":")[1])} else {} end) + {label: .[2], doc: .[3]} + (if ((.[4] // "") != "") then {rule: .[4]} else {} end)]')" \
+    --arg schemaVersion "$KDL_SCHEMA_VERSION" \
+    --arg generatedAt "$GENERATED_AT" \
     --arg platform "$PLATFORM" \
     --arg version "$KASTEN_VERSION" \
     --arg kastenMajorMinor "${KASTEN_MAJOR_MINOR:-}" \
     --arg kdlKastenTestedMax "$KDL_KASTEN_TESTED_MAX" \
     --arg kastenNewerThanTested "$KASTEN_NEWER_THAN_TESTED" \
     --argjson rbacLimited "$RBAC_LIMITED_JSON" \
+    --argjson schemaDrift "$SCHEMA_DRIFT_JSON" \
     --slurpfile profilesArr "$TEMP_DIR/profiles_clean.json" \
     --slurpfile policiesArr "$TEMP_DIR/policies_clean.json" \
     --arg immutability "$IMMUTABILITY" \
@@ -10411,8 +13151,11 @@ if [ "$MODE" = "json" ]; then
     --arg kdrLocalSnapshot "$KDR_LOCAL_SNAPSHOT" \
     --arg kdrExportCatalog "$KDR_EXPORT_CATALOG" \
     --arg kdrQuickMode "$KDR_QUICK_MODE" \
-    --argjson presetCount "$PRESET_COUNT" \
+    --argjson presetCount "$PRESETS_COUNT_JSON" \
+    --arg presetsReason "$PRESETS_REASON" \
     --slurpfile presets "$TEMP_DIR/presets.json" \
+    --arg presetsStatus "$PRESETS_STATUS" \
+    --argjson presetsUnreadable "$PRESETS_UNREADABLE" \
     --argjson blueprintCount "$BLUEPRINT_COUNT" \
     --slurpfile blueprints "$TEMP_DIR/blueprints.json" \
     --argjson bindingCount "$BINDING_COUNT" \
@@ -10753,2828 +13496,1756 @@ if [ "$MODE" = "json" ]; then
     --argjson storageRepoPreconditions "$SR_PRECONDITIONS_JSON" \
     --argjson storageRepoQuietDrBlockCount "${STORAGE_REPO_QUIET_DR_BLOCK_COUNT:-0}" \
     --argjson storageRepoQuietFeatureOffCount "${STORAGE_REPO_QUIET_FEATURE_OFF_COUNT:-0}" \
-    "$JQ_SELECTOR_LIB$JQ_PROFILE_LIB"'
-    ( $immutableProfiles[0] ) as $immutableProfiles |
-    ( $restoreActionsRecent[0] ) as $restoreActionsRecent |
-    ( $snapshotData[0] ) as $snapshotData |
-    ( $licenseBlock[0] ) as $licenseBlock |
-    ( $policyLastRun[0] ) as $policyLastRun |
-    ( $policyRunPhaseStats[0] ) as $policyRunPhaseStats |
-    ( $unprotectedNs[0] ) as $unprotectedNs |
-    ( $unprotectedBreakdown[0] ) as $unprotectedBreakdown |
-    ( $protectionUnresolvedPolicies[0] // [] ) as $protectionUnresolvedPolicies |
-    ( $protectionNonStandard[0] // [] ) as $protectionNonStandard |
-    ( $nsInventory[0] ) as $nsInventory |
-    ( $k10ClusterRoles[0] ) as $k10ClusterRoles |
-    ( $k10ClusterRoleBindings[0] ) as $k10ClusterRoleBindings |
-    ( $k10Roles[0] ) as $k10Roles |
-    ( $k10RoleBindings[0] ) as $k10RoleBindings |
-    ( $k10RbacSubjects[0] ) as $k10RbacSubjects |
-    ( $effectiveRpo[0] ) as $effectiveRpo |
-    ( $policyAnalysis[0] ) as $policyAnalysis |
-    ( $profileTlsSkipped[0] ) as $profileTlsSkipped |
-    ( $k10Resources[0] ) as $k10Resources |
-    ( $k10Deployments[0] ) as $k10Deployments |
-    ( $orphanedRp[0] ) as $orphanedRp |
-    ( $residualSnapshots[0] ) as $residualSnapshots |
-    ( $residualExpiry[0] ) as $residualExpiry |
-    ( $vmDetails[0] ) as $vmDetails |
-    ( $vmPolicyDetails[0] ) as $vmPolicyDetails |
-    ( $vmRpConsistency[0] ) as $vmRpConsistency |
-    ( $unprotectedVmList[0] ) as $unprotectedVmList |
-    ( $multiExportPolicies[0] ) as $multiExportPolicies |
-    ( $multiExportSameProfile[0] ) as $multiExportSameProfile |
-    ( $excludedApps[0] ) as $excludedApps |
-    ( $policyExclusions[0] ) as $policyExclusions |
-    ( $failedActionsTop5[0] ) as $failedActionsTop5 |
-    ( $stuckActions[0] ) as $stuckActions |
-    ( $nsProtectionStatus[0] ) as $nsProtectionStatus |
-    ( $rpByNamespaceTop5[0] ) as $rpByNamespaceTop5 |
-    ( $profileValidation[0] ) as $profileValidation |
-    ( $scSummary[0] ) as $scSummary |
-    ( $vscSummary[0] ) as $vscSummary |
-    ( $csiDriversWithoutVsc[0] ) as $csiDriversWithoutVsc |
-    ( $inTreeProvisioners[0] ) as $inTreeProvisioners |
-    ( $unknownProvisioners[0] ) as $unknownProvisioners |
-    ( $provisionerClasses[0] ) as $provisionerClasses |
-    ( $importPolicies[0] ) as $importPolicies |
-    ( $policiesNoExportList[0] ) as $policiesNoExportList |
-    ( $highSnapPolicies[0] ) as $highSnapPolicies |
-    ( $zeroSnapPolicies[0] ) as $zeroSnapPolicies |
-    ( $exportNoRetentionPolicies[0] ) as $exportNoRetentionPolicies |
-    ( $k10InfraVolumes[0] // [] ) as $k10InfraVolumes |
-    ( $k10InfraVolumeFindings[0] // [] ) as $k10InfraVolumeFindings |
-    ( $k10InfraVolumesExcluded[0] // [] ) as $k10InfraVolumesExcluded |
-    ( $storageRepoMaintenance[0] // [] ) as $storageRepoMaintenance |
-    ( $presets[0] ) as $presets |
-    ( $blueprints[0] ) as $blueprints |
-    ( $bindings[0] ) as $bindings |
-    ( $transformsets[0] ) as $transformsets |
-    ($policiesArr[0] // {"items":[]}) as $policies |
-    ($profilesArr[0] // {"items":[]}) as $profiles |
-    {
-      kdlVersion: $kdlVersion,
-      platform: $platform,
-      kastenVersion: $version,
-      # Compatibility signal (#kasten-v9): highest Kasten release this KDL
-      # build was validated against, and whether the cluster is newer.
-      kastenCompatibility: {
-        detectedMajorMinor: (if $kastenMajorMinor == "" then null else $kastenMajorMinor end),
-        validatedUpTo: $kdlKastenTestedMax,
-        newerThanValidated: ($kastenNewerThanTested == "true")
-      },
-      rbacLimited: $rbacLimited,
+    -f "$REPORT_PROGRAM" > "$TEMP_DIR/kdl-report.json"
 
-      # #58: which policies this report could see. mode cluster = the
-      # cluster-wide list worked and the set is complete; per-namespace /
-      # k10-only = it was refused and `partial` says whether anything may be
-      # missing. Terminal and HTML read this same object.
-      policyCollection: $policyCollection,
+# A computation that fell back to an empty or zero value (a failed jq call) is published
+# as NOT_ASSESSED with a reason, never as a clean zero: every output reads these keys.
+# The status variables are set at the fallback sites (PA_STATUS, UNP_STATUS, PEX_STATUS,
+# NSP_STATUS, VMC_STATUS, BRK_STATUS) and default to OK.
+# The breakdown of the unprotected namespaces reads the policy exclusions: when they could
+# not be computed (PEX_STATUS), or when the breakdown itself failed (BRK_STATUS), the figures
+# derived from them (excludedByPolicy, deliberatelyExcluded, actionable, actionableNamespaces)
+# are null, not the zero and the "everything is actionable" the fallbacks computed.
+# shellcheck disable=SC2016  # jq program: $vars are jq variables
+if ! jq -c --arg pa "${PA_STATUS:-OK}" --arg unp "${UNP_STATUS:-OK}" --arg pex "${PEX_STATUS:-OK}" \
+     --arg nsp "${NSP_STATUS:-OK}" --arg vmc "${VMC_STATUS:-OK}" --arg brk "${BRK_STATUS:-OK}" '
+    def st($s): {status: $s, reason: (if $s == "OK" then null else "the computation failed with a jq error; the values published here are placeholders, not a measurement" end)};
+    .policyAnalysis += st($pa)
+    # Empty policies and redundant pairs are judged on the policies that were read. When the
+    # collection is partial and no application policy was read, "0 empty, 0 redundant" is the
+    # absence of data, not a verified absence (the namespace-protection section already says so).
+    | (if (.policyAnalysis.status == "OK") and (.policyCollection.partial == true) and ((.policies.appCount // 0) == 0)
+       then .policyAnalysis += {status: "NOT_ASSESSED", reason: "the policy collection is partial and no application policy was read, so empty policies and redundant pairs cannot be judged"}
+       else . end)
+    | .coverage.unprotectedNamespaces += st($unp)
+    | .k10Configuration.policyExclusions += st($pex)
+    | .namespaceProtectionStatus += st($nsp)
+    | .virtualization.protection += st($vmc)
+    | (if $brk != "OK" then "the breakdown of the unprotected namespaces could not be computed because of a jq error, so how many are excluded and how many are actionable is unknown"
+       elif $pex != "OK" then "the policy-level exclusions could not be computed, so how many unprotected namespaces they exclude and how many are actionable is unknown"
+       else null end) as $bdr
+    | .coverage.unprotectedBreakdown += (if $bdr == null then {status: "OK", reason: null}
+        else {status: "NOT_ASSESSED", reason: $bdr, excludedByPolicy: null, deliberatelyExcluded: null,
+              actionable: null, actionableNamespaces: null} end)' \
+     "$TEMP_DIR/kdl-report.json" > "$TEMP_DIR/kdl-report.status.json"; then
+  error "Could not record the status of the computations in the report (jq error)."
+  exit 1
+fi
+mv "$TEMP_DIR/kdl-report.status.json" "$TEMP_DIR/kdl-report.json"
 
-      license: $licenseBlock,
+##############################################################################
+# FINAL REPORT
+##############################################################################
+# One JSON, built above. --anonymize rewrites that JSON; the terminal text is
+# then rendered from it, so every value printed below is a value of the report.
+REPORT_JSON="$TEMP_DIR/kdl-report.json"
+if [ "$ANONYMIZE" = true ]; then
+  if ! anonymize_report "$TEMP_DIR/kdl-report.json" "$TEMP_DIR/kdl-anon.json"; then
+    error "Anonymization failed: no report was written (the raw report is never emitted)."
+    exit 1
+  fi
+  REPORT_JSON="$TEMP_DIR/kdl-anon.json"
+fi
 
-      health: {
-        pods: {
-          total: $pods,
-          running: $podsRunning,
-          ready: $podsReady
-        },
-        backups: {
-          totalActions: $totalActions,
-          finishedActions: $finishedActions,
-          completedActions: $completedActions,
-          failedActions: $failedActions,
-          backupActions: {
-            total: $backupActionsTotal,
-            completed: $backupActionsCompleted,
-            failed: $backupActionsFailed
-          },
-          exportActions: {
-            total: $exportActionsTotal,
-            completed: $exportActionsCompleted,
-            failed: $exportActionsFailed
-          },
-          restoreActions: {
-            total: $restoreActionsTotal,
-            completed: $restoreActionsCompleted,
-            failed: $restoreActionsFailed,
-            running: $restoreActionsRunning,
-            other: $restoreActionsOther,
-            recent: $restoreActionsRecent
-          },
-          restorePoints: $restorePoints,
-          successRate: $successRate,
-          successRateNote: "Covers Backup + Export finished actions only (Complete + Failed). Restore actions are reported separately under restoreActions and are excluded from this rate and from totalActions/completedActions/failedActions."
-        }
-      },
-
-      multiCluster: {
-        role: $mcRole,
-        clusterCount: (if $mcRole == "primary" then $mcClusterCount else null end),
-        primaryName: (if $mcRole == "secondary" and $mcPrimaryName != "" then $mcPrimaryName else null end),
-        clusterId: (if $mcRole == "secondary" and $mcClusterId != "" then $mcClusterId else null end)
-      },
-
-      disasterRecovery: {
-        enabled: $kdrEnabled,
-        status: $kdrStatus,
-        mode: $kdrMode,
-        frequency: $kdrFrequency,
-        profile: $kdrProfile,
-        # Three-state (true/false/null), not `// false`: the shell side hands
-        # these through as the literal strings "true"/"false"/"null" (#53),
-        # and a missing/unrecognised reading must reach the JSON as a real
-        # `null`, never as the string "null" or "" (see the quick-mode and
-        # KDR classification comments in the Disaster Recovery block above).
-        quickMode: (if $kdrQuickMode == "true" then true elif $kdrQuickMode == "false" then false else null end),
-        localCatalogSnapshot: (if $kdrLocalSnapshot == "true" then true elif $kdrLocalSnapshot == "false" then false else null end),
-        exportCatalogSnapshot: (if $kdrExportCatalog == "true" then true elif $kdrExportCatalog == "false" then false else null end),
-        lastRunState: $kdrLastRunState,
-        lastSuccessfulRun: (if $kdrLastSuccessfulRun == "" then null else $kdrLastSuccessfulRun end)
-      },
-
-      policyPresets: {
-        count: $presetCount,
-        items: $presets
-      },
-
-      kanister: {
-        blueprints: {
-          count: $blueprintCount,
-          items: $blueprints
-        },
-        bindings: {
-          count: $bindingCount,
-          items: $bindings
-        }
-      },
-
-      transformSets: {
-        count: $transformsetCount,
-        items: $transformsets
-      },
-
-      monitoring: {
-        prometheus: ($prometheusEnabled == "true"),
-        prometheusRemoteWrite: {
-          # null when the Prometheus config could not be read at all - that is
-          # not the same answer as "configured without remote_write".
-          enabled: (if $promRemoteWriteEnabled == "unknown" then null
-                    else ($promRemoteWriteEnabled == "true") end),
-          configSource: (if $promRemoteWriteSource == "" then null else $promRemoteWriteSource end)
-        }
-      },
-
-      virtualization: {
-        platform: $virtPlatform,
-        version: $virtVersion,
-        totalVMs: $totalVms,
-        vmsRunning: $vmsRunning,
-        vmsStopped: $vmsStopped,
-        vmPolicies: {
-          count: $vmPolicyCount,
-          byRefSelector: $vmPolicyRefCount,
-          byLabelSelector: $vmPolicyLabelCount,
-          items: $vmPolicyDetails
-        },
-        protection: {
-          protectedVMs: $protectedVmCount,
-          unprotectedVMs: $unprotectedVmCount,
-          explicitVmRefs: $protectedVmExplicit,
-          coveredByVmPolicies: $vmProtectedByVmPolicy,
-          coveredByNamespacePolicies: $vmCoveredByNsPolicy,
-          hasWildcardPatterns: ($vmHasWildcards == "true"),
-          unprotectedVmList: $unprotectedVmList,
-          note: $vmProtectionNote
-        },
-        vmRestorePoints: $vmRestorePoints,
-        vmRestorePointConsistency: $vmRpConsistency,
-        freezeConfiguration: {
-          timeout: $freezeTimeout,
-          vmsWithFreezeDisabled: $vmsFreezeDisabled
-        },
-        snapshotConcurrency: $vmSnapshotConcurrency,
-        vms: $vmDetails
-      },
-
-      coverage: {
-        policiesTargetingAllNamespaces: $allNs,
-        hasCatchallPolicy: ($hasCatchallPolicy == "true"),
-        unprotectedNamespaces: {
-          count: $unprotectedCount,
-          items: $unprotectedNs
-        },
-        unprotectedBreakdown: {
-          total: ($unprotectedBreakdown.total // $unprotectedCount),
-          excludedByHelm: ($unprotectedBreakdown.excludedByHelm // 0),
-          excludedByPolicy: ($unprotectedBreakdown.excludedByPolicy // 0),
-          deliberatelyExcluded: ($unprotectedBreakdown.deliberatelyExcluded // 0),
-          # Namespaces the selector analysis called unprotected that nonetheless
-          # have a completed backup or export. Each one is a selector-resolution
-          # miss, not a protection gap, and is excluded from actionable
-          # (#selector-evidence).
-          backedUpDespiteSelector: ($unprotectedBreakdown.backedUpDespiteSelector // 0),
-          backedUpDespiteSelectorNamespaces: ($unprotectedBreakdown.backedUpDespiteSelectorNamespaces // []),
-          actionable: ($unprotectedBreakdown.actionable // $unprotectedCount),
-          actionableNamespaces: ($unprotectedBreakdown.actionableNamespaces // $unprotectedNs)
-        },
-        # OK | NOT_ASSESSED. NOT_ASSESSED means the selector analysis could not
-        # be trusted on this cluster — an unimplemented selector operator, an
-        # empty namespace inventory, or a disagreement with the backup history
-        # of the cluster itself. The gap counts must not be read as verified.
-        protection: {
-          status: $protectionStatus,
-          # #58: true when NOT_ASSESSED is because policies outside the read
-          # set could be protecting the namespaces reported as gaps.
-          policySetPartial: $protectionPolicySetPartial,
-          unresolvedPolicyCount: $protectionUnresolvedCount,
-          unresolvedPolicies: $protectionUnresolvedPolicies,
-          # Selectors placing a wildcard where Kasten documents none
-          # (#glob-shape). Kasten documents "*" (all applications) and a
-          # trailing wildcard (prefix match); anything else has no defined
-          # meaning, so coverage for those policies is NOT_ASSESSED rather than
-          # guessed in either direction.
-          nonStandardPatternCount: $protectionNonStandardCount,
-          nonStandardPatterns: $protectionNonStandard
-        },
-        namespacesInventory: {
-          total: ($nsInventory | length),
-          system: [$nsInventory[] | select(.isSystem)] | length,
-          application: [$nsInventory[] | select(.isSystem | not)] | length,
-          items: $nsInventory
-        },
-        note: "Excludes system policies (DR, reporting) and system namespaces. unprotectedBreakdown.deliberatelyExcluded = unprotected namespaces matched by Helm excludedApps or a policy-level selector exception (see k10Configuration.excludedApps / k10Configuration.policyExclusions). backedUpDespiteSelector = reported unprotected by selector analysis yet demonstrably backed up, i.e. a selector-resolution miss rather than a gap. actionable = the remainder, and is 0 when every reported gap is explained. Read protection.status first: NOT_ASSESSED means these counts are not verified."
-      },
-
-      policyAnalysis: {
-        summary: $policyAnalysis.summary,
-        emptyPolicies: $policyAnalysis.empty,
-        unresolvablePolicies: $policyAnalysis.unresolvable,
-        policiesWithNonExistingReferences: $policyAnalysis.withNonExistingNs,
-        redundantPairs: $policyAnalysis.redundantPairs,
-        resolved: $policyAnalysis.resolved,
-        note: "Scope: app policies only (system DR/reports excluded). Empty = selector resolves to 0 existing namespaces. Redundant = pair of policies sharing >=1 namespace AND >=1 action. Pairs flagged involvesCatchall=true are by-design when a catch-all policy exists; genuine pairs are the actionable subset."
-      },
-
-      policyRunStats: {
-        lastRuns: $policyLastRun,
-        averageDuration: {
-          seconds: $avgDuration,
-          min: $minDuration,
-          max: $maxDuration,
-          sampleCount: $durationSampleCount,
-          scope: "app-policies",
-          systemExcludedCount: $runstatsSystemExcluded,
-          unknownAttributionCount: $runstatsUnknownAttribution,
-          scopedPolicyCount: $runstatsScopedPolicyCount,
-          note: ("App policies only (system DR/reports policies excluded), same scope as policyAnalysis and lastRuns above. " + ($runstatsScopedPolicyCount | tostring) + " app polic" + (if $runstatsScopedPolicyCount == 1 then "y" else "ies" end) + " in scope over the last 14 days. " + ($runstatsSystemExcluded | tostring) + " system-policy run(s) and " + ($runstatsUnknownAttribution | tostring) + " run(s) with an unresolved policy owner were excluded from this sample, not folded into it.")
-        },
-        phaseBreakdown: (
-          ($policyRunPhaseStats // {scope:"app-policies",window:"14 days",durationMethod:"envelope",systemExcludedCount:0,unknownAttributionCount:0,scopedPolicyCount:0,overall:{total:{count:0,avg:null,min:null,max:null},snapshot:{measuredCount:0,avg:null,min:null,max:null,unknownCount:0},export:{measuredCount:0,avg:null,min:null,max:null,unknownCount:0,notConfiguredCount:0}},byPolicy:[]})
-          | . + {
-              note: "Snapshot and export phase durations, same 14-day window and app-policy scope as averageDuration above. The export phase duration is the WALL-CLOCK ENVELOPE of a run export action set (latest end minus earliest start), not their sum -- a policy can carry more than one export action since Kasten 9.0 (additional export), and summing overlapping/parallel exports would let the reported export phase exceed the total duration of the run itself. snapshotSeconds/exportSeconds are only meaningful where the matching phase state is \"measured\": \"unknown\" means the phase action object could not be found in the window (evicted or otherwise unreadable), not a zero-duration measurement; \"not_configured\" (export only) means the current policy spec declares no export action at all. snapshotPhase plus exportPhase is NOT expected to equal the total duration of the run: queue time between phases belongs to neither and is not reported as a third phase."
-            }
-        ),
-        effectiveRpo: {
-          summary: {
-            totalPolicies: $rpoTotal,
-            withKnownFrequency: $rpoWithFreq,
-            withEnoughSamples: $rpoWithSamples,
-            inDrift: $rpoInDrift,
-            # #51: 0 samples reads very differently depending on this -- a
-            # paused policy earns no alarm, anything else is worth a look.
-            paused: $rpoPausedCount,
-            pausedSchemaStatus: $policyPausedSchemaStatus,
-            driftThreshold: "median > theoretical × 1.5",
-            window: "14 days",
-            note: "Median interval between consecutive successful (Complete) RunActions per policy. Custom cron expressions are reported with stats but no drift judgement. Paused policies stay in totalPolicies/items (see pausedState on each item) -- a policy with 0 samples because it is paused is a decision, not an incident."
-          },
-          items: $effectiveRpo
-        }
-      },
-
-      k10Resources: {
-        summary: {
-          totalPods: ($k10Resources.pods | length),
-          totalContainers: $k10ContainersTotal,
-          withLimits: $k10ContainersWithLimits,
-          withoutLimits: $k10ContainersWithoutLimits,
-          totalDeployments: $k10Deployments.total,
-          multiReplicaDeployments: ([$k10Deployments.deployments[]? | select(.replicas > 1)] | length)
-        },
-        deployments: $k10Deployments.deployments,
-        pods: $k10Resources.pods
-      },
-
-      catalog: {
-        pvcName: $catalogPvcName,
-        size: $catalogSize,
-        freeSpacePercent: (if $catalogFreePercent == "N/A" then null else ($catalogFreePercent | tonumber) end),
-        usedPercent: (if $catalogUsedPercent == "N/A" then null else ($catalogUsedPercent | tonumber) end)
-      },
-
-      orphanedRestorePoints: {
-        count: $orphanedRpCount,
-        items: $orphanedRp,
-        # OK | NOT_ASSESSED. NOT_ASSESSED means the computation failed (jq
-        # error) and count MUST NOT be read as a verified zero (#orphan-rp).
-        status: $orphanedRpStatus,
-        # RestorePoints with no spec.source.actionName: cannot be attributed to
-        # any policy, so neither orphaned nor confirmed-attached.
-        unattributable: $rpUnattributableCount,
-        # Imported RestorePoints, left out of the check: the policy of the
-        # source cluster retires them.
-        importedExcluded: $rpImportedCount,
-        # #58: RestorePoints naming a policy that may live in a namespace this
-        # run could not read: neither orphaned nor confirmed attached. status
-        # is PARTIAL when this is non-zero (a zero count is then not a clean
-        # verdict).
-        unverifiable: $rpUnverifiableCount,
-        # #67: ClusterRestorePoints are judged with the RestorePoints (items
-        # carry kind). false = their list could not be read: status is then
-        # PARTIAL at best, and a zero is not a clean verdict.
-        clusterRestorePointsRead: $crpRead,
-        clusterRestorePointsListed: $crpListed
-      },
-
-      # Local Kasten snapshots (RestorePointContents with NO exportProfile
-      # label) still present past thresholdDays. Exported restore points are
-      # out of scope: they sit in an export repository under its own retention.
-      residualSnapshots: {
-        thresholdDays: $residualThresholdDays,
-        # OK | NOT_ASSESSED. NOT_ASSESSED means the RestorePointContent list
-        # itself failed (RBAC, aggregated API) or the computation errored, and
-        # every count below MUST NOT be read as a verified zero.
-        status: $residualSnapStatus,
-        # RestorePointContents the cluster returned, exports included. The gap
-        # with localSnapshots is how many were exports or imports.
-        listed: $residualSnapListed,
-        # #67: ClusterRestorePoints listed, judged with the RestorePointContents
-        # (items carry kind). false = their list could not be read: the best
-        # practice is then NOT_ASSESSED unless a finding outranks it.
-        clusterRestorePointsRead: $crpRead,
-        clusterRestorePointsListed: $crpListed,
-        localSnapshots: $residualSnapLocal,
-        # Imported content left out of localSnapshots: it lives in the
-        # repository of the source cluster, which retires it.
-        imported: $residualSnapImported,
-        # Past the threshold. Not a finding on its own: a GFS policy
-        # legitimately retains monthly and yearly points.
-        beyondThreshold: $residualSnapCount,
-        # The actionable subset, and what the best practice keys on: nothing
-        # alive retains these.
-        unretained: $residualSnapUnretained,
-        breakdown: {
-          onDemand: $residualSnapOnDemand,
-          policyDeleted: $residualSnapPolicyDeleted,
-          unbound: $residualSnapUnbound,
-          # Ranked at or past everything the declared snapshot
-          # retention could hold, while newer points exist for the same
-          # application: nothing retains these.
-          policyOverRetention: $residualSnapOverRetention,
-          # Manual runs (isRunNow), judged on their expiresAt label and never
-          # ranked against the policy retention: no expiry = nothing retires
-          # them; expired = past the label by more than the grace.
-          manualNoExpiry: $residualSnapManualNoExpiry,
-          manualExpired: $residualSnapManualExpired,
-          # Context, not findings: a manual run still inside its expiry window
-          # (retired by Kasten at the date), and Kasten own DR snapshots.
-          manualExpires: $residualSnapManualExpires,
-          k10Dr: $residualSnapK10Dr,
-          # expiresAt present but unparsable: unknown, which gates the verdict
-          # to not-assessed rather than passing.
-          manualExpiryUnknown: $residualSnapManualUnknown,
-          policyRetained: $residualSnapRetained,
-          # Carry a policy name that could NOT be checked, because the policy
-          # list came back empty or unreadable. Never reported as deleted.
-          policyUnverifiable: $residualSnapUnverifiable,
-          # Live policy that declares no snapshot retention at all: the window
-          # is unknown, so these are neither a finding nor a pass.
-          policyRetentionUnknown: $residualSnapRetentionUnknown
-        },
-        # Local snapshots whose reference timestamp is absent or unparsable (a
-        # numeric UTC offset is deliberately left unparsed rather than
-        # converted by hand): age unknown, so they are counted neither inside
-        # nor outside the threshold.
-        unknownAge: $residualSnapUnknownAge,
-        # The oldest snapshot among the findings, in whole days, or null when
-        # there are none. Not the oldest past the threshold: that one can be a
-        # legitimately retained GFS point and read as a finding.
-        oldestUnretainedDays: (if $residualSnapOldestUnret < 0 then null else $residualSnapOldestUnret end),
-        # Sum of the status.physicalSizeBytes that ARE numeric, with the rest
-        # counted in sizeUnknownCount rather than folded in as zero. Never a
-        # promise of reclaimable space: what the storage layer reports back
-        # varies by CSI driver.
-        physicalSizeBytes: $residualSnapBytes,
-        sizeUnknownCount: $residualSnapSizeUnknown,
-        # Capped at the 25 most actionable (unretained first, then oldest); the
-        # counters above stay exact.
-        items: $residualSnapshots,
-        # Expiry overview over ALL non-imported RestorePointContents, local and
-        # exported (issue #63). Information, not a finding: exports with no
-        # expiration are not residual snapshots (they sit in the export
-        # repository) and never move the residualSnapshots best practice.
-        # Label semantics verified on Kasten 9.0.x only.
-        expiry: $residualExpiry
-      },
-
-      dataUsage: {
-        totalPvcs: $totalPvcs,
-        totalCapacityGi: ($totalCapacity | tonumber? // 0),
-        snapshotDataGi: $snapshotData,
-        exportStorage: {
-          display: $exportStorage,
-          physicalBytes: $exportStorageBytes,
-          logicalBytes: $exportLogicalBytes,
-          dataSource: $exportDataSource
-        },
-        deduplication: {
-          ratio: $dedupRatio,
-          display: $dedupDisplay
-        }
-      },
-
-      k10Configuration: {
-        source: $helmValuesSource,
-        security: {
-          authentication: {
-            method: $authMethod,
-            details: (if $authDetails != "" then $authDetails else null end)
-          },
-          encryption: {
-            provider: $encryptionProvider,
-            details: (if $encryptionDetails != "" then $encryptionDetails else null end)
-          },
-          fipsMode: ($fipsEnabled == "true"),
-          networkPolicies: ($netpolEnabled == "true"),
-          auditLogging: {
-            enabled: ($auditEnabled == "true"),
-            targets: (if $auditTargets != "" then $auditTargets else null end)
-          },
-          customCaCertificate: (if $customCa != "" then $customCa else null end),
-          securityContext: {
-            runAsUser: $scRunAsUser,
-            fsGroup: $scFsGroup
-          },
-          scc: ($sccCreated == "true"),
-          vap: ($vapEnabled == "true")
-        },
-        dashboardAccess: {
-          method: $dashboardAccess,
-          host: (if $dashboardHost != "" then $dashboardHost else null end)
-        },
-        concurrencyLimiters: {
-          csiSnapshotsPerCluster: $limCsiSnap,
-          snapshotExportsPerCluster: $limExports,
-          snapshotExportsPerAction: $limExportsAct,
-          volumeRestoresPerCluster: $limRestores,
-          volumeRestoresPerAction: $limRestoresAct,
-          vmSnapshotsPerCluster: $limVmSnap,
-          genericVolumeBackupsPerCluster: $limGvb,
-          executorReplicas: $limExecReplicas,
-          executorThreads: $limExecThreads,
-          workloadSnapshotsPerAction: $limWlSnap,
-          workloadRestoresPerAction: $limWlRestore,
-          volumeRetiresPerCluster: $limVolRetires
-        },
-        timeouts: {
-          blueprintBackup: $toBpBackup,
-          blueprintRestore: $toBpRestore,
-          blueprintHooks: $toBpHooks,
-          blueprintDelete: $toBpDelete,
-          workerPodReady: $toWorker,
-          jobWait: $toJob,
-          csiSnapshotCreation: $toCsiSnapCreate,
-          csiSnapshotReady: $toCsiSnapReady
-        },
-        datastore: {
-          parallelUploads: $dsUploads,
-          parallelDownloads: $dsDownloads,
-          parallelBlockUploads: $dsBlkUploads,
-          parallelBlockDownloads: $dsBlkDownloads,
-          contentCacheSizeMB: (if $dsContentCache == "" then null else $dsContentCache end),
-          metadataCacheSizeMB: (if $dsMetadataCache == "" then null else $dsMetadataCache end)
-        },
-        persistence: {
-          defaultSize: $persistSize,
-          catalogSize: $persistCatalog,
-          jobsSize: $persistJobs,
-          loggingSize: $persistLogging,
-          meteringSize: $persistMetering,
-          storageClass: (if $persistSc != "" then $persistSc else null end)
-        },
-        excludedApps: {
-          count: $excludedAppsCount,
-          items: $excludedApps
-        },
-        policyExclusions: {
-          count: $policyExclusionsCount,
-          byPolicy: $policyExclusions
-        },
-        features: {
-          gvbSidecarInjection: ($gvbSidecar == "true")
-        },
-        garbageCollector: {
-          keepMaxActions: $gcKeepMax,
-          daemonPeriod: $gcPeriod
-        },
-        logLevel: $logLevelSetting,
-        clusterName: (if $clusterNameSetting != "" then $clusterNameSetting else null end),
-        nonDefaultSettings: {
-          count: $nonDefaultCount,
-          items: (if $nonDefaultItems != "" then $nonDefaultItems else null end)
-        }
-      },
-
-      k10Rbac: {
-        accessibility: {
-          fullyAccessible: ($rbacFullyAccessible == "true"),
-          clusterRoles: ($clusterRolesAccessible == "true"),
-          clusterRoleBindings: ($crbAccessible == "true"),
-          roles: ($rolesAccessible == "true"),
-          roleBindings: ($rbAccessible == "true"),
-          note: "ClusterRoleBindings cluster-wide read is not in K10 standard ClusterRole. If false, re-run with a kubeconfig holding cluster-wide RBAC view permissions."
-        },
-        clusterRoles: {
-          count: ($k10ClusterRoles | length),
-          items: $k10ClusterRoles
-        },
-        clusterRoleBindings: {
-          count: ($k10ClusterRoleBindings | length),
-          items: $k10ClusterRoleBindings
-        },
-        roles: {
-          count: ($k10Roles | length),
-          items: $k10Roles
-        },
-        roleBindings: {
-          count: ($k10RoleBindings | length),
-          items: $k10RoleBindings
-        },
-        subjects: {
-          total: $rbacSubjectsTotal,
-          users: $rbacUsers,
-          groups: $rbacGroups,
-          serviceAccounts: $rbacSAs,
-          items: $k10RbacSubjects
-        }
-      },
-
-      ransomwareReadiness: {
-        grade: $ransomGrade,
-        score: $ransomTotal,
-        maxScore: $ransomMaxTotal,
-        scoreIsLowerBound: ($ransomExportAssessed | not),
-        biggestGap: (if $ransomBiggestGap != "" then {pillar: $ransomBiggestGap, pointsLost: $ransomBiggestGapPoints} else null end),
-        pillars: {
-          immutability:     {score: $ransomImmut,   max: $ransomImmutMax,   evidence: ($immutability == "true" and $immutableProfiles > 0)},
-          # assessed:false = the policy set was partial and no exporting policy
-          # was visible: score 0 here means "not seen", not "absent" (#58).
-          offClusterExport: {score: $ransomExport,  max: $ransomExportMax,  evidence: ($policiesWithActiveExport > 0), assessed: $ransomExportAssessed},
-          authentication:   {score: $ransomAuth,    max: $ransomAuthMax,    evidence: ($authMethod != "none" and $authMethod != "")},
-          disasterRecovery: {score: $ransomDr,      max: $ransomDrMax,      evidence: ($kdrStatus == "ENABLED")},
-          auditLogging:     {score: $ransomAudit,   max: $ransomAuditMax,   evidence: ($auditEnabled == "true")},
-          kmsEncryption:    {score: $ransomKms,     max: $ransomKmsMax,     evidence: ($encryptionProvider != "none" and $encryptionProvider != "")},
-          networkPolicies:  {score: $ransomNetpol, max: $ransomNetpolMax, evidence: ($netpolEnabled == "true")},
-          tlsVerification:  {score: $ransomTls,    max: $ransomTlsMax,    evidence: ($profileTlsSkippedCount == 0), profilesSkippingTls: $profileTlsSkipped}
-        },
-        gradeThresholds: {
-          A: ">=85",
-          B: "70-84",
-          C: "55-69",
-          D: "40-54",
-          F: "<40"
-        },
-        note: "Synthesis of 8 security pillars. Score and grade are intended for executive/CISO communication. Pillar weighting validated empirically; review against your org threat model."
-      },
-
-      bestPractices: {
-        disasterRecovery: $bpDr,
-        immutability: $bpImmutability,
-        policyPresets: $bpPresets,
-        monitoring: $bpMonitoring,
-        resourceLimits: $bpResources,
-        namespaceProtection: $bpCoverage,
-        vmProtection: $bpVmProtection,
-        vmSnapshotConsistency: $bpVmConsistency,
-        authentication: $bpAuth,
-        encryption: $bpEncryption,
-        auditLogging: $bpAudit,
-        snapshotRetentionHigh: $bpSnapRetentionHigh,
-        snapshotRetentionZero: $bpSnapRetentionZero,
-        exportRetentionExplicit: $bpExportRetention,
-        clusterScopedResources: $bpClusterScoped,
-        policiesWithoutExport: $bpNoExport,
-        k10InfraVolumeAccessMode: $bpK10PvcAccess,
-        storageRepositoryMaintenance: $bpStorageRepo,
-        residualSnapshots: $bpResidualSnapshots
-      },
-
-      cluster: {
-        kubernetesVersion: $k8sServerVersion,
-        distribution: $k8sDistribution
-      },
-
-      failedActionsTop5: {
-        # OK | NOT_ASSESSED. NOT_ASSESSED: the list could not be built (or came
-        # back empty beside a non-zero total), so count 0 is NOT "no failures".
-        status: $failedActionsStatus,
-        count: $failedActionsTop5Count,
-        total: $failedActionsTotal,
-        items: $failedActionsTop5
-      },
-
-      stuckActions: {
-        thresholdHours: $stuckHoursThreshold,
-        count: $stuckActionsCount,
-        items: $stuckActions
-      },
-
-      namespaceProtectionStatus: {
-        thresholdDays: $staleDaysThreshold,
-        total: $nsProtectionTotal,
-        stale: $nsStaleCount,
-        neverBackedUp: $nsNeverBackedUp,
-        items: $nsProtectionStatus,
-        note: "Stale = last successful backup older than thresholdDays"
-      },
-
-      restorePointsByNamespace: {
-        top5: $rpByNamespaceTop5
-      },
-
-      profileValidation: {
-        failedCount: $profileFailedCount,
-        items: $profileValidation
-      },
-
-      reportsPolicy: {
-        exists: ($reportsPolicyExists == "true"),
-        frequency: $reportsPolicyFrequency,
-        lastRun: {
-          state: $reportsPolicyLastState,
-          timestamp: $reportsPolicyLastTs
-        },
-        reportActionsCount: $reportActionsCount,
-        note: "k10-system-reports-policy is required for Export Storage / Dedup metrics"
-      },
-
-      storageClasses: {
-        rbacAccessible: ($scRbacOk == "true"),
-        count: $scCount,
-        defaultCount: $scDefaultCount,
-        items: $scSummary
-      },
-
-      volumeSnapshotClasses: {
-        rbacAccessible: ($vscRbacOk == "true"),
-        count: $vscCount,
-        defaultCount: $vscDefaultCount,
-        items: $vscSummary,
-        csiDriversWithoutVsc: {
-          count: $csiDriversWithoutVscCount,
-          drivers: $csiDriversWithoutVsc
-        },
-        # Provisioner classification (#csi-detect). classificationSource tells
-        # whether the CSI verdict came from the authoritative CSIDriver API or
-        # from the name-based fallback.
-        provisionerClassification: {
-          classificationSource: (if ($csiDriverRbacOk == "true") then "csidriver-api" else "name-heuristic" end),
-          items: $provisionerClasses,
-          # Legacy kubernetes.io/* provisioners: CSI snapshots do not apply, so
-          # Kasten falls back to generic volume backup for these volumes.
-          inTree: {
-            count: $inTreeProvisionerCount,
-            provisioners: $inTreeProvisioners
-          },
-          # Neither CSI nor in-tree: requires manual verification.
-          unrecognised: {
-            count: $unknownProvisionerCount,
-            provisioners: $unknownProvisioners
-          }
-        }
-      },
-
-      importPolicies: {
-        count: $importPolicyCount,
-        items: $importPolicies
-      },
-
-      policiesWithoutExport: {
-        count: $policiesNoExportCount,
-        items: $policiesNoExportList
-      },
-
-      k10InfraVolumes: {
-        namespace: $k10Namespace,
-        source: $k10PvcSource,
-        scope: $k10PvcScope,
-        total: $k10PvcTotal,
-        readWriteManyCount: $k10PvcRwxCount,
-        sharedFilesystemCount: $k10PvcSharedFsCount,
-        storageClassUnresolvedCount: $k10PvcUnknownScCount,
-        backendUnrecognisedCount: $k10PvcUnknownBackendCount,
-        items: $k10InfraVolumes,
-        findings: $k10InfraVolumeFindings,
-        excludedCount: $k10PvcExcludedCount,
-        excluded: $k10InfraVolumesExcluded,
-        note: "Scoped to the PVCs the Kasten Helm chart creates for the K10 services (catalog, jobs, logging, metering, prometheus). Each is mounted by a single pod, so ReadWriteOnce on a block-backed StorageClass is recommended; ReadWriteMany and shared-filesystem backends add locking/permission overhead with no benefit, and have caused stale advisory locks on the catalog database across upgrades. PVCs referenced by a profile (FileStore export targets, which are shared on purpose) and any other PVC in the namespace are listed under excluded and are never flagged.",
-        scopeNote: "scope=helm-release: identified by Helm ownership of the K10 release. scope=known-name: Helm labels were absent (operator install or stripped labels) and the canonical K10 PVC name list carried the scoping, which is weaker - verify the list against this deployment."
-      },
-
-      storageRepositories: {
-        listed: $storageRepoListed,
-        total: $storageRepoCount,
-        staleCount: $storageRepoStaleCount,
-        failingCount: $storageRepoFailingCount,
-        failingStaleCount: $storageRepoFailingStaleCount,
-        overdueCount: $storageRepoOverdueCount,
-        okCount: $storageRepoOkCount,
-        idleCount: $storageRepoIdleCount,
-        idleStrandedCount: $storageRepoIdleStrandedCount,
-        strandedFloorBytes: $storageRepoStrandedFloor,
-        estateStoredBytes: $storageRepoEstateBytes,
-        neverRanCount: $storageRepoNeverRanCount,
-        # The split, published rather than left for each renderer to derive.
-        # The terminal had it and the HTML did not, so the same repository was
-        # an [INFO] "not due" in one output and a red "Never Ran" in the other
-        # -- and the HTML could not have done better, because only the total
-        # reached it. neverRanCount stays the sum so the status tally still
-        # reconciles.
-        neverRanDueCount: $storageRepoNeverRanDueCount,
-        # The never-ran subset of activeFailingCount, so the advice after a
-        # FAILING verdict compares like with like.
-        activeNeverRanCount: $storageRepoActiveNeverRanCount,
-        neverRanNotDueCount: $storageRepoNeverRanNotDueCount,
-        disabledCount: $storageRepoDisabledCount,
-        ageUnknownCount: $storageRepoUnknownCount,
-        inactiveCount: $storageRepoInactiveCount,
-        unusedCount: $storageRepoUnusedCount,
-        unusedReadOnlyCount: $storageRepoUnusedReadOnlyCount,
-        activeFailingCount: $storageRepoActiveFailingCount,
-        # The quietened failures and why. Published rather than left for a
-        # renderer to re-derive from items: the HTML did re-derive it, with a
-        # looser predicate, and told the reader "each of them is idle" about a
-        # set three times larger than the one the downgrade was computed over.
-        quietFailingCount: $storageRepoQuietFailingCount,
-        # The partition of activeFailingCount, by reason, and it sums to it by
-        # construction: activeWrittenCount + activeRetainedCount +
-        # activeRetainedUncountedCount + activeUnverifiedCount +
-        # activeExpiringCount.
-        # activeWrittenCount: written inside the threshold, or last write
-        # undated (the remainder, counted, never derived by a renderer).
-        # activeRetainedCount: quiet repositories kept critical because a live
-        # policy can retire restore points in them, snapshot count known.
-        # activeRetainedUncountedCount: the same, but no storage scan has
-        # reported a snapshot count; the verdict folds it into the retained
-        # clause, the row says the count is unknown.
-        # activeUnverifiedCount: quiet ones the gate could not settle.
-        # activeExpiringCount: quiet ones with no live policy, kept critical
-        # because restore points in them have an expiry date (#64).
-        activeWrittenCount: $storageRepoActiveWrittenCount,
-        activeRetainedCount: $storageRepoActiveRetainedCount,
-        activeRetainedUncountedCount: $storageRepoActiveRetainedUncountedCount,
-        activeUnverifiedCount: $storageRepoActiveUnverifiedCount,
-        activeExpiringCount: $storageRepoActiveExpiringCount,
-        # #69: local restore points with an expiry date whose /details
-        # artifacts were requested, and how many answered. An unread one is
-        # matched by its policy backup profile, as before.
-        expiryArtifactsRequested: $srRpcArtRequested,
-        expiryArtifactsRead: $srRpcArtRead,
-        quietCountZeroCount: $storageRepoQuietCountZeroCount,
-        quietProfileUnreachableCount: $storageRepoQuietUnreachableCount,
-        quietNoRetainerCount: $storageRepoQuietNoRetainerCount,
-        quietNoRestorePointsCount: $storageRepoQuietNoRestorePointsCount,
-        # Whether every listed repository was read AND answered. The
-        # reassuring sentences are claims about the whole estate and must not
-        # be made when part of it was not seen.
-        fullyAssessed: $storageRepoFullyAssessed,
-        quietFailingNeverWrittenCount: $storageRepoQuietNeverWrittenCount,
-        quietFailingIdleCount: $storageRepoQuietIdleCount,
-        quietFailingOrphanCount: $storageRepoQuietOrphanCount,
-        orphanedCount: $storageRepoOrphanedCount,
-        orphanedOwnerDeletedCount: $storageRepoOrphanedOwnerDeletedCount,
-        orphanedStoppedExportingCount: $storageRepoOrphanedStoppedCount,
-        orphanedNamespaceDeletedCount: $storageRepoOrphanedNsDeletedCount,
-        orphanedNamespaceRecreatedCount: $storageRepoOrphanedNsRecreatedCount,
-        profileMismatchCount: $storageRepoProfileMismatchCount,
-        readOnlyCount: $storageRepoReadOnlyCount,
-        maintenanceThresholdDays: 7,
-        inactiveThresholdDays: $storageRepoInactiveThresholdDays,
-        # The best-practices line, written once beside the verdict and printed
-        # verbatim by the terminal and the HTML (verdictNote).
-        verdictGloss: $storageRepoVerdictGloss,
-        verdictDetail: $storageRepoVerdictDetail,
-        verdictNotes: ($storageRepoVerdictNotes | split("\n") | map(select(. != ""))),
-        summary: $storageRepoSummary,
-        # The two cluster-wide preconditions above every row (preconditionsNote).
-        k10MaintenancePreconditions: $storageRepoPreconditions,
-        quietDrOwnershipBlockCount: $storageRepoQuietDrBlockCount,
-        quietMaintenanceFeatureOffCount: $storageRepoQuietFeatureOffCount,
-        items: $storageRepoMaintenance,
-        note: "Kopia repositories used for exports and imports. Maintenance should run regularly to keep the repository compact and avoid performance degradation. Status is derived from evidence that a run SUCCEEDED, not from the newest recorded timestamp: a failed run records nothing, so the previous success keeps its timestamp and reads as fresh. FAILING_STALE means the last run failed and none has succeeded within the threshold; FAILING means it failed but a success is still recent; STALE means the last success is older than the threshold; OVERDUE means a whole cycle passed with no maintenance running and nothing recorded (a storage scan does not count); NEVER_RAN means readable history with no run in it; UNKNOWN means the outcome could not be established: neither the procedure record nor the task history answered, or a success cannot be dated, or the repository is past due and the pod list could not be read so whether a run is in flight is unknown - that last case DOES have a recent success behind it. None of them is the same as healthy.",
-        profileMismatchNote: "profileMismatch = the profile named by the repository label still exists, but its current locationSpec no longer points where the repository sits: a different objectStore bucket, or a FileStore path outside the current prefix. Compared against ITS OWN profile, deliberately, not against every profile: a repository is reached only through the profile it refers to, so another profile pointing at the same bucket does not make it reachable. It will not be processed and maintenance on it can never succeed again. Measured on a 162-repository cluster: 5 mismatched, all FAILING_STALE, no healthy repository mismatched. Confirmed on FileStore separately: 3 of 5 repositories sat outside their profile current path prefix, all three FAILING_STALE and all three reporting a failure to fetch the profile and the location, while the two inside the prefix reported none. It feeds the severity gate for a quiet failure only: retirement cannot reach a repository whose profile points elsewhere, which is one of the proofs that nothing more accumulates there. It does not set orphaned, never quietens a repository written to recently, and the row prints the profile remedy (profileNote). Whether the old bucket or share still exists is NOT checked, so this is not authority to delete: confirm nothing in it is needed, or open a support case. The FileStore path is read for the comparison and never published, because it carries the K10 cluster UUID.",
-        inactivityNote: "inactive = no data written for longer than inactiveThresholdDays, from status.details.modifiedTime, which neither maintenance nor a storage scan advances. Inactivity NEVER changes a repository status or a count. It only makes a failure a candidate for a warning instead of a critical, and severityGateNote says when the downgrade is made. A failing repository is quiet for one of FOUR reasons - idle past the threshold, never written to at all, ONLY where the last write date is unknown - orphaned, or, however recent the write, every restore point retired since it (countZeroAfterWrite). orphaned = the owner is gone: the profile was deleted; for metadata and dr, the labelled policy was deleted or no longer exports or backs up to the profile; for volumedata, the namespace the repository was created for was deleted, or deleted and recreated with the same name (compared by UID). The policy label of a volumedata repository names only its first writer, and other policies can share the repository, so policyMissing alone does not make it orphaned, and orphaned is null while the namespace state is not known. orphanReason names which, and orphanedOwnerDeletedCount, orphanedStoppedExportingCount, orphanedNamespaceDeletedCount and orphanedNamespaceRecreatedCount split orphanedCount by it. A known write date always wins over a lost owner: a repository written to yesterday is never quietened by one. Idle and orphaned are typically cleanup after a profile migration; never-written is not, because its first export has produced nothing and that is worth investigating. No repository is ever deleted or acted on by this tool, and none of these is authority to delete one. A repository whose last write cannot be dated counts as active, so an unknown ON ITS OWN never downgrades a finding - it takes a lost owner alongside it, which is the third reason above. unusedCount counts repositories that have NEVER BEEN WRITTEN TO - neverWritten, which compares modifiedTime against creationTimestamp. It used to count storageUsage present-and-empty, which only means no storage scan has measured the repository: the scan populates that field, so an unprocessed repository reads empty whatever it holds, and on a 547-repository estate 191 of the 364 reading empty had been written to. repositoryEmpty still reports the scan-derived value and is null for a read-only repository, which Kasten never scans at all.",
-        readNote: "listed = repositories the cluster returned; total = those whose /details subresource could be read. When total is lower than listed the difference was not assessed (RBAC on storagerepositories/details, or an older Kasten). The best practice then reports NOT_ASSESSED - UNLESS a verdict from the repositories that WERE read outranks it - any of FAILING, FAILING_INACTIVE or PARTIAL - in which case that verdict stands and the unread count is printed beside it. Ordering it that way is deliberate: one unreadable repository must not hide repositories that are definitively failing, and a partial read must never render as clean.",
-        durationNote: "lastRunDurationSeconds is the inner MaintenanceRun command window (endTime - startTime of one record, so immune to clock skew between writers); lastRunSpanSeconds is the first task start to the last task end of the newest observed run. BOTH exclude time spent queued, and the renderers prefer the first and fall back to the second, because the procedure record the first comes from is evicted within hours on a busy repository. lastFullMaintenanceDurationSeconds is the legacy completedTime - scheduledTime figure: it ABSORBS queue time, overstated by 4-5x on measured clusters, and goes negative on a hand-triggered run. It is retained for continuity and is not what the reports show.",
-        redactionNote: "procedureError and lastRunError are cluster-supplied text, published verbatim except that scheme://host, UUIDs and IPv4 addresses are masked and the string is truncated at 300 characters. Collected FIELDS carry names only - an object-store bucket or a FileStore claim - never an endpoint, region or path, because a repository path is k10/<cluster-uuid>/... .",
-        severityGateNote: "An eligible failure (FAILING_STALE, or NEVER_RAN once due) is active - the section critical - while unreclaimed space can still grow: written inside inactiveThresholdDays, a last write that cannot be dated with no owner known to be gone, or quiet but kept by the gate. One thing outranks a recent write: a zero snapshot count taken after it (countZeroAfterWrite, from a storage scan ending at least an hour after modifiedTime), because nothing is left to retire and the next export moves the write past the scan. A quiet one (idle, or orphaned with no datable write) drops to a warning only when the record proves nothing more accumulates: every restore point has retired (snapshotCount 0, counted after the last write - an earlier count can miss snapshots written since), retirement cannot reach it (profile gone or profileMismatch), or no live policy retires restore points in it (retainer false: a deleted or paused policy retires nothing, since retirement is a phase of a policy run, and an on-demand policy has no retention) and none of its restore points has an expiry date (expiringRestorePoints 0: K10 retires an expired restore point with no policy run, so a count above 0 keeps the critical as activeReason expiring, and an unknown count keeps it too; a local restore point counts where a Kanister artifact on its /details names the profile, a CSI snapshot or resource spec alone writes to no repository, any other artifact counts, and an unread /details falls back to the backup profile of its policy - expiryArtifactsRequested and expiryArtifactsRead). For volumedata, no RestorePointContents referencing the namespace (restorePointRefs 0, read from a list that was readable and not empty) proves it directly and outranks an inferred retainer: the snapshot count is refreshed only by a successful scan, so on a failing repository it can be weeks old. A never-written repository is quiet, and so is every eligible failure while the Kasten DR ownership block is in place (dr-ownership-block) or background maintenance is switched off in k10-features (maintenance-feature-off): the cause is cluster-wide, and the section verdict names it. Anything unknown keeps the critical. severityGate, quietReason and activeReason carry the decision per repository; retainerPolicies names the policies that can retire restore points in it: scheduled, not paused and exporting to the profile (for dr, backing up to it also counts); for volumedata, also covering the namespace or being the labelled first writer. KDL checks the policy spec and does not see a retirement happen.",
-        idleStatusNote: "IDLE = K10 has parked the repository: five maintenance results scheduled since the last write, every task since succeeded, so the service stopped scheduling it until the next write (k10SchedulerState parked). Not a fault, and above STALE and OVERDUE because the lapsed schedule is what parking looks like. Stricter than the K10 rule: the newest procedure must not have failed. strandedSignal names what a parked repository still holds - pure-garbage (no snapshot left, blobs above the floor), mostly-garbage (stored above three times in use, the difference above the floor), index-garbage (the smaller of unused content and stored minus in use above the floor) - each bounded by physical bytes, because content can be marked unused after its blobs are deleted. strandedFloorBytes is 1 GB or a quarter of estateStoredBytes, whichever is smaller. A stranded IDLE (idleStranded) rolls up to PARTIAL; a plain one is not a finding.",
-        schedulerNote: "k10SchedulerState is what the K10 repositories service is doing with the repository, first match wins: read-only (status.readOnly; never processed here), blocked (the Kasten DR ownership block is in place; K10 processes no repository until ConfigMap k10-dr-remove-to-get-ownership is removed), running (an owner or repo-access pod is present, Pending included; k10SchedulerPodType names it, and a scan pod is never full maintenance), maintenance-off (background maintenance is switched off in k10-features; below running because scans still run, above the next three because none of them describes a service that is not maintaining at all), scheduled (the service holds a timer: status.details.nextProessTime, misspelled in Kasten, published as nextProcessTime), parked (no timer, and the service idle rule holds - five maintenance results scheduled since the last write and every task since succeeded; healthy by design), dropped (no timer, not parked, pod list readable), null (not determinable). k10TimerOverdueSeconds is set only when a held timer is more than 300 seconds in the past with no pod. k10RestartWontHelp is true when the ten retained process results are all failures started at or after the last write, so a crypto-svc restart skips the repository until it is next written to; null, never false, otherwise. ownerPodRunning (an owner pod of any kind running, upgrades included) is what excuses an overdue run; maintenanceRunning counts full-maintenance pods only. k10SchedulerNote, failureCauseNote and profileNote are row sentences; rowNotes collects every sentence for the row, and every output prints it verbatim.",
-        maintenanceTypeNote: "recentResults holds only runs Kopia exited 0 on: Kasten appends an entry only after kopia maintenance run --full exits 0. The newest entry is chosen by completedTime, not by position; the list was observed newest-first on a live Kasten 9.0.5 cluster, but nothing in the payload states it. The entries carry no full/quick discriminator, but they are spaced one per day against a configured full interval of 24h and a quick interval of 1h (maintenanceInfo.full.interval / .quick.interval), and quick runs would produce roughly 24x more entries than observed - so recentResults holds full runs. runsTotal exceeds the number of entries kept, so the list is truncated to the most recent.",
-        verdictNote: "verdictGloss, verdictDetail and verdictNotes are the best-practices line for this section: the gloss after the verdict, the detail in brackets, and one sentence per line beneath it. Written once, beside the verdict; the terminal and the HTML print them verbatim.",
-        labelNote: "statusLabel is the status every output prints for a repository, and statusLevel its colour: error, warn, info or ok. summary holds the section counts as every output prints them: the total, the status rows (every repository counted once) and the context rows (already counted by status), or a message when there is nothing to count. Written once; the terminal and the HTML print them verbatim.",
-        preconditionsNote: "k10MaintenancePreconditions holds the two settings above every repository decision. drOwnershipBlock: ConfigMap k10-dr-remove-to-get-ownership, placed by every Kasten DR restore; while it exists K10 processes no repository (k10SchedulerState blocked, the section BLOCKED_DR_OWNERSHIP) and policies keep running. backgroundMaintenanceFeature: the backgroundMaintenanceRun key of ConfigMap k10-features; its presence enables background maintenance whatever its value, its absence leaves storage scans only (the section DISABLED_BY_CONFIG). present is null when the read failed or, for k10-features, when the ConfigMap was not found; null is never read as absent. summary.preconditionNotes is what both outputs print about them."
-      },
-
-      retentionAnalysis: {
-        snapshotRetentionHigh: {
-          count: $highSnapCount,
-          items: $highSnapPolicies,
-          note: "Policies with at least one snapshot retention key > 7 (source storage I/O impact at high simultaneous snapshot counts)"
-        },
-        snapshotRetentionZero: {
-          count: $zeroSnapCount,
-          items: $zeroSnapPolicies,
-          note: "Policies with no/zero snapshot retention (no fast local recovery)"
-        },
-        exportWithoutExplicitRetention: {
-          count: $exportNoRetentionCount,
-          items: $exportNoRetentionPolicies,
-          note: "Export action inherits snapshot retention when no .retention is set on the export action"
-        }
-      },
-
-      collectionFlags: {
-        skipHelm: ($skipHelm == "true")
-      },
-
-      immutabilitySignal: ($immutability == "true"),
-      immutabilityDays: $immutabilityDays,
-
-      policies: (
-        ($policies.items | map(
-          {
-            name: .metadata.name,
-            # #58: policies live in application namespaces too.
-            namespace: (.metadata.namespace // null),
-            frequency: .spec.frequency,
-            subFrequency: .spec.subFrequency,
-            actions: [.spec.actions[].action],
-            # scope: "virtualMachine" for policies using either VM selector key
-            # (virtualMachineRef, or virtualMachineNamespace new in Kasten 9.0).
-            scope: policy_scope,
-            selector: (
-              # matchExpressions is tested FIRST: a Kasten 9.0 label-based VM
-              # policy carries BOTH matchExpressions (the namespace patterns)
-              # and matchLabels (the VM labels). The previous order reported
-              # only matchLabels and silently dropped the namespace scope.
-              if .spec.selector == null or .spec.selector == {} then "all"
-              elif .spec.selector.matchExpressions then
-                ({matchExpressions: .spec.selector.matchExpressions} +
-                 (if (.spec.selector.matchLabels // {}) | length > 0
-                  then {matchLabels: .spec.selector.matchLabels} else {} end))
-              elif .spec.selector.matchNames then {matchNames: .spec.selector.matchNames}
-              elif .spec.selector.matchLabels then {matchLabels: .spec.selector.matchLabels}
-              else "all"
-              end
-            ),
-            retention: (.spec.retention // {}),
-            # Take the first export action retention, or null. Must NOT be a
-            # bare generator: (.spec.actions[] | select(...)) yields nothing
-            # for policies without an export action, which makes the whole
-            # object construction empty and silently drops those policies from
-            # `items` (count/items mismatch). Wrapping in [] + .[0] keeps one
-            # value (null when absent) and de-duplicates multi-export policies.
-            # Kept for backward compatibility; `exports` below is authoritative
-            # once a policy has more than one export action (Kasten 9.0).
-            exportRetention: ([.spec.actions[]? | select(.action == "export") | .retention] | .[0] // null),
-            # Full per-destination export view (#kasten-v9). Kasten 9.0
-            # additional export allows two export actions on one policy, each
-            # with its own profile, frequency and retention.
-            exports: [.spec.actions[]? | select(.action == "export") | {
-              profile: (.exportParameters.profile.name // null),
-              frequency: (.exportParameters.frequency // null),
-              retention: (.retention // null),
-              exportData: (.exportParameters.exportData.enabled // null),
-              # blockModeProfile = send volume snapshot data to a Veeam
-              # Backup & Replication repository while metadata goes to the
-              # profile above (VBR metadata support, Kasten 9.0).
-              blockModeProfile: (.exportParameters.blockModeProfile.name // null)
-            }],
-            presetRef: .spec.presetRef.name
-          # #51: covers every policy here, system DR/reports policies included
-          # (policyAnalysis.summary.pausedCount is the app-policies-only twin
-          # of this same field, used by coverage and redundant-pair checks).
-          } + paused_state($policyPausedSchemaStatus)
-        )) as $policyItemsOut |
-        {
-          count: ($policies.items | length),
-          withExport: $policiesWithExport,
-          withPresets: $policiesWithPresets,
-          # Kasten 9.0 additional export (Technical Preview): app policies with
-          # more than one export destination (#kasten-v9).
-          additionalExport: {
-            count: $multiExportCount,
-            items: $multiExportPolicies,
-            sameProfileTwice: $multiExportSameProfile
-          },
-          pausedCount: ([$policyItemsOut[] | select(.pausedState == "paused")] | length),
-          pausedSchemaStatus: $policyPausedSchemaStatus,
-          items: $policyItemsOut
-        }
-      ),
-
-      profiles: {
-        # count is the raw CR total and spans both families. locationCount /
-        # infraCount are the numbers that match the Kasten UI, which lists
-        # Location and Infrastructure profiles on separate pages (#profile-kind).
-        count: ($profiles.items | length),
-        locationCount: $profileLocationCount,
-        infraCount: $profileInfraCount,
-        undeterminedCount: $profileUndeterminedCount,
-        # immutableCount stays protectionPeriod-based for backward
-        # compatibility; immutableCountTotal adds hardened VBR repositories.
-        immutableCount: $immutableProfiles,
-        immutableCountTotal: $immutableProfilesTotal,
-        vbrCount: $vbrProfileCount,
-        vbrHardenedCount: $vbrHardenedCount,
-        veeamVaultCount: $veeamVaultProfileCount,
-        items: [
-          $profiles.items[] |
-          # Bounded deep scan: the live CRD nesting differs from the published
-          # schema (`locationSpec.type` vs `locationSpec.location.locationType`),
-          # so probe by field name rather than by fixed path.
-          ( [ .spec | .. | objects | (.objectStoreType? // empty) | select(. != null and . != "") ] | first ) as $storeType |
-          ( [ .spec | .. | objects | (.locationType? // empty)  | select(. != null and . != "") ] | first ) as $locType |
-          ( [ .spec | .. | objects | (.repoType? // empty)      | select(. != null and . != "") ] | first ) as $repoType |
-          ( [ .spec | .. | objects | (.repoName? // empty)      | select(. != null and . != "") ] | first ) as $repoName |
-          {
-            name: .metadata.name,
-            # "location" | "infrastructure" | "undetermined" (#profile-kind)
-            profileType: profile_kind,
-            backend: (
-              # Broadened detection (#43), refined in v2.2.0 (#kasten-v9): the
-              # SPECIFIC store type now wins over the generic location type.
-              # Previously `locationSpec.type` was tested first, so every object
-              # store reported the useless "ObjectStore" and the Veeam Vault
-              # backends (VeeamVaultAzure / VeeamVaultAWS) — the ones that
-              # actually carry immutability — were never named in the report.
-              # "Undetermined" (not "Unknown") signals "could not classify",
-              # not a collection failure.
-              if .spec.infrastoreBlobStore then "S3"
-              elif ($storeType // "") != "" then $storeType
-              elif ($locType // "") != "" then $locType
-              elif (.spec.locationSpec.type // "") != "" then .spec.locationSpec.type
-              elif (.spec.type // "") != "" then .spec.type
-              else "Undetermined"
-              end
-            ),
-            locationType: ($locType // .spec.locationSpec.type // null),
-            # VBR repository details (Kasten 9.0 can send metadata + snapshot
-            # data to a single Veeam repository). repoType conveys immutability
-            # (LinuxHardened, object lock); serverAddress is deliberately NOT
-            # collected to keep infrastructure addresses out of the report.
-            vbrRepoName: $repoName,
-            vbrRepoType: $repoType,
-            vbrImmutable: (($repoType // "") | test("hardened|objectlock|immutab"; "i")),
-            region: (
-              ( [ .spec | .. | objects | (.region? // empty) | select(. != null and . != "") ] | first ) // "N/A"
-            ),
-            endpoint: (
-              ( [ .spec | .. | objects | (.endpoint? // empty) | select(. != null and . != "") ] | first ) // "N/A"
-            ),
-            protectionPeriod: (
-              ( [ .spec | .. | objects | (.protectionPeriod? // empty) | select(. != null and . != "") ] | first )
-            )
-          }
-        ]
-      }
-    }'
-  # Finalize output file for JSON mode
+if [ "$MODE" = "json" ]; then
   if [ -n "$OUTPUT_FILE" ]; then
-    exec 1>&3 3>&-
+    cat "$REPORT_JSON" > "$OUTPUT_FILE"
     echo "Output written to $OUTPUT_FILE" >&2
+  else
+    cat "$REPORT_JSON" >&3
   fi
   exit 0
 fi
 
 ##############################################################################
-# HUMAN OUTPUT
+# HUMAN OUTPUT: a render of the JSON
 ##############################################################################
+# The terminal report is a jq transformation of the final JSON (the program
+# lives in this file so KDL.sh stays a single file; it goes through a file and
+# jq -f, never through argv, because Linux caps one argument at 131072 bytes).
+# The program emits colour MARKERS (@C_RED@ and so on), never escape sequences:
+# the sed below turns them into the real escapes, or into nothing when colours
+# are off (--no-color, --output FILE, stdout not a terminal), so the JSON and the
+# text can never disagree on a number or a word.
+RENDER_PROGRAM="$TEMP_DIR/kdl-render.jq"
+{
+  printf '%s\n' "$JQ_PRESET_LIB" "$JQ_POLICY_KEY_LIB"
+  cat <<'KDL_RENDER_EOF'
+def sec_header:
+  "",
+  "@C_BOLD@@C_BLUE@[SEARCH] Kasten Discovery Lite v\(.kdlVersion)@C_RESET@",
+  "==============================",
+  "Platform: \(.platform)",
+  "Namespace: \(.k10InfraVolumes.namespace)",
+  ("Kasten Version: \(.kastenVersion)"
+    + (if .kastenCompatibility.newerThanValidated then
+         " @C_YELLOW@[WARN] newer than KDL v\(.kdlVersion) validated range (up to \(.kastenCompatibility.validatedUpTo)) - verify new CRD fields@C_RESET@"
+       else "" end)),
+  "K8s Version: \(.cluster.kubernetesVersion) (\(.cluster.distribution))",
+  ( (.kastenCompatibility.schemaDrift.status // "NOT_ASSESSED") as $st
+    | (.kastenCompatibility.schemaDrift.summary // "NOT_ASSESSED") as $sm
+    | if $st == "DRIFT" then "@C_YELLOW@[WARN] Kasten schema check: \($sm)@C_RESET@"
+      else "Kasten schema check: \($sm)" end ),
+  (if .collectionFlags.skipHelm then "@C_CYAN@Helm extraction: SKIPPED (--no-helm)@C_RESET@" else empty end);
 
-printf "\n${COLOR_BOLD}${COLOR_BLUE}[SEARCH] Kasten Discovery Lite v${KDL_VERSION}${COLOR_RESET}\n"
-printf "==============================\n"
-printf "Platform: $PLATFORM\n"
-printf "Namespace: $NAMESPACE\n"
-printf "Kasten Version: $KASTEN_VERSION"
-if [ "$KASTEN_NEWER_THAN_TESTED" = "true" ]; then
-  printf " ${COLOR_YELLOW}[WARN] newer than KDL v${KDL_VERSION} validated range (up to ${KDL_KASTEN_TESTED_MAX}) - verify new CRD fields${COLOR_RESET}"
-fi
-printf "\n"
-printf "K8s Version: $K8S_SERVER_VERSION ($K8S_DISTRIBUTION)\n"
-if [ "$SKIP_HELM" = "true" ]; then
-  printf "${COLOR_CYAN}Helm extraction: SKIPPED (--no-helm)${COLOR_RESET}\n"
-fi
-
-### License
-printf "\n${COLOR_BOLD}[LICENSE] License Information${COLOR_RESET}\n"
-if [ "$LICENSE_STATUS" = "NOT_FOUND" ]; then
-  printf "  ${COLOR_YELLOW}[WARN]  No license secret detected${COLOR_RESET}\n"
-else
-  _lic_parseable=$(_ep "$LICENSE_JSON" | jq -r '.parseableCount // 0')
-  _lic_unparseable=$(_ep "$LICENSE_JSON" | jq -r '(.unparseable | length) // 0')
-  printf "  Secrets found:    %s (%s parseable, %s unparseable)\n" \
-    "$(_ep "$LICENSE_JSON" | jq -r '.secretCount // 0')" "$_lic_parseable" "$_lic_unparseable"
-  if [ "${_lic_unparseable:-0}" -gt 0 ] 2>/dev/null; then
-    _ep "$LICENSE_JSON" | jq -r '.unparseable[]? | "  Unparseable:      \(.secret) (\(.reason))"'
-  fi
-
-  _ep "$LICENSE_JSON" | jq -r '
-    .licenses | to_entries[] | .key as $i | .value as $l |
-    "\n  License #\($i + 1): \($l.secret)"
-    + "\n    Customer:       \($l.customer)"
-    + "\n    License ID:     \($l.id)"
-    + "\n    Type:           \($l.type)"
-    + "\n    Product:        \($l.product)"
-    + "\n    Valid:          \($l.dateStart | sub("T.*"; "")) -> \($l.dateEnd | sub("T.*"; ""))"
-      + (if $l.daysRemaining == null then "" else " (\($l.daysRemaining) days remaining)" end)
-    + "\n    Status:         \($l.status)"
-    + "\n    Node Limit:     \($l.nodes)"
-    + "\n    Features:       \($l.features)"
-  '
-
-  printf "\n  Node Limit Reconciliation:\n"
-  printf "    From secrets:   %s (sum across %s license(s))\n" \
-    "$(_ep "$LICENSE_JSON" | jq -r '.nodeLimitAggregate.fromSecrets')" "$_lic_parseable"
-  printf "    From Report CR: %s\n" "$(_ep "$LICENSE_JSON" | jq -r '.nodeLimitAggregate.fromReportCR // "n/a"')"
-  if [ "$(_ep "$LICENSE_JSON" | jq -r '.nodeLimitAggregate.mismatch')" = "true" ]; then
-    printf "    ${COLOR_YELLOW}[WARN]          Mismatch detected — K10 may apply internal caps or license\n                    logic not visible from the secret payload${COLOR_RESET}\n"
-  fi
-
-  _cons_cur=$(_ep "$LICENSE_JSON" | jq -r '.nodeConsumption.current')
-  _cons_lim=$(_ep "$LICENSE_JSON" | jq -r '.nodeConsumption.limit')
-  _cons_status=$(_ep "$LICENSE_JSON" | jq -r '.nodeConsumption.status')
-  if [ "$_cons_status" = "NOT_ASSESSED" ]; then
-    printf "\n  Node Consumption: ${COLOR_YELLOW}[INFO] not assessed (RBAC - node listing denied)${COLOR_RESET}\n"
-  elif [ "$_cons_status" = "EXCEEDED" ]; then
-    printf "\n  Node Consumption: ${COLOR_RED}[FAIL] %s / %s (EXCEEDED)${COLOR_RESET}\n" "$_cons_cur" "$_cons_lim"
-  else
-    printf "\n  Node Consumption: ${COLOR_GREEN}[OK] %s / %s${COLOR_RESET}\n" "$_cons_cur" "$_cons_lim"
-  fi
-
-  # Paid-entitlement view (#38): the consumption above can read OK purely because
-  # a trial license inflates the limit. Surface the paid entitlement separately.
-  _paid_lim=$(_ep "$LICENSE_JSON" | jq -r '.nodeConsumption.paidLimit')
-  _paid_status=$(_ep "$LICENSE_JSON" | jq -r '.nodeConsumption.paidStatus')
-  _trial_inflating=$(_ep "$LICENSE_JSON" | jq -r '.nodeConsumption.trialInflating')
-  if [ "$_paid_status" = "NOT_ASSESSED" ]; then
-    printf "  Paid Entitlement: ${COLOR_YELLOW}[INFO] not assessed (RBAC - node listing denied)${COLOR_RESET}\n"
-  elif [ "$_paid_status" = "EXCEEDS_PAID" ]; then
-    printf "  Paid Entitlement: ${COLOR_RED}[FAIL] %s / %s (consumption exceeds paid licenses)${COLOR_RESET}\n" "$_cons_cur" "$_paid_lim"
-  elif [ "$_paid_status" = "NO_PAID_LICENSE" ]; then
-    printf "  Paid Entitlement: ${COLOR_YELLOW}[WARN] no paid (non-trial) license detected${COLOR_RESET}\n"
-  elif [ "$_paid_lim" != "unlimited" ] && [ "$_paid_lim" != "none" ]; then
-    printf "  Paid Entitlement: ${COLOR_GREEN}[OK] %s / %s${COLOR_RESET}\n" "$_cons_cur" "$_paid_lim"
-  fi
-  if [ "$_trial_inflating" = "true" ]; then
-    printf "    ${COLOR_YELLOW}[WARN]          A TRIAL license is inflating the effective node limit; the\n                    deployment only stays within limit because of it${COLOR_RESET}\n"
-  fi
-fi
-
-### Health Status
-printf "\n${COLOR_BOLD}[HEALTH] Health Status${COLOR_RESET}\n"
-printf "  Pods:\n"
-printf "    Total:   $PODS\n"
-printf "    Running: $PODS_RUNNING\n"
-printf "    Ready:   $PODS_READY\n"
-printf "\n  Backup Health (Last 14 Days):\n"
-printf "    Total Actions:    $TOTAL_ACTIONS\n"
-printf "    Finished Actions: $FINISHED_ACTIONS (Complete + Failed)\n"
-printf "    Backup Actions:   $BACKUP_ACTIONS_TOTAL (${COLOR_GREEN}$BACKUP_ACTIONS_COMPLETED ok${COLOR_RESET}, ${COLOR_RED}$BACKUP_ACTIONS_FAILED failed${COLOR_RESET})\n"
-printf "    Export Actions:   $EXPORT_ACTIONS_TOTAL (${COLOR_GREEN}$EXPORT_ACTIONS_COMPLETED ok${COLOR_RESET}, ${COLOR_RED}$EXPORT_ACTIONS_FAILED failed${COLOR_RESET})\n"
-printf "    Restore Points:   $RESTORE_POINTS_COUNT\n"
-if [ "$SUCCESS_RATE" != "N/A" ]; then
-  if num_gt "$SUCCESS_RATE" 95; then
-    printf "    Success Rate:     ${COLOR_GREEN}$SUCCESS_RATE%%${COLOR_RESET} ${COLOR_CYAN}(of finished actions)${COLOR_RESET}\n"
-  elif num_gt "$SUCCESS_RATE" 80; then
-    printf "    Success Rate:     ${COLOR_YELLOW}$SUCCESS_RATE%%${COLOR_RESET} ${COLOR_CYAN}(of finished actions)${COLOR_RESET}\n"
-  else
-    printf "    Success Rate:     ${COLOR_RED}$SUCCESS_RATE%%${COLOR_RESET} ${COLOR_CYAN}(of finished actions)${COLOR_RESET}\n"
-  fi
-else
-  printf "    Success Rate:     N/A\n"
-fi
-
-### Restore Actions History (NEW v1.5)
-printf "\n${COLOR_BOLD}[RESTORE] Restore Actions History${COLOR_RESET} ${COLOR_CYAN}(NEW)${COLOR_RESET}\n"
-printf "  Total:     $RESTORE_ACTIONS_TOTAL\n"
-printf "  Completed: ${COLOR_GREEN}$RESTORE_ACTIONS_COMPLETED${COLOR_RESET}\n"
-printf "  Failed:    ${COLOR_RED}$RESTORE_ACTIONS_FAILED${COLOR_RESET}\n"
-printf "  Running:   $RESTORE_ACTIONS_RUNNING\n"
-if [ "$RESTORE_ACTIONS_TOTAL" -gt 0 ]; then
-  printf "  Recent restores:\n"
-  _ep "$RESTORE_ACTIONS_RECENT" | jq -r '.[] | "    - \(.timestamp | split("T")[0]) | \(.state) | \(.targetNamespace)"' 2>/dev/null | head -5
-fi
-
-### Failed Actions Top 5 (NEW v1.9)
-printf "\n${COLOR_BOLD}[FAIL] Failed Actions - Top 5${COLOR_RESET} ${COLOR_CYAN}(NEW v1.9)${COLOR_RESET}\n"
-if [ "$FAILED_ACTIONS_TOP5_STATUS" = "NOT_ASSESSED" ]; then
-  printf "  ${COLOR_YELLOW}[INFO]${COLOR_RESET} Not assessed - the failed-action list could not be built ($FAILED_ACTIONS_ALL_COUNT failed action(s) counted); this is NOT 'no failed actions'\n"
-elif [ "$FAILED_ACTIONS_TOP5_COUNT" -eq 0 ]; then
-  printf "  ${COLOR_GREEN}[OK] No failed actions found${COLOR_RESET}\n"
-else
-  printf "  ${COLOR_RED}$FAILED_ACTIONS_TOP5_COUNT recent failure(s)${COLOR_RESET} (most recent first):\n"
-  if [ "$FAILED_ACTIONS_ALL_COUNT" -gt "$FAILED_ACTIONS_TOP5_COUNT" ]; then
-    printf "  Showing the $FAILED_ACTIONS_TOP5_COUNT most recent of $FAILED_ACTIONS_ALL_COUNT failed actions.\n"
-  fi
-  _ep "$FAILED_ACTIONS_TOP5" | jq -r '.[] |
-    "  - [\(.kind)] \(.timestamp | split("T")[0])  ns=\(.namespace)" +
-    (if .policy != "" then "  policy=\(.policy)" else "" end) +
-    "\n      " + (if .message != "" then .message else "(no error message)" end)
-  ' 2>/dev/null
-fi
-
-### Stuck Actions (NEW v1.9)
-printf "\n${COLOR_BOLD}[STUCK] Stuck Actions (Running > ${STUCK_HOURS_THRESHOLD}h)${COLOR_RESET} ${COLOR_CYAN}(NEW v1.9)${COLOR_RESET}\n"
-if [ "$STUCK_ACTIONS_COUNT" -eq 0 ]; then
-  printf "  ${COLOR_GREEN}[OK] No stuck actions detected${COLOR_RESET}\n"
-else
-  printf "  ${COLOR_YELLOW}[WARN] $STUCK_ACTIONS_COUNT action(s) Running for more than ${STUCK_HOURS_THRESHOLD}h${COLOR_RESET}:\n"
-  _ep "$STUCK_ACTIONS" | jq -r '.[] |
-    "  - [\(.kind)] \(.name) ns=\(.namespace) age=\(.ageHours)h" +
-    (if .policy != "" then " policy=\(.policy)" else "" end)
-  ' 2>/dev/null
-fi
-
-### Multi-Cluster (NEW v1.6)
-printf "\n${COLOR_BOLD}[GLOBE] Multi-Cluster${COLOR_RESET}\n"
-if [ "$MC_ROLE" = "primary" ]; then
-  printf "  Role:     ${COLOR_GREEN}PRIMARY${COLOR_RESET}\n"
-  printf "  Clusters: $MC_CLUSTER_COUNT joined\n"
-elif [ "$MC_ROLE" = "secondary" ]; then
-  printf "  Role:     ${COLOR_CYAN}SECONDARY${COLOR_RESET}\n"
-  if [ -n "$MC_PRIMARY_NAME" ]; then
-    printf "  Primary:  $MC_PRIMARY_NAME\n"
-  fi
-  if [ -n "$MC_CLUSTER_ID" ]; then
-    printf "  Cluster ID: $MC_CLUSTER_ID\n"
-  fi
-else
-  printf "  Status:   ${COLOR_YELLOW}Not configured${COLOR_RESET}\n"
-fi
-
-### Reports Policy State (NEW v1.9)
-printf "\n${COLOR_BOLD}[REPORTS] k10-system-reports-policy${COLOR_RESET} ${COLOR_CYAN}(NEW v1.9)${COLOR_RESET}\n"
-if [ "$REPORTS_POLICY_EXISTS" != "true" ]; then
-  printf "  Status:    ${COLOR_YELLOW}NOT FOUND${COLOR_RESET}\n"
-  printf "  ${COLOR_YELLOW}[WARN] Without this policy, Export Storage and Dedup Ratio metrics are unavailable${COLOR_RESET}\n"
-else
-  printf "  Exists:    ${COLOR_GREEN}YES${COLOR_RESET}\n"
-  printf "  Frequency: $REPORTS_POLICY_FREQUENCY\n"
-  printf "  ReportActions found: $REPORT_ACTIONS_COUNT\n"
-  if [ "$REPORTS_POLICY_LAST_RUN_TS" = "N/A" ]; then
-    printf "  Last run:  ${COLOR_YELLOW}Never executed${COLOR_RESET}\n"
-  else
-    printf "  Last run:  $REPORTS_POLICY_LAST_RUN_TS\n"
-    case "$REPORTS_POLICY_LAST_RUN_STATE" in
-      Complete|Succeeded|Success)
-        printf "  Last state: ${COLOR_GREEN}$REPORTS_POLICY_LAST_RUN_STATE${COLOR_RESET}\n" ;;
-      Failed)
-        printf "  Last state: ${COLOR_RED}$REPORTS_POLICY_LAST_RUN_STATE${COLOR_RESET}\n" ;;
-      *)
-        printf "  Last state: ${COLOR_YELLOW}$REPORTS_POLICY_LAST_RUN_STATE${COLOR_RESET}\n" ;;
-    esac
-  fi
-fi
-
-### Disaster Recovery
-printf "\n${COLOR_BOLD}[SHIELD] Disaster Recovery (KDR)${COLOR_RESET}\n"
-if [ "$KDR_ENABLED" = true ]; then
-  case "$KDR_STATUS" in
-    ENABLED)
-      printf "  Status:    ${COLOR_GREEN}[OK] ENABLED${COLOR_RESET}\n" ;;
-    CONFIGURED_NOT_HEALTHY)
-      printf "  Status:    ${COLOR_RED}[WARN] CONFIGURED_NOT_HEALTHY${COLOR_RESET} ${COLOR_CYAN}(last run: %s)${COLOR_RESET}\n" "$KDR_LAST_RUN_STATE" ;;
-    CONFIGURED_INCOMPLETE)
-      printf "  Status:    ${COLOR_YELLOW}[WARN] CONFIGURED_INCOMPLETE${COLOR_RESET} ${COLOR_CYAN}(config cannot protect data)${COLOR_RESET}\n" ;;
-    *)
-      printf "  Status:    ${COLOR_YELLOW}[WARN] %s${COLOR_RESET}\n" "$KDR_STATUS" ;;
-  esac
-  printf "  Mode:      %s\n" "$KDR_MODE"
-  printf "  Frequency: $KDR_FREQUENCY\n"
-  printf "  Profile:   $KDR_PROFILE\n"
-  if [ -n "$KDR_LAST_SUCCESS_TS" ]; then
-    printf "  Last OK:   $KDR_LAST_SUCCESS_TS\n"
-  else
-    printf "  Last OK:   ${COLOR_YELLOW}none${COLOR_RESET}\n"
-  fi
-else
-  printf "  ${COLOR_RED}[FAIL] NOT CONFIGURED${COLOR_RESET}\n"
-  printf "  ${COLOR_YELLOW}[WARN]  This is critical for Kasten platform resilience${COLOR_RESET}\n"
-fi
-
-### Immutability
-printf "\n${COLOR_BOLD}[LOCK] Immutability Signal${COLOR_RESET}\n"
-if [ "$IMMUTABILITY" = "true" ]; then
-  printf "  Detected:  ${COLOR_GREEN}[OK] Yes${COLOR_RESET}\n"
-  if [ "$IMMUTABILITY_DAYS" -gt 0 ]; then
-    printf "  Max Protection Period: ${IMMUTABILITY_DAYS} days\n"
-  elif [ -n "$PROTECTION_PERIOD_RAW" ]; then
-    printf "  Max Protection Period: $PROTECTION_PERIOD_RAW\n"
-  fi
-  printf "  Profiles with immutability: $IMMUTABLE_PROFILES_TOTAL"
-  if [ "$VBR_HARDENED_COUNT" -gt 0 ] 2>/dev/null; then
-    printf " (incl. $VBR_HARDENED_COUNT hardened VBR repository/ies)"
-  fi
-  printf "\n"
-else
-  printf "  Detected:  ${COLOR_YELLOW}[WARN]  No${COLOR_RESET}\n"
-fi
-
-### Profiles
-printf "\n${COLOR_BOLD}[PACKAGE] Location Profiles${COLOR_RESET}\n"
-printf "  Profiles: $PROFILE_COUNT"
-# The Kasten UI splits these across two pages, so report the split rather than a
-# bare total that matches neither page (#profile-kind).
-if [ "${PROFILE_INFRA_COUNT:-0}" -gt 0 ] 2>/dev/null; then
-  printf " ($PROFILE_LOCATION_COUNT location + $PROFILE_INFRA_COUNT infrastructure)"
-fi
-if [ "$IMMUTABLE_PROFILES_TOTAL" -gt 0 ]; then
-  printf " (${COLOR_GREEN}$IMMUTABLE_PROFILES_TOTAL with immutability${COLOR_RESET})"
-fi
-if [ "$VBR_PROFILE_COUNT" -gt 0 ] 2>/dev/null || [ "$VEEAM_VAULT_PROFILE_COUNT" -gt 0 ] 2>/dev/null; then
-  printf " | VBR: $VBR_PROFILE_COUNT | Veeam Vault: $VEEAM_VAULT_PROFILE_COUNT"
-fi
-printf "\n"
-
-if [ "$PROFILE_COUNT" -gt 0 ]; then
-  # Backend/region/endpoint are resolved with a bounded deep scan: the live CRD
-  # nesting differs from the published schema, and the previous fixed paths made
-  # every object store report the generic "ObjectStore" while never naming the
-  # Veeam Vault / VBR backends introduced or expanded in Kasten 9.0.
-  _ep "$PROFILES_JSON" | jq -r '
-def deep_first(f): [ .spec | .. | objects | (f // empty) | select(. != null and . != "") ] | first;
-.items[]? |
-(deep_first(.objectStoreType?)) as $storeType |
-(deep_first(.locationType?)) as $locType |
-(deep_first(.repoType?)) as $repoType |
-(deep_first(.repoName?)) as $repoName |
-"  - \(.metadata.name)\n" +
-"    Backend: \($storeType // $locType // .spec.locationSpec.type // "unknown")\n" +
-(if $repoName then "    VBR repository: \($repoName)" +
-   (if $repoType then " (type=\($repoType)" +
-      (if ($repoType | test("hardened|objectlock|immutab"; "i")) then ", immutable" else "" end) + ")"
-    else "" end) + "\n"
- else "" end) +
-"    Region: \(deep_first(.region?) // "N/A")\n" +
-"    Endpoint: \(deep_first(.endpoint?) // "default")\n" +
-"    Protection period: \(deep_first(.protectionPeriod?) // "not set")\n"
-' 2>/dev/null || printf "  ${COLOR_YELLOW}Unable to parse profile details${COLOR_RESET}\n"
-fi
-
-# Profile validation status (NEW v1.9)
-if [ "$PROFILE_COUNT" -gt 0 ]; then
-  printf "\n  ${COLOR_BOLD}Validation status${COLOR_RESET} ${COLOR_CYAN}(NEW v1.9)${COLOR_RESET}:\n"
-  if [ "$PROFILE_FAILED_COUNT" -gt 0 ]; then
-    printf "  ${COLOR_RED}[WARN] $PROFILE_FAILED_COUNT profile(s) in Failed state${COLOR_RESET}\n"
-  fi
-  _ep "$PROFILE_VALIDATION" | jq -r '.[] |
-    if (.state == "Failed" or .state == "Failing") then
-      "  - " + .name + ": [FAIL] " + (.state // "Failed") +
-        (if .error then " (" + (if (.error|tostring|length) > 120 then (.error|tostring)[0:120]+"..." else .error|tostring end) + ")" else "" end)
-    else
-      "  - " + .name + ": [OK] " + (.state // "Unknown")
-    end
-  ' 2>/dev/null
-fi
-
-### PolicyPresets
-printf "\n${COLOR_BOLD}[LIST] Policy Presets${COLOR_RESET}\n"
-if [ "$PRESET_COUNT" -gt 0 ]; then
-  printf "  Presets: ${COLOR_GREEN}$PRESET_COUNT${COLOR_RESET}\n"
-  _ep "$PRESETS_JSON" | jq -r '
-.items[]? |
-"  - \(.metadata.name)\n" +
-"    Frequency: \(.spec.frequency // "not set")\n" +
-(if .spec.retention then
-  "    Retention: " + ([.spec.retention | to_entries[] | "\(.key)=\(.value)"] | join(", ")) + "\n"
-else "" end)
-' 2>/dev/null || printf "  ${COLOR_YELLOW}Unable to parse preset details${COLOR_RESET}\n"
-  if [ "$POLICIES_WITH_PRESETS" -gt 0 ]; then
-    printf "  Policies using presets: ${COLOR_GREEN}$POLICIES_WITH_PRESETS${COLOR_RESET}\n"
-  fi
-else
-  printf "  Presets: ${COLOR_YELLOW}0 (consider using presets to standardize SLAs)${COLOR_RESET}\n"
-fi
-
-### Policy Last Run Status (NEW v1.5)
-printf "\n${COLOR_BOLD}[LICENSE] Kasten Policies${COLOR_RESET}\n"
-printf "  Total: $POLICY_COUNT (App: $APP_POLICY_COUNT, System: $SYSTEM_POLICY_COUNT)\n"
-printf "  With export: $POLICIES_WITH_EXPORT | Using presets: $POLICIES_WITH_PRESETS\n"
-# #58: which policies this report could see. Read from the same object the JSON
-# publishes (policyCollection), not from the shell variables that built it.
-_pc_mode=$(_ep "$POLICY_COLLECTION_JSON" | jq -r '.mode')
-if [ "$_pc_mode" = "cluster" ]; then
-  printf "  Policy scope: cluster-wide (all namespaces)\n"
-elif [ "$_pc_mode" = "per-namespace" ]; then
-  printf "  Policy scope: per-namespace read, %s of %s namespace(s) read, %s denied\n" \
-    "$(_ep "$POLICY_COLLECTION_JSON" | jq -r '.namespacesRead')" \
-    "$(_ep "$POLICY_COLLECTION_JSON" | jq -r '.namespacesAttempted')" \
-    "$(_ep "$POLICY_COLLECTION_JSON" | jq -r '.namespacesDenied | length')"
-else
-  printf "  Policy scope: K10 namespace only (cluster-wide read refused and no namespace list available)\n"
-fi
-if [ "$(_ep "$POLICY_COLLECTION_JSON" | jq -r '.partial')" = "true" ]; then
-  printf "  ${COLOR_YELLOW}[WARN] Partial policy set: policies in namespaces that could not be read are NOT in this report.${COLOR_RESET}\n"
-  printf "  ${COLOR_YELLOW}       Verdicts that an unseen policy could change are reported as not assessed, not as clean.${COLOR_RESET}\n"
-  _pc_den=$(_ep "$POLICY_COLLECTION_JSON" | jq -r '.namespacesDenied | length')
-  if [ "$_pc_den" -gt 0 ] 2>/dev/null; then
-    printf "  ${COLOR_YELLOW}       Not readable (%s): %s%s${COLOR_RESET}\n" "$_pc_den" \
-      "$(_ep "$POLICY_COLLECTION_JSON" | jq -r '.namespacesDenied[:8] | join(", ")')" \
-      "$(_ep "$POLICY_COLLECTION_JSON" | jq -r 'if (.namespacesDenied | length) > 8 then ", and \((.namespacesDenied | length) - 8) more (see policyCollection in the JSON)" else "" end')"
-  fi
-  _pc_na=$(_ep "$POLICY_COLLECTION_JSON" | jq -r '.namespacesNotAttempted // 0')
-  if [ "$_pc_na" -gt 0 ] 2>/dev/null; then
-    printf "  ${COLOR_YELLOW}       %s namespace(s) were not attempted (read cap reached)${COLOR_RESET}\n" "$_pc_na"
-  fi
-fi
-if [ "$MULTI_EXPORT_COUNT" -gt 0 ] 2>/dev/null; then
-  printf "  Additional export (Kasten 9.0): ${COLOR_GREEN}$MULTI_EXPORT_COUNT policy(ies) with 2 export destinations${COLOR_RESET}\n"
-  if [ "$MULTI_EXPORT_SAME_PROFILE_COUNT" -gt 0 ] 2>/dev/null; then
-    printf "  ${COLOR_YELLOW}[WARN] %s policy(ies) export twice to the SAME profile (no added redundancy): %s${COLOR_RESET}\n" \
-      "$MULTI_EXPORT_SAME_PROFILE_COUNT" "$(_ep "$MULTI_EXPORT_SAME_PROFILE" | jq -r 'join(", ")')"
-  fi
-fi
-
-if [ "$POLICY_COUNT" -gt 0 ]; then
-  _ep "$POLICIES_JSON" | jq -r --arg k10ns "$NAMESPACE" "$JQ_SELECTOR_LIB"'
-.items[]? |
-"  - \(.metadata.name)" + (if ((.metadata.namespace // $k10ns) != $k10ns) then " (namespace: \(.metadata.namespace))" else "" end) + "\n" +
-"    Frequency: \(.spec.frequency // "manual")\n" +
-(if .spec.presetRef then "    Preset: \(.spec.presetRef.name)\n" else "" end) +
-(if .spec.subFrequency then
-  "    Schedule:\n" +
-  (if .spec.subFrequency.minutes and (.spec.subFrequency.minutes | length) > 0 then "      Minutes: \(.spec.subFrequency.minutes | join(", "))\n" else "" end) +
-  (if .spec.subFrequency.hours and (.spec.subFrequency.hours | length) > 0 then "      Hours: \(.spec.subFrequency.hours | join(", "))\n" else "" end) +
-  (if .spec.subFrequency.weekdays and (.spec.subFrequency.weekdays | length) > 0 then "      Weekdays: \(.spec.subFrequency.weekdays | join(", "))\n" else "" end) +
-  (if .spec.subFrequency.days and (.spec.subFrequency.days | length) > 0 then "      Days: \(.spec.subFrequency.days | join(", "))\n" else "" end) +
-  (if .spec.subFrequency.months and (.spec.subFrequency.months | length) > 0 then "      Months: \(.spec.subFrequency.months | join(", "))\n" else "" end)
-else "" end) +
-"    Actions: \([.spec.actions[]?.action] | join(", "))\n" +
-(
-  # Kasten 9.0 allows a second export action (additional export). Enumerate
-  # every export action instead of only the first, otherwise a dual-export
-  # policy silently reads as a single-destination one (#kasten-v9).
-  [.spec.actions[]? | select(.action == "export")] as $exports |
-  if ($exports | length) == 0 then ""
-  else
-    (if ($exports | length) > 1 then "    Export destinations: \($exports | length) (additional export)\n" else "" end) +
-    ( [ $exports | to_entries[] |
-        "    Export[\(.key + 1)]: profile=\(.value.exportParameters.profile.name // "not set")" +
-        " frequency=\(.value.exportParameters.frequency // "inherits policy")" +
-        (if .value.exportParameters.blockModeProfile.name then " vbrSnapshotData=\(.value.exportParameters.blockModeProfile.name)" else "" end) +
-        (if .value.exportParameters.exportData.enabled == false then " [metadata only]" else "" end) +
-        "\n"
-      ] | join("") )
-  end
-) +
-(if policy_scope == "virtualMachine" then "    VM selector: " else "    Namespace selector: " end) +
-  (if .spec.selector == null then "all namespaces"
-   elif .spec.selector.matchNames then
-     "matchNames: " + (.spec.selector.matchNames | join(", "))
-   elif .spec.selector.matchExpressions then
-     # v2.2.0 (#kasten-v9): spell out VM selectors instead of the opaque
-     # "matchExpressions (complex selector)", and render appNamespace In/NotIn
-     # pairs (the catch-all-with-exceptions shape) rather than hiding them.
-     ([.spec.selector.matchExpressions[]? | select(.key == vm_ref_key) | (.values // [])[]?]) as $vmRefs |
-     ([.spec.selector.matchExpressions[]? | select(.key == vm_ns_key)  | (.values // [])[]?]) as $vmNs |
-     ([.spec.selector.matchExpressions[]? | select(.key == app_ns_key and .operator == "In")    | (.values // [])[]?]) as $inNs |
-     ([.spec.selector.matchExpressions[]? | select(.key == app_ns_key and .operator == "NotIn") | (.values // [])[]?]) as $notNs |
-     (if ($vmRefs | length) > 0 then "VMs: " + ($vmRefs | join(", "))
-      elif ($vmNs | length) > 0 then
-        "namespaces: " + ($vmNs | join(", ")) +
-        (if (.spec.selector.matchLabels // {} | length) > 0
-         then " + VM labels: " + ([.spec.selector.matchLabels | to_entries[] | "\(.key)=\(.value)"] | join(", "))
-         else " (all VMs)" end)
-      elif ($inNs | length) > 0 then
-        "namespaces: " + ($inNs | join(", ")) +
-        (if ($notNs | length) > 0 then " EXCEPT " + ($notNs | join(", ")) else "" end)
-      else "matchExpressions (complex selector)"
-      end)
-   elif .spec.selector.matchLabels then
-     "matchLabels: " + ([.spec.selector.matchLabels | to_entries[] | "\(.key)=\(.value)"] | join(", "))
-   else "all namespaces"
-   end) + "\n" +
-"    Retention: " +
-(
-  # Helper: extract retention keys in standard order (hourly..yearly).
-  # "hourly" added in v2.2.0 — it is a valid Kasten retention key and was
-  # silently dropped from the rendered string on @hourly policies.
-  def ordered_retention:
-    [["hourly","daily","weekly","monthly","yearly"][] as $k |
-      if .[$k] then "\($k | ascii_upcase)=\(.[$k])" else empty end
-    ] | join(", ");
-
-  # Build snapshot retention string (from top-level .spec.retention or action-level .snapshotRetention)
-  (
-    if .spec.retention and (.spec.retention | length) > 0 then
-      "Snapshot(" + (.spec.retention | ordered_retention) + ")"
-    elif ([.spec.actions[]? | select(.snapshotRetention and (.snapshotRetention | length) > 0)] | length) > 0 then
-      ([.spec.actions[]? | select(.snapshotRetention and (.snapshotRetention | length) > 0) |
-        "Snapshot(" + (.snapshotRetention | ordered_retention) + ")"
-      ] | first)
-    else null end
-  ) as $snap |
-  # Build export retention string (from action-level .retention on export
-  # actions). Every export action is listed: with Kasten 9.0 additional export
-  # the two destinations commonly carry DIFFERENT retentions, and showing only
-  # the first misrepresented the policy (#kasten-v9).
-  (
-    [.spec.actions[]? | select(.action == "export" and .retention != null and (.retention | length) > 0) |
-      "Export(" + (.retention | ordered_retention) + ")"
-    ] | if length > 0 then join(" + ") else null end
-  ) as $exp |
-  # Combine
-  if $snap and $exp then $snap + " | " + $exp
-  elif $snap then $snap
-  elif $exp then $exp
-  else "not defined" end
-) + "\n"
-' 2>/dev/null || printf "  ${COLOR_YELLOW}Unable to parse policy details${COLOR_RESET}\n"
-fi
-
-### Import Policies (NEW v1.9)
-printf "\n${COLOR_BOLD}[IMPORT] Import Policies${COLOR_RESET} ${COLOR_CYAN}(NEW v1.9)${COLOR_RESET}\n"
-if [ "$IMPORT_POLICY_COUNT" -eq 0 ]; then
-  if [ "$MC_ROLE" = "secondary" ]; then
-    printf "  ${COLOR_YELLOW}[WARN] Secondary cluster but no import policy configured${COLOR_RESET}\n"
-  else
-    printf "  ${COLOR_CYAN}[INFO] No import policies (used for multi-cluster catalog imports)${COLOR_RESET}\n"
-  fi
-else
-  printf "  Import policies: ${COLOR_GREEN}$IMPORT_POLICY_COUNT${COLOR_RESET}\n"
-  _ep "$IMPORT_POLICIES_JSON" | jq -r --arg k10ns "$NAMESPACE" "$JQ_POLICY_KEY_LIB"'.[] | "  - \(pdisp($k10ns)) [\(.frequency)]" + (if .profile != "" then " profile=\(.profile)" else "" end)' 2>/dev/null
-fi
-
-### Policy Last Run Summary (NEW v1.5; v1.9: error message added)
-printf "\n${COLOR_BOLD}[TIME] Policy Last Run Status${COLOR_RESET} ${COLOR_CYAN}(NEW)${COLOR_RESET}\n"
-printf "  ${COLOR_CYAN}App policies only ($RUNSTATS_SCOPED_POLICY_COUNT); system DR/reports policies excluded here too${COLOR_RESET}\n"
-_ep "$POLICY_LAST_RUN" | jq -r --arg k10ns "$NAMESPACE" "$JQ_POLICY_KEY_LIB"'.[]? |
-  "  \(pdisp($k10ns)): " +
-  (if .lastRun then
-    .lastRun.timestamp + " | " + .lastRun.state +
-    (if .lastRun.duration then " | " + (.lastRun.duration | tostring) + "s" else "" end) +
-    (if .lastRun.error and .lastRun.error != "" then
-      "\n      [ERROR] " + (if (.lastRun.error|length) > 180 then .lastRun.error[0:180]+"..." else .lastRun.error end)
-    else "" end)
-  else "Never" end)
-' 2>/dev/null || printf "  ${COLOR_YELLOW}No run data available${COLOR_RESET}\n"
-
-# Shell twin of the jq hms() used by the per-policy run rows below. The
-# summary printed raw seconds ("Max: 87s") while the rows printed "max=1m27s"
-# for the same number, in the same section. One formatter, both places.
-_hms() {
-  _h_s=${1:-}
-  case "$_h_s" in ''|*[!0-9]*) printf 'n/a'; return 0 ;; esac
-  if [ "$_h_s" -lt 60 ]; then printf '%ss' "$_h_s"
-  elif [ "$_h_s" -lt 3600 ]; then printf '%sm%ss' "$((_h_s/60))" "$((_h_s%60))"
-  else printf '%sh%sm' "$((_h_s/3600))" "$(((_h_s%3600)/60))"
-  fi
-}
-
-### Average Policy Run Duration (NEW v1.5; v2.7.0 #54: app-policy scope + phases)
-printf "\n${COLOR_BOLD}[TIME] Policy Run Duration${COLOR_RESET} ${COLOR_CYAN}(NEW, v2.7.0: app-policy scope)${COLOR_RESET}\n"
-printf "  ${COLOR_CYAN}App policies only ($RUNSTATS_SCOPED_POLICY_COUNT in scope); excluded $RUNSTATS_SYSTEM_EXCLUDED system-policy run(s) and $RUNSTATS_UNKNOWN_ATTRIBUTION run(s) with an unresolved policy owner from this sample${COLOR_RESET}\n"
-printf "  Sample size: $DURATION_SAMPLE_COUNT runs (last 14 days)\n"
-if [ "$DURATION_SAMPLE_COUNT" -gt 0 ]; then
-  printf "  Average: ${COLOR_GREEN}%s${COLOR_RESET}\n" "$(_hms "$AVG_DURATION")"
-  printf "  Min: %s | Max: %s\n" "$(_hms "$MIN_DURATION")" "$(_hms "$MAX_DURATION")"
-else
-  printf "  ${COLOR_YELLOW}[INFO]  No completed runs in the last 14 days${COLOR_RESET}\n"
-fi
-
-# Phase breakdown (snapshot vs export): read verbatim from
-# POLICY_RUN_PHASE_STATS, the single computation that also feeds the JSON
-# above and the HTML section -- no renderer here recomputes an average or
-# picks which duration to show (#54 three-chains-must-agree).
-RUNSTATS_SNAP_MEASURED=$(_ep "$POLICY_RUN_PHASE_STATS" | jq '.overall.snapshot.measuredCount // 0')
-RUNSTATS_SNAP_AVG=$(_ep "$POLICY_RUN_PHASE_STATS" | jq '.overall.snapshot.avg')
-RUNSTATS_SNAP_MIN=$(_ep "$POLICY_RUN_PHASE_STATS" | jq '.overall.snapshot.min')
-RUNSTATS_SNAP_MAX=$(_ep "$POLICY_RUN_PHASE_STATS" | jq '.overall.snapshot.max')
-RUNSTATS_SNAP_UNKNOWN=$(_ep "$POLICY_RUN_PHASE_STATS" | jq '.overall.snapshot.unknownCount // 0')
-RUNSTATS_EXP_MEASURED=$(_ep "$POLICY_RUN_PHASE_STATS" | jq '.overall.export.measuredCount // 0')
-RUNSTATS_EXP_AVG=$(_ep "$POLICY_RUN_PHASE_STATS" | jq '.overall.export.avg')
-RUNSTATS_EXP_MIN=$(_ep "$POLICY_RUN_PHASE_STATS" | jq '.overall.export.min')
-RUNSTATS_EXP_MAX=$(_ep "$POLICY_RUN_PHASE_STATS" | jq '.overall.export.max')
-RUNSTATS_EXP_UNKNOWN=$(_ep "$POLICY_RUN_PHASE_STATS" | jq '.overall.export.unknownCount // 0')
-RUNSTATS_EXP_NA=$(_ep "$POLICY_RUN_PHASE_STATS" | jq '.overall.export.notConfiguredCount // 0')
-[ -z "$RUNSTATS_SNAP_MEASURED" ] && RUNSTATS_SNAP_MEASURED=0
-[ -z "$RUNSTATS_EXP_MEASURED" ] && RUNSTATS_EXP_MEASURED=0
-[ -z "$RUNSTATS_SNAP_UNKNOWN" ] && RUNSTATS_SNAP_UNKNOWN=0
-[ -z "$RUNSTATS_EXP_UNKNOWN" ] && RUNSTATS_EXP_UNKNOWN=0
-[ -z "$RUNSTATS_EXP_NA" ] && RUNSTATS_EXP_NA=0
-
-printf "\n  ${COLOR_BOLD}Phase breakdown${COLOR_RESET} ${COLOR_CYAN}(snapshot vs export, same window/scope)${COLOR_RESET}\n"
-if [ "$RUNSTATS_SNAP_MEASURED" -gt 0 ] 2>/dev/null; then
-  printf "    Snapshot: avg ${RUNSTATS_SNAP_AVG}s | min ${RUNSTATS_SNAP_MIN}s | max ${RUNSTATS_SNAP_MAX}s (measured on $RUNSTATS_SNAP_MEASURED/$DURATION_SAMPLE_COUNT runs"
-  [ "$RUNSTATS_SNAP_UNKNOWN" -gt 0 ] 2>/dev/null && printf ", $RUNSTATS_SNAP_UNKNOWN unknown -- action evicted or unreadable"
-  printf ")\n"
-else
-  printf "    Snapshot: ${COLOR_YELLOW}no measurable phase data in this sample${COLOR_RESET}\n"
-fi
-if [ "$RUNSTATS_EXP_MEASURED" -gt 0 ] 2>/dev/null; then
-  printf "    Export:   avg ${RUNSTATS_EXP_AVG}s | min ${RUNSTATS_EXP_MIN}s | max ${RUNSTATS_EXP_MAX}s (measured on $RUNSTATS_EXP_MEASURED/$DURATION_SAMPLE_COUNT runs"
-  [ "$RUNSTATS_EXP_UNKNOWN" -gt 0 ] 2>/dev/null && printf ", $RUNSTATS_EXP_UNKNOWN unknown"
-  [ "$RUNSTATS_EXP_NA" -gt 0 ] 2>/dev/null && printf ", $RUNSTATS_EXP_NA not configured"
-  printf ")\n"
-else
-  printf "    Export:   ${COLOR_YELLOW}no measurable export-phase data in this sample${COLOR_RESET} ($RUNSTATS_EXP_NA not configured, $RUNSTATS_EXP_UNKNOWN unknown)\n"
-fi
-printf "    ${COLOR_CYAN}(export phase = wall-clock envelope of a run export action(s), not their sum; snapshot+export is NOT expected to equal the total -- queue time belongs to neither)${COLOR_RESET}\n"
-
-RUNSTATS_BYPOLICY_COUNT=$(_ep "$POLICY_RUN_PHASE_STATS" | jq '.byPolicy | length // 0')
-[ -z "$RUNSTATS_BYPOLICY_COUNT" ] && RUNSTATS_BYPOLICY_COUNT=0
-if [ "$RUNSTATS_BYPOLICY_COUNT" -gt 0 ] 2>/dev/null; then
-  printf "\n  ${COLOR_BOLD}Per policy (14 days)${COLOR_RESET}\n"
-  _ep "$POLICY_RUN_PHASE_STATS" | jq -r --arg k10ns "$NAMESPACE" "$JQ_POLICY_KEY_LIB"'
-    def hms($s):
-      if $s == null then "n/a"
-      elif $s < 60 then "\($s|floor)s"
-      elif $s < 3600 then "\(($s/60)|floor)m\(($s%60)|floor)s"
-      else "\(($s/3600)|floor)h\((($s%3600)/60)|floor)m"
-      end;
-    .byPolicy[] |
-    "    " + pdisp($k10ns) + " | runs=\(.runCount)" +
-    " | total avg=" + hms(.total.avg) + " min=" + hms(.total.min) + " max=" + hms(.total.max) +
-    " | snapshot avg=" + hms(.snapshot.avg) + (if .snapshot.unknownCount > 0 then " (\(.snapshot.unknownCount) unknown)" else "" end) +
-    " | export avg=" + hms(.export.avg) +
-      (if .runCount > 0 and .export.notConfiguredCount == .runCount then " (not configured)"
-       elif .export.unknownCount > 0 then " (\(.export.unknownCount) unknown)"
-       else "" end)
-  ' 2>/dev/null
-fi
-
-### Effective RPO (NEW v2.0 - patch 3/7)
-printf "\n${COLOR_BOLD}[RPO] Effective RPO per Policy${COLOR_RESET} ${COLOR_CYAN}(NEW v2.0)${COLOR_RESET}\n"
-printf "  ${COLOR_CYAN}Median interval between consecutive successful backups (14d window)${COLOR_RESET}\n"
-printf "  Policies analysed:        $RPO_TOTAL\n"
-printf "  With known frequency:     $RPO_WITH_FREQ (alias-based: @hourly, @daily, etc.)\n"
-printf "  With enough samples (≥2): $RPO_WITH_SAMPLES\n"
-
-if [ "$RPO_IN_DRIFT" -gt 0 ] 2>/dev/null; then
-  printf "  In drift (median > 1.5×): ${COLOR_RED}$RPO_IN_DRIFT${COLOR_RESET}\n"
-else
-  printf "  In drift (median > 1.5×): ${COLOR_GREEN}0${COLOR_RESET}\n"
-fi
-# #51: same field everywhere -- see policyAnalysis's "Paused policies" line
-# below for what this excludes from coverage and redundant-pair checks.
-if [ "$POLICY_PAUSED_SCHEMA_STATUS" != "schema_confirmed" ]; then
-  printf "  ${COLOR_YELLOW}Paused/enabled state:     could not be read (%s)${COLOR_RESET}\n" "$POLICY_PAUSED_SCHEMA_STATUS"
-elif [ "$RPO_PAUSED_COUNT" -gt 0 ] 2>/dev/null; then
-  printf "  Paused (0 samples expected): ${COLOR_CYAN}$RPO_PAUSED_COUNT${COLOR_RESET}\n"
-fi
-
-# Per-policy details: only show policies with samples (otherwise NA on every column)
-if [ "$RPO_WITH_SAMPLES" -gt 0 ] 2>/dev/null; then
-  printf "\n  Per-policy:\n"
-  # Format duration as human-readable (s -> Hh Mm Ss when >= 60s)
-  _ep "$EFFECTIVE_RPO" | jq -r --arg k10ns "$NAMESPACE" "$JQ_POLICY_KEY_LIB"'
-    def hms($s):
-      if $s == null then "N/A"
-      elif $s < 60 then "\($s|floor)s"
-      elif $s < 3600 then "\(($s/60)|floor)m\(($s%60)|floor)s"
-      elif $s < 86400 then "\(($s/3600)|floor)h\((($s%3600)/60)|floor)m"
-      else "\(($s/86400)|floor)d\((($s%86400)/3600)|floor)h"
-      end;
-    .[] | select(.samples > 0) |
-    "    " +
-    (if .drift == true then "[DRIFT] " elif .drift == false then "[OK]    " else "[INFO]  " end) +
-    pdisp($k10ns) +
-    " | freq=" + (.frequencyDeclared // "n/a") +
-    " | median=" + hms(.median) +
-    " | max=" + hms(.max) +
-    " | n=\(.samples)" +
-    (if .pausedState == "paused" then " | PAUSED" else "" end)
-  ' 2>/dev/null
-fi
-
-# Tell user which policies could not be analysed (frequency unknown or too few samples)
-RPO_NOT_ANALYSED=$((RPO_TOTAL - RPO_WITH_SAMPLES))
-if [ "$RPO_NOT_ANALYSED" -gt 0 ] 2>/dev/null; then
-  printf "\n  ${COLOR_CYAN}Not analysed (no/insufficient samples in 14d):${COLOR_RESET}\n"
-  # #51: "samples=0" alone used to look identical whether a policy is off or
-  # broken -- opposite verdicts. pausedState (published once, see
-  # paused_state() in JQ_SELECTOR_LIB) is what tells them apart here.
-  _ep "$EFFECTIVE_RPO" | jq -r --arg k10ns "$NAMESPACE" "$JQ_POLICY_KEY_LIB"'
-    .[] | select(.samples == 0) |
-    "    - " + pdisp($k10ns) + " (freq=" + (.frequencyDeclared // "manual") + ", samples=0" +
-    (if .pausedState == "paused" then ", PAUSED -- expected, not an incident"
-     elif .pausedState == "unknown" then ", paused-state unknown"
-     else "" end) + ")"
-  ' 2>/dev/null | head -10
-  if [ "$RPO_NOT_ANALYSED" -gt 10 ] 2>/dev/null; then
-    printf "    ... and $((RPO_NOT_ANALYSED - 10)) more\n"
-  fi
-fi
-
-### Unprotected Namespaces (NEW v1.5)
-printf "\n${COLOR_BOLD}[SHIELD] Namespace Protection${COLOR_RESET} ${COLOR_CYAN}(NEW)${COLOR_RESET}\n"
-printf "  ${COLOR_CYAN}(Based on $APP_POLICY_COUNT app policies, excludes DR/report system policies)${COLOR_RESET}\n"
-printf "  Total namespaces in cluster: $(_ep "$ALL_NAMESPACES" | jq 'length')\n"
-printf "  Application namespaces (non-system): $APP_NS_COUNT\n"
-printf "  Explicitly targeted by policies: $PROTECTED_NS_COUNT\n"
-# #51: paused policies are excluded from every count above (PROTECTED_NS_COUNT,
-# HAS_CATCHALL_POLICY, ...); this line says how many and, when the cluster's
-# CRD does not confirm the field exists, says so instead of a silent "0".
-if [ "$POLICY_PAUSED_SCHEMA_STATUS" != "schema_confirmed" ]; then
-  printf "  ${COLOR_YELLOW}[INFO]  Paused/enabled state could not be read (%s) -- coverage below assumes every policy is active, as it always has${COLOR_RESET}\n" "$POLICY_PAUSED_SCHEMA_STATUS"
-elif [ "$POLICY_PAUSED_COUNT" -gt 0 ] 2>/dev/null; then
-  printf "  ${COLOR_CYAN}Paused (excluded from coverage): $POLICY_PAUSED_COUNT${COLOR_RESET}\n"
-fi
-
-if [ "$APP_POLICY_COUNT" -eq 0 ] && [ "$POLICY_COLLECTION_PARTIAL" = "true" ]; then
-  printf "  ${COLOR_YELLOW}[INFO]  No application backup policy in the policy set that could be read (partial)${COLOR_RESET}\n"
-  printf "  ${COLOR_YELLOW}    Policies in namespaces that were not readable are unseen: this is NOT a verified absence.${COLOR_RESET}\n"
-elif [ "$APP_POLICY_COUNT" -eq 0 ]; then
-  printf "  ${COLOR_RED}[WARN]  No application backup policies found!${COLOR_RESET}\n"
-  printf "  ${COLOR_YELLOW}    Only system policies (DR/report) detected.${COLOR_RESET}\n"
-elif [ "$HAS_CATCHALL_POLICY" = "true" ]; then
-  printf "  ${COLOR_GREEN}[OK] Catch-all policy detected${COLOR_RESET} - All namespaces protected\n"
-  printf "  ${COLOR_CYAN}    Policy: $CATCHALL_POLICIES${COLOR_RESET}\n"
-elif [ "$APP_NS_COUNT" -eq 0 ] 2>/dev/null; then
-  printf "  ${COLOR_YELLOW}[INFO]  No application namespaces found${COLOR_RESET}\n"
-  printf "  ${COLOR_YELLOW}    All namespaces match system patterns (openshift-*, kube-*, etc.)${COLOR_RESET}\n"
-  if [ "$PROTECTED_NS_COUNT" -gt 0 ]; then
-    printf "  ${COLOR_CYAN}    Policies target system namespaces: $(_ep "$PROTECTED_NAMESPACES" | jq -r 'join(", ")')${COLOR_RESET}\n"
-  fi
-elif [ "$HAS_COMPLEX_SELECTOR" = "true" ] && [ "$PROTECTED_NS_COUNT" -eq 0 ]; then
-  printf "  ${COLOR_YELLOW}[WARN]  Cannot determine coverage${COLOR_RESET}\n"
-  printf "  ${COLOR_YELLOW}    Policies use label-based selectors: $COMPLEX_SELECTOR_POLICIES${COLOR_RESET}\n"
-  printf "  ${COLOR_YELLOW}    Coverage depends on namespace labels matching policy selectors${COLOR_RESET}\n"
-  if [ "$UNPROTECTED_COUNT" -gt 0 ]; then
-    printf "  ${COLOR_RED}    $UNPROTECTED_COUNT namespace(s) not matching any explicit selector:${COLOR_RESET}\n"
-    _ep "$UNPROTECTED_NS_JSON" | jq -r '.[:10][] | "      - \(.)"' 2>/dev/null
-  fi
-elif [ "$UNPROTECTED_COUNT" -eq 0 ]; then
-  printf "  ${COLOR_GREEN}[OK] All application namespaces are protected${COLOR_RESET}\n"
-  if [ "$PROTECTED_NS_COUNT" -gt 0 ]; then
-    printf "  ${COLOR_CYAN}    Targeted: $(_ep "$PROTECTED_NAMESPACES" | jq -r 'join(", ")')${COLOR_RESET}\n"
-  fi
-elif [ "$PROTECTION_POLICY_SET_PARTIAL" = "true" ]; then
-  # #58: not a gap -- possibly a namespace that a policy we could not read protects.
-  printf "  ${COLOR_YELLOW}[INFO]  $UNPROTECTED_COUNT namespace(s) are matched by no policy that was READ - NOT ASSESSED${COLOR_RESET}\n"
-  printf "  ${COLOR_YELLOW}    The policy set is partial (see Kasten Policies above): a policy in an unreadable namespace may protect them.${COLOR_RESET}\n"
-  _ep "$UNPROTECTED_NS_JSON" | jq -r '.[:10][] | "    - \(.)"' 2>/dev/null
-  if [ "$UNPROTECTED_COUNT" -gt 10 ]; then
-    printf "    ... and $((UNPROTECTED_COUNT - 10)) more\n"
-  fi
-else
-  printf "  ${COLOR_RED}[WARN]  $UNPROTECTED_COUNT unprotected namespace(s) detected:${COLOR_RESET}\n"
-  _ep "$UNPROTECTED_NS_JSON" | jq -r '.[:10][] | "    - \(.)"' 2>/dev/null
-  if [ "$UNPROTECTED_COUNT" -gt 10 ]; then
-    printf "    ... and $((UNPROTECTED_COUNT - 10)) more\n"
-  fi
-  # P2 (report-accuracy): split deliberate exclusions (Helm excludedApps /
-  # policy-level selector NotIn) from genuinely actionable gaps, so the
-  # headline unprotected count is not read as N gaps to fix when most of it
-  # is by design.
-  if [ "${DELIBERATELY_EXCLUDED_COUNT:-0}" -gt 0 ] 2>/dev/null; then
-    printf "  ${COLOR_CYAN}    Of which deliberately excluded (Helm excludedApps / policy exceptions): $DELIBERATELY_EXCLUDED_COUNT${COLOR_RESET}\n"
-    printf "  ${COLOR_YELLOW}    Actionable: $UNPROTECTED_ACTIONABLE_COUNT${COLOR_RESET}\n"
-  fi
-  if [ "$PROTECTED_NS_COUNT" -gt 0 ]; then
-    printf "  ${COLOR_GREEN}  Protected: $(_ep "$PROTECTED_NAMESPACES" | jq -r 'join(", ")')${COLOR_RESET}\n"
-  fi
-fi
-
-# Show complex selector info if applicable
-if [ "$HAS_COMPLEX_SELECTOR" = "true" ]; then
-  printf "  ${COLOR_YELLOW}[INFO]  Policies with label selectors: $COMPLEX_SELECTOR_POLICIES${COLOR_RESET}\n"
-  printf "  ${COLOR_YELLOW}    (May protect additional namespaces based on labels)${COLOR_RESET}\n"
-fi
-
-### Policy Analysis: empty + redundant (NEW v2.0 - patch 4/7)
-printf "\n${COLOR_BOLD}[POLICY-ANALYSIS] Policy Analysis${COLOR_RESET} ${COLOR_CYAN}(NEW v2.0)${COLOR_RESET}\n"
-printf "  ${COLOR_CYAN}Scope: $APP_POLICY_COUNT app policies (system DR/reports excluded)${COLOR_RESET}\n"
-
-# Paused/enabled state (#51)
-if [ "$POLICY_PAUSED_SCHEMA_STATUS" != "schema_confirmed" ]; then
-  printf "  ${COLOR_YELLOW}[INFO]${COLOR_RESET}  Paused/enabled state:  could not be read (%s)\n" "$POLICY_PAUSED_SCHEMA_STATUS"
-elif [ "$POLICY_PAUSED_COUNT" -gt 0 ] 2>/dev/null; then
-  printf "  ${COLOR_CYAN}[INFO]${COLOR_RESET}  Paused policies:       $POLICY_PAUSED_COUNT (excluded from coverage and redundant-pair checks)\n"
-  _ep "$POLICY_ANALYSIS" | jq -r --arg k10ns "$NAMESPACE" "$JQ_POLICY_KEY_LIB"'.resolved[]? | select(.pausedState == "paused") |
-    "    - " + pdisp($k10ns) + " | selector=" + .selectorKind + " | targeted namespaces=" + (.targetedCount | tostring)
-  ' 2>/dev/null | head -10
-  if [ "$POLICY_PAUSED_COUNT" -gt 10 ] 2>/dev/null; then
-    printf "    ... and $((POLICY_PAUSED_COUNT - 10)) more\n"
-  fi
-else
-  printf "  ${COLOR_GREEN}[OK]${COLOR_RESET} Paused policies:       0\n"
-fi
-
-# Empty policies (B3)
-if [ "$POLICY_EMPTY_COUNT" -eq 0 ] 2>/dev/null; then
-  printf "  ${COLOR_GREEN}[OK]${COLOR_RESET} Empty policies:        0 (all selectors match at least one existing namespace)\n"
-else
-  printf "  ${COLOR_RED}[WARN]${COLOR_RESET} Empty policies:        $POLICY_EMPTY_COUNT (selector matches no existing namespace)\n"
-  _ep "$POLICY_ANALYSIS" | jq -r --arg k10ns "$NAMESPACE" "$JQ_POLICY_KEY_LIB"'.empty[]? |
-    "    - " + pdisp($k10ns) +
-    " | selector=" + .selectorKind +
-    (if (.nonExistingReferences | length) > 0 then " | references non-existing: " + (.nonExistingReferences | join(", ")) else "" end)
-  ' 2>/dev/null | head -10
-fi
-
-# Non-existing references (informational, not necessarily empty)
-if [ "$POLICY_NONEXISTING_COUNT" -gt "$POLICY_EMPTY_COUNT" ] 2>/dev/null; then
-  EXTRA_NONEXISTING=$((POLICY_NONEXISTING_COUNT - POLICY_EMPTY_COUNT))
-  printf "  ${COLOR_YELLOW}[INFO]${COLOR_RESET}  Policies with dead refs:$EXTRA_NONEXISTING (matchNames includes some non-existing namespaces but still has live ones)\n"
-fi
-
-# Unresolvable policies (informational - operator NotIn etc.)
-if [ "$POLICY_UNRESOLVABLE_COUNT" -gt 0 ] 2>/dev/null; then
-  printf "  ${COLOR_CYAN}[INFO]${COLOR_RESET}  Unresolvable selectors:$POLICY_UNRESOLVABLE_COUNT (complex matchExpressions — NotIn/Exists/etc. — not statically resolved)\n"
-  _ep "$POLICY_ANALYSIS" | jq -r --arg k10ns "$NAMESPACE" "$JQ_POLICY_KEY_LIB"'.unresolvable[]? | "    - " + pdisp($k10ns) + " (" + .selectorKind + ")"' 2>/dev/null | head -5
-fi
-
-# Redundant pairs (B2)
-TOTAL_REDUNDANT=$((POLICY_REDUNDANT_GENUINE + POLICY_REDUNDANT_CATCHALL))
-if [ "$TOTAL_REDUNDANT" -eq 0 ] 2>/dev/null; then
-  printf "  ${COLOR_GREEN}[OK]${COLOR_RESET} Redundant policy pairs: 0 (no policies share both a namespace and an action)\n"
-else
-  if [ "$POLICY_REDUNDANT_GENUINE" -gt 0 ] 2>/dev/null; then
-    printf "  ${COLOR_YELLOW}[WARN]${COLOR_RESET} Redundant policy pairs: $POLICY_REDUNDANT_GENUINE genuine (two non-catchall policies overlap)\n"
-    _ep "$POLICY_ANALYSIS" | jq -r --arg k10ns "$NAMESPACE" '.redundantPairs[]? | select(.involvesCatchall | not) |
-      "    - [" + ([range(0; (.policies | length)) as $i | .policies[$i] + (if ((.policyNamespaces[$i] // $k10ns) != $k10ns) then " (ns: " + .policyNamespaces[$i] + ")" else "" end)] | join(" <-> ")) + "]" +
-      " | shared NS: " + (.sharedNamespaces | join(", ")) +
-      " | shared actions: " + (.sharedActions | join(", ")) +
-      (if .sameFrequency then " | same frequency" else " | different frequencies" end)
-    ' 2>/dev/null | head -10
-    if [ "$POLICY_REDUNDANT_GENUINE" -gt 10 ] 2>/dev/null; then
-      printf "    ... and $((POLICY_REDUNDANT_GENUINE - 10)) more (see JSON output)\n"
-    fi
-  else
-    printf "  ${COLOR_GREEN}[OK]${COLOR_RESET} Redundant policy pairs: 0 genuine\n"
-  fi
-  if [ "$POLICY_REDUNDANT_CATCHALL" -gt 0 ] 2>/dev/null; then
-    printf "  ${COLOR_CYAN}[INFO]${COLOR_RESET}  Redundant with catch-all: $POLICY_REDUNDANT_CATCHALL pair(s) (by-design when a catch-all policy exists)\n"
-  fi
-fi
-
-### Per-Namespace Protection Status (NEW v1.9)
-printf "\n${COLOR_BOLD}[NS-STATUS] Per-Namespace Protection Status${COLOR_RESET} ${COLOR_CYAN}(NEW v1.9)${COLOR_RESET}\n"
-printf "  Last successful action per application namespace (stale = > ${STALE_DAYS_THRESHOLD} days)\n"
-printf "  Application namespaces analyzed: $NS_PROTECTION_TOTAL\n"
-
-if [ "$NS_PROTECTION_TOTAL" -eq 0 ]; then
-  printf "  ${COLOR_YELLOW}[INFO]  No application namespaces to evaluate${COLOR_RESET}\n"
-else
-  if [ "$NS_NEVER_BACKED_UP" -gt 0 ]; then
-    printf "  ${COLOR_RED}[WARN] $NS_NEVER_BACKED_UP namespace(s) never successfully backed up${COLOR_RESET}\n"
-  fi
-  if [ "$NS_STALE_COUNT" -gt 0 ]; then
-    printf "  ${COLOR_YELLOW}[WARN] $NS_STALE_COUNT namespace(s) with stale last backup (>${STALE_DAYS_THRESHOLD}d)${COLOR_RESET}\n"
-  fi
-  FRESH=$((NS_PROTECTION_TOTAL - NS_STALE_COUNT - NS_NEVER_BACKED_UP))
-  [ "$FRESH" -lt 0 ] && FRESH=0
-  printf "  ${COLOR_GREEN}[OK]   $FRESH namespace(s) with recent successful backup${COLOR_RESET}\n"
-
-  printf "\n  Detail (showing up to 20):\n"
-  _ep "$NS_PROTECTION_STATUS" | jq -r '
-    sort_by(
-      if .lastBackup == null then "0000" else .lastBackup end
-    )
-    | .[0:20]
-    | .[]
-    | (if .lastBackup == null then "    [NEVER]"
-       elif .stale then "    [STALE]"
-       else "    [OK]   " end)
-      + " " + .namespace
-      + (if .lastBackup then "  last_backup=" + (.lastBackup | split("T")[0]) + " (" + ((.backupAgeDays|tostring)+"d") + ")" else "  last_backup=never" end)
-      + (if .lastExport then "  last_export=" + (.lastExport | split("T")[0]) else "" end)
-      + (if .lastRestore then "  last_restore=" + (.lastRestore | split("T")[0]) else "" end)
-  ' 2>/dev/null
-
-  if [ "$NS_PROTECTION_TOTAL" -gt 20 ]; then
-    printf "    ... and $((NS_PROTECTION_TOTAL - 20)) more (use --json for the full list)\n"
-  fi
-fi
-
-### K10 Resource Limits (NEW v1.5)
-printf "\n${COLOR_BOLD}[STATS] K10 Resource Limits${COLOR_RESET} ${COLOR_CYAN}(NEW)${COLOR_RESET}\n"
-printf "  K10 Pods: $K10_PODS_TOTAL\n"
-printf "  K10 Deployments: $K10_DEPLOYMENTS_TOTAL"
-if [ "${K10_MULTI_REPLICA:-0}" -gt 0 ] 2>/dev/null; then
-  printf " (${COLOR_GREEN}$K10_MULTI_REPLICA with multiple replicas${COLOR_RESET})"
-fi
-printf "\n"
-printf "  Total Containers: $K10_CONTAINERS_TOTAL\n"
-printf "  Containers with limits: "
-if [ "${K10_CONTAINERS_WITH_LIMITS:-0}" -gt 0 ] 2>/dev/null; then
-  printf "${COLOR_GREEN}$K10_CONTAINERS_WITH_LIMITS${COLOR_RESET}\n"
-else
-  printf "${COLOR_YELLOW}$K10_CONTAINERS_WITH_LIMITS${COLOR_RESET}\n"
-fi
-printf "  Containers without limits: "
-if [ "${K10_CONTAINERS_WITHOUT_LIMITS:-0}" -eq 0 ] 2>/dev/null; then
-  printf "${COLOR_GREEN}0${COLOR_RESET}\n"
-else
-  printf "${COLOR_YELLOW}$K10_CONTAINERS_WITHOUT_LIMITS${COLOR_RESET}\n"
-fi
-
-# Show deployments with replicas
-if [ "${K10_DEPLOYMENTS_TOTAL:-0}" -gt 0 ] 2>/dev/null; then
-  printf "\n  Deployment Replicas:\n"
-  echo "$K10_DEPLOYMENTS_SUMMARY" | jq -r '
-    .deployments[]? | 
-    "  - \(.name): \(.ready)/\(.replicas) ready" + (if .replicas > 1 then " *" else "" end)
-  ' 2>/dev/null | head -30
-  DEPLOY_COUNT=$(echo "$K10_DEPLOYMENTS_SUMMARY" | jq '.deployments | length' 2>/dev/null || echo "0")
-  if [ "${DEPLOY_COUNT:-0}" -gt 30 ] 2>/dev/null; then
-    printf "  ... and $((DEPLOY_COUNT - 30)) more deployments\n"
-  fi
-else
-  printf "\n  ${COLOR_YELLOW}No deployments found${COLOR_RESET}\n"
-fi
-
-# Show details per pod (top 15)
-if [ "$K10_PODS_TOTAL" -gt 0 ] 2>/dev/null; then
-  printf "\n  Pod Resource Details:\n"
-  echo "$K10_RESOURCES_SUMMARY" | jq -r '
-    .pods[:15][]? | 
-    "  - \(.name) [\(.status)]",
-    (.containers[]? | 
-      "      \(.name): CPU \(.requests_cpu)/\(.limits_cpu) | MEM \(.requests_mem)/\(.limits_mem)"
-    )
-  ' 2>/dev/null | head -60
-  if [ "$K10_PODS_TOTAL" -gt 15 ] 2>/dev/null; then
-    printf "  ... and $((K10_PODS_TOTAL - 15)) more pods\n"
-  fi
-fi
-
-### Catalog Size (NEW v1.5) + Free Space (NEW v1.6)
-printf "\n${COLOR_BOLD}[CATALOG] Catalog${COLOR_RESET}\n"
-printf "  PVC Name:   $CATALOG_PVC_NAME\n"
-printf "  Size:       $CATALOG_SIZE\n"
-if [ "$CATALOG_FREE_PERCENT" != "N/A" ]; then
-  # Color code based on free space: <10% red, <20% yellow, >=20% green
-  if [ "$CATALOG_FREE_PERCENT" -lt 10 ] 2>/dev/null; then
-    printf "  Free Space: ${COLOR_RED}${CATALOG_FREE_PERCENT}%%${COLOR_RESET} (Used: ${CATALOG_USED_PERCENT}%%)\n"
-    printf "  ${COLOR_RED}[WARN]  WARNING: Catalog storage critically low!${COLOR_RESET}\n"
-  elif [ "$CATALOG_FREE_PERCENT" -lt 20 ] 2>/dev/null; then
-    printf "  Free Space: ${COLOR_YELLOW}${CATALOG_FREE_PERCENT}%%${COLOR_RESET} (Used: ${CATALOG_USED_PERCENT}%%)\n"
-    printf "  ${COLOR_YELLOW}[WARN]  Consider expanding catalog storage${COLOR_RESET}\n"
-  else
-    printf "  Free Space: ${COLOR_GREEN}${CATALOG_FREE_PERCENT}%%${COLOR_RESET} (Used: ${CATALOG_USED_PERCENT}%%)\n"
-  fi
-else
-  printf "  Free Space: ${COLOR_YELLOW}N/A${COLOR_RESET} (could not determine)\n"
-fi
-
-### K10 Infrastructure Volumes (NEW): access mode + backend shape
-printf "\n${COLOR_BOLD}[DISK] K10 Infrastructure Volumes${COLOR_RESET}\n"
-printf "  ${COLOR_CYAN}Scope: PVCs created by the Kasten Helm chart. FileStore profile targets and\n"
-printf "         other PVCs in the namespace are listed separately and never flagged.${COLOR_RESET}\n"
-if [ "$K10_PVC_TOTAL" -eq 0 ] 2>/dev/null; then
-  printf "  ${COLOR_CYAN}No Helm-created K10 PVC visible in namespace $NAMESPACE${COLOR_RESET} (RBAC-limited, or K10 services use storage KDL cannot attribute)\n"
-else
-  printf "  Namespace:  $NAMESPACE ($K10_PVC_TOTAL assessed PVC(s), read: $K10_PVC_SOURCE, scope: $K10_PVC_SCOPE)\n"
-  _ep "$K10_INFRA_VOLUMES" | jq -r '
-    .[] |
-    "  - " + .name
-      + "  [" + (if ((.accessModes // []) | length) == 0 then "unknown" else (.accessModes | join(",")) end) + "]"
-      + "  sc=" + (.storageClass // "N/A")
-      + (if .storageClassFromDefault then " (cluster default)" else "" end)
-      + "  " + (.capacity // "N/A")
-      + (if .provisioner then "  via " + .provisioner else "  (StorageClass not readable)" end)
-  ' 2>/dev/null
-  if [ "$K10_PVC_RWX_COUNT" -gt 0 ] 2>/dev/null; then
-    printf "  ${COLOR_YELLOW}[WARN]  $K10_PVC_RWX_COUNT volume(s) in ReadWriteMany${COLOR_RESET} - these are single-writer volumes, ReadWriteOnce is sufficient\n"
-  fi
-  if [ "$K10_PVC_SHARED_FS_COUNT" -gt 0 ] 2>/dev/null; then
-    printf "  ${COLOR_YELLOW}[WARN]  $K10_PVC_SHARED_FS_COUNT volume(s) on a shared-filesystem backend${COLOR_RESET} - prefer a block-backed StorageClass (ceph-rbd over ceph-fs, managed disk over Azure Files, EBS over EFS)\n"
-  fi
-  if [ "$K10_PVC_RWX_COUNT" -gt 0 ] || [ "$K10_PVC_SHARED_FS_COUNT" -gt 0 ] 2>/dev/null; then
-    printf "  ${COLOR_YELLOW}        The catalog is a file-backed database: on a shared filesystem it can keep${COLOR_RESET}\n"
-    printf "  ${COLOR_YELLOW}        a stale advisory lock across a K10 upgrade, blocking the new catalog pod.${COLOR_RESET}\n"
-  fi
-  if [ "$K10_PVC_UNKNOWN_SC_COUNT" -gt 0 ] 2>/dev/null; then
-    printf "  ${COLOR_CYAN}[INFO]  $K10_PVC_UNKNOWN_SC_COUNT volume(s) whose StorageClass could not be resolved${COLOR_RESET} - backend shape not assessed\n"
-  fi
-  if [ "$K10_PVC_UNKNOWN_BACKEND_COUNT" -gt 0 ] 2>/dev/null; then
-    printf "  ${COLOR_CYAN}[INFO]  $K10_PVC_UNKNOWN_BACKEND_COUNT volume(s) on a provisioner KDL does not recognise${COLOR_RESET} - backend shape not assessed, check whether it is block or shared\n"
-  fi
-  if [ "$BP_K10_PVC_ACCESS_STATUS" = "OK" ]; then
-    printf "  ${COLOR_GREEN}[OK]${COLOR_RESET} All K10 infrastructure volumes are ReadWriteOnce on block-backed storage\n"
-  elif [ "$K10_PVC_RWX_COUNT" -eq 0 ] && [ "$K10_PVC_SHARED_FS_COUNT" -eq 0 ] && [ "$K10_PVC_BACKEND_UNASSESSED" -gt 0 ] 2>/dev/null; then
-    printf "  ${COLOR_CYAN}[INFO]${COLOR_RESET}  All access modes are ReadWriteOnce, but the backend shape of $K10_PVC_BACKEND_UNASSESSED volume(s) was not determined - no verdict\n"
-  fi
-  case "$K10_PVC_SCOPE" in *known-name*)
-    printf "  ${COLOR_CYAN}[INFO]  Helm labels absent - scoping fell back to the canonical K10 PVC name list;\n"
-    printf "          verify it matches this deployment before acting on the finding${COLOR_RESET}\n"
-  ;; esac
-fi
-if [ "$K10_PVC_EXCLUDED_COUNT" -gt 0 ] 2>/dev/null; then
-  printf "  Not assessed ($K10_PVC_EXCLUDED_COUNT PVC(s) in $NAMESPACE, out of scope):\n"
-  _ep "$K10_PVC_EXCLUDED" | jq -r '.[:10][] | "    - " + .name + "  [" + (if ((.accessModes // []) | length) == 0 then "unknown" else (.accessModes | join(",")) end) + "]  " + .reason' 2>/dev/null
-fi
-
-### Storage Repository Maintenance Status (NEW v2.4)
-printf "\n${COLOR_BOLD}[STORAGE] Repository Maintenance${COLOR_RESET} ${COLOR_CYAN}(NEW v2.4)${COLOR_RESET}\n"
-# Real ESC characters for the sed substitutions below. %b interprets the
-# backslash escapes the COLOR_* variables carry; sed does not, and silently
-# ate the backslash. Empty stays empty, so --no-color and a non-tty are
-# unaffected.
-_SR_RED=$(printf '%b' "$COLOR_RED")
-_SR_YELLOW=$(printf '%b' "$COLOR_YELLOW")
-_SR_GREEN=$(printf '%b' "$COLOR_GREEN")
-_SR_CYAN=$(printf '%b' "$COLOR_CYAN")
-_SR_RESET=$(printf '%b' "$COLOR_RESET")
-# The preconditions as published (summary.preconditionNotes), at the top of
-# the section whatever follows: the HTML prints the same sentences in its box.
-_sr_pre_notes() {
-  _ep "$SR_SUMMARY_JSON" | jq -r '(.preconditionNotes // [])[]
-      | (if .level == "warn" then "@SR_YELLOW@[WARN]@SR_RESET@" else "@SR_CYAN@[INFO]@SR_RESET@" end) + "  " + .text' 2>/dev/null \
-    | while IFS= read -r line; do
-        printf "  %s\n" "$line" | sed \
-          -e "s/@SR_YELLOW@/${_SR_YELLOW}/g" \
-          -e "s/@SR_CYAN@/${_SR_CYAN}/g" \
-          -e "s/@SR_RESET@/${_SR_RESET}/g"
-      done
-}
-if [ "$STORAGE_REPO_COUNT" -eq 0 ]; then
-  # Nothing listed, or nothing that answered: the published message is the
-  # whole summary, the words the HTML prints in its box.
-  printf "  ${COLOR_CYAN}[INFO]${COLOR_RESET}  %s\n" \
-    "$(_ep "$SR_SUMMARY_JSON" | jq -r '.message // "No Storage Repositories found (not using exports or imports)"' 2>/dev/null)"
-  _sr_pre_notes
-else
-  # The total as published: "N", or "N of M listed - K unreadable" when some
-  # did not answer, which replaces the separate warning line the terminal
-  # alone used to print.
-  printf "  %s: %s\n" "$(_ep "$SR_SUMMARY_JSON" | jq -r '.total.label // "Total repositories"' 2>/dev/null)" \
-    "$(_ep "$SR_SUMMARY_JSON" | jq -r --arg n "$STORAGE_REPO_COUNT" '.total.value // $n' 2>/dev/null)"
-  # Said here as well as in the HTML. "Durations exclude time spent queued" was
-  # stated in one renderer only, and the terminal prints the same number.
-  printf "  Status is evidence a run SUCCEEDED, not the newest timestamp. Durations exclude time spent queued.\n"
-  _sr_pre_notes
-  _ep "$STORAGE_REPO_MAINTENANCE" | jq -r '
-    .[] |
-    "  - " + .name
-      + " [\(.contentType)]"
-      + (if (.exportProfile // .importProfile) then " profile=" + (.exportProfile // .importProfile)
-         elif .policyName then " policy=" + .policyName
-         elif .profile != "N/A" then " profile=" + .profile
-         else "" end)
-      # The inner MaintenanceRun command window, which is the run itself.
-      # completedTime - scheduledTime absorbs queue time, overstates several
-      # times over, and goes negative on a hand-triggered run.
-      + ((if has("lastRunDurationHuman") then
-            (if .lastRunDurationHuman != null then .lastRunDurationHuman
-             else .lastRunSpanHuman end)
-          else .lastFullMaintenanceDurationHuman end) as $dur
-         | if $dur then " duration=" + $dur else "" end)
-      # Only when idle, and only the age: every row carrying "write=Nd" would
-      # double the noise for the one fact that changes the verdict.
-      + (if .profileMismatch == true then " profile-mismatch" else "" end)
-      + (if .inactive == true then " idle=" + (((.daysSinceLastWrite * 10) | round) / 10 | tostring) + "d" else "" end)
-      # The label and its colour, as published per repository (statusLabel,
-      # statusLevel): the terminal adds only the colour, the HTML only the
-      # badge. The markers become colours in the sed below.
-      + " " + (if .statusLevel == "error" then "@SR_RED@" elif .statusLevel == "warn" then "@SR_YELLOW@"
-               elif .statusLevel == "ok" then "@SR_GREEN@" else "@SR_CYAN@" end)
-      + "[" + ((.statusLabel // .status) | tostring) + "]@SR_RESET@",
-    # The sentences KDL.sh published for this row, verbatim and in the order
-    # the HTML prints them, indented under the row. Written once, in the
-    # status stage, so the three outputs cannot word them three ways. Never an
-    # empty line: the section ends at the first one.
-    (.rowNotes[]? | select(type == "string" and . != "") | "      " + .)
-  ' 2>/dev/null | while IFS= read -r line; do
-    # The COLOR_* variables hold the literal characters \033, which printf
-    # turns into ESC only when they appear in a FORMAT string. sed does not
-    # interpret them and consumes the backslash, so every coloured status
-    # printed a literal "033[0;33m[FAILING033[0m" into the report. Expand
-    # them once with %b and substitute the real escape.
-    printf "%s\n" "$line" | sed \
-      -e "s/@SR_RED@/${_SR_RED}/g" \
-      -e "s/@SR_YELLOW@/${_SR_YELLOW}/g" \
-      -e "s/@SR_GREEN@/${_SR_GREEN}/g" \
-      -e "s/@SR_CYAN@/${_SR_CYAN}/g" \
-      -e "s/@SR_RESET@/${_SR_RESET}/g"
-  done
-  # The section summary as published (storageRepositories.summary): the
-  # labels, counts and notes the HTML prints in its two cards, in the same
-  # order. Status rows count every repository once; context rows are already
-  # counted by status.
-  _ep "$SR_SUMMARY_JSON" | jq -r '
-    def tag: if . == "error" then "@SR_RED@[FAIL]@SR_RESET@"
-             elif . == "warn" then "@SR_YELLOW@[WARN]@SR_RESET@"
-             elif . == "ok" then "@SR_GREEN@[OK]@SR_RESET@"
-             else "@SR_CYAN@[INFO]@SR_RESET@" end;
-    (if ((.status // []) | length) > 0 then "  " + .statusNote else empty end),
-    (.status[]? | "  " + (.level | tag) + "  " + .label + ": " + (.count | tostring)),
-    (if ((.context // []) | length) > 0 then "  " + .contextNote else empty end),
-    (.context[]? | ("  " + (.level | tag) + "  " + .label + ": " + (.count | tostring)),
-                   ((.note // empty) | "          " + .),
-                   (.parts[]? | "          " + .label + ": " + (.count | tostring)))
-  ' 2>/dev/null | while IFS= read -r line; do
-    printf "%s\n" "$line" | sed \
-      -e "s/@SR_RED@/${_SR_RED}/g" \
-      -e "s/@SR_YELLOW@/${_SR_YELLOW}/g" \
-      -e "s/@SR_GREEN@/${_SR_GREEN}/g" \
-      -e "s/@SR_CYAN@/${_SR_CYAN}/g" \
-      -e "s/@SR_RESET@/${_SR_RESET}/g"
-  done
-fi
-
-### Orphaned RestorePoints (NEW v1.5)
-printf "\n${COLOR_BOLD}[TRASH] Orphaned RestorePoints${COLOR_RESET} ${COLOR_CYAN}(NEW)${COLOR_RESET}\n"
-if [ "$ORPHANED_RP_STATUS" = "NOT_ASSESSED" ]; then
-  printf "  ${COLOR_YELLOW}[INFO]${COLOR_RESET} Not assessed - the computation failed; this is NOT a verified zero\n"
-elif [ "$ORPHANED_RP_COUNT" -eq 0 ] && [ "$ORPHANED_RP_STATUS" = "PARTIAL" ]; then
-  printf "  ${COLOR_YELLOW}[INFO]${COLOR_RESET} No orphan confirmed, but this is NOT a clean verdict (see below)\n"
-  if [ "$CRP_READ" != true ]; then
-    printf "  ${COLOR_YELLOW}    ClusterRestorePoints could not be listed (RBAC on 'clusterrestorepoints', or not served): an orphan among them cannot be ruled out${COLOR_RESET}\n"
-  fi
-elif [ "$ORPHANED_RP_COUNT" -eq 0 ]; then
-  printf "  ${COLOR_GREEN}[OK] No orphaned RestorePoints detected${COLOR_RESET}\n"
-else
-  printf "  ${COLOR_YELLOW}[WARN]  $ORPHANED_RP_COUNT orphaned RestorePoint(s) found${COLOR_RESET}\n"
-  _ep "$ORPHANED_RP" | jq -r '.[:5][] | "    - \(.name) [\(.namespace)]"' 2>/dev/null
-  if [ "$CRP_READ" != true ]; then
-    printf "  ${COLOR_YELLOW}    ClusterRestorePoints could not be listed (RBAC on 'clusterrestorepoints', or not served): the list above may be incomplete${COLOR_RESET}\n"
-  fi
-fi
-if [ "${ORPHANED_RP_UNVERIFIABLE_COUNT:-0}" -gt 0 ] 2>/dev/null; then
-  printf "  ${COLOR_YELLOW}    $ORPHANED_RP_UNVERIFIABLE_COUNT RestorePoint(s) name a policy in a namespace that could not be read: orphan status unknown (partial policy set)${COLOR_RESET}\n"
-fi
-if [ "${RP_UNATTRIBUTABLE_COUNT:-0}" -gt 0 ] 2>/dev/null; then
-  printf "  ${COLOR_CYAN}    $RP_UNATTRIBUTABLE_COUNT RestorePoint(s) have no source action name (not attributable)${COLOR_RESET}\n"
-fi
-if [ "${RP_IMPORTED_COUNT:-0}" -gt 0 ] 2>/dev/null; then
-  printf "  ${COLOR_CYAN}    $RP_IMPORTED_COUNT imported RestorePoint(s) not assessed (retired by the source cluster)${COLOR_RESET}\n"
-fi
-
-### Residual Snapshots (NEW v2.5)
-printf "\n${COLOR_BOLD}[SNAP] Residual Snapshots${COLOR_RESET} ${COLOR_CYAN}(NEW v2.5)${COLOR_RESET}\n"
-printf "  Local snapshots older than $RESIDUAL_SNAPSHOT_THRESHOLD_DAYS days (RestorePointContents, exports excluded)\n"
-if [ "$RESIDUAL_SNAP_STATUS" = "NOT_ASSESSED" ]; then
-  printf "  ${COLOR_YELLOW}[INFO]${COLOR_RESET} Not assessed - RestorePointContents could not be listed or parsed; this is NOT a verified zero\n"
-else
-  if [ "$CRP_READ" = true ]; then
-    printf "  RestorePointContents listed: $RESIDUAL_SNAP_LISTED, ClusterRestorePoints: $CRP_LISTED ($RESIDUAL_SNAP_LOCAL_COUNT local snapshot(s))\n"
-  else
-    printf "  RestorePointContents listed: $RESIDUAL_SNAP_LISTED ($RESIDUAL_SNAP_LOCAL_COUNT local snapshot(s))\n"
-    printf "  ${COLOR_YELLOW}    ClusterRestorePoints could not be listed (RBAC on 'clusterrestorepoints', or not served): a residual one cannot be ruled out${COLOR_RESET}\n"
-  fi
-  if [ "$RESIDUAL_SNAP_IMPORTED_COUNT" -gt 0 ]; then
-    printf "  ${COLOR_CYAN}    $RESIDUAL_SNAP_IMPORTED_COUNT imported restore point(s) not assessed (retired by the source cluster)${COLOR_RESET}\n"
-  fi
-  if [ "$RESIDUAL_SNAP_UNRETAINED_COUNT" -gt 0 ]; then
-    printf "  ${COLOR_YELLOW}[WARN]  $RESIDUAL_SNAP_UNRETAINED_COUNT residual snapshot(s) no live policy retains${COLOR_RESET}\n"
-    printf "  ${COLOR_CYAN}    on demand: $RESIDUAL_SNAP_ONDEMAND_COUNT | policy deleted: $RESIDUAL_SNAP_POLICY_DELETED_COUNT | application gone: $RESIDUAL_SNAP_UNBOUND_COUNT | past declared retention: $RESIDUAL_SNAP_OVER_RETENTION_COUNT | manual run, no expiration: $RESIDUAL_SNAP_MANUAL_NOEXP_COUNT | manual run, expiry passed: $RESIDUAL_SNAP_MANUAL_EXPIRED_COUNT${COLOR_RESET}\n"
-    _ep "$RESIDUAL_SNAPSHOTS" | jq -r '.[:5][] | "    - \(.name) [\(if .kind == "ClusterRestorePoint" then "(cluster-scoped)" elif .appNamespace == "" then "unknown" else .appNamespace end)] \(((.ageDays * 10 | floor) / 10) as $a | if ($a | floor) == $a then ($a | floor) else $a end)d (\(.reason)\(if .reason == "manual-expired" and .state == "Unbound" then "; RestorePoint already removed, content left Unbound" else "" end))"' 2>/dev/null
-  elif [ "$CRP_READ" != true ]; then
-    printf "  ${COLOR_YELLOW}[INFO]${COLOR_RESET} No residual snapshot identified among the RestorePointContents, but this is NOT a clean pass (ClusterRestorePoints not read)\n"
-  elif [ "$RESIDUAL_SNAP_LOCAL_COUNT" -eq 0 ]; then
-    printf "  ${COLOR_GREEN}[OK] No local snapshots in the catalog${COLOR_RESET}\n"
-  elif [ $((RESIDUAL_SNAP_UNKNOWN_AGE_COUNT + RESIDUAL_SNAP_UNVERIFIABLE_COUNT + RESIDUAL_SNAP_RETENTION_UNKNOWN_COUNT + RESIDUAL_SNAP_MANUAL_UNKNOWN_COUNT)) -gt 0 ]; then
-    # No finding identified, but not a clean pass either: something could not
-    # be established. Claiming "all retained by a live policy" here was a
-    # positive statement the data did not support, printed one line above the
-    # warning that contradicted it.
-    printf "  ${COLOR_YELLOW}[INFO]${COLOR_RESET} No residual snapshot identified, but $((RESIDUAL_SNAP_UNKNOWN_AGE_COUNT + RESIDUAL_SNAP_UNVERIFIABLE_COUNT + RESIDUAL_SNAP_RETENTION_UNKNOWN_COUNT + RESIDUAL_SNAP_MANUAL_UNKNOWN_COUNT)) snapshot(s) could not be assessed - see below\n"
-  elif [ "$RESIDUAL_SNAP_COUNT" -eq 0 ]; then
-    printf "  ${COLOR_GREEN}[OK] No local snapshot past the threshold${COLOR_RESET}\n"
-  else
-    printf "  ${COLOR_GREEN}[OK] No residual snapshot: all $RESIDUAL_SNAP_COUNT past the threshold are accounted for (retained by a live policy or an unexpired expiry date, or managed by Kasten)${COLOR_RESET}\n"
-  fi
-  # Past the threshold but retained by a live policy: GFS monthlies and
-  # yearlies land here, so this is context, never a finding.
-  if [ "$RESIDUAL_SNAP_RETAINED_COUNT" -gt 0 ]; then
-    printf "  ${COLOR_CYAN}    $RESIDUAL_SNAP_RETAINED_COUNT past the threshold but retained by a live policy (expected with GFS retention)${COLOR_RESET}\n"
-  fi
-  if [ "$RESIDUAL_SNAP_MANUAL_EXPIRES_COUNT" -gt 0 ]; then
-    printf "  ${COLOR_CYAN}    $RESIDUAL_SNAP_MANUAL_EXPIRES_COUNT manual run(s) past the threshold but still inside their expiry date (Kasten retires them; not counted as residual)${COLOR_RESET}\n"
-  fi
-  if [ "$RESIDUAL_SNAP_K10_DR_COUNT" -gt 0 ]; then
-    printf "  ${COLOR_CYAN}    $RESIDUAL_SNAP_K10_DR_COUNT Kasten disaster-recovery manual run(s) with no expiry not assessed (managed by Kasten)${COLOR_RESET}\n"
-  fi
-  if [ "$RESIDUAL_SNAP_MANUAL_UNKNOWN_COUNT" -gt 0 ]; then
-    printf "  ${COLOR_YELLOW}    $RESIDUAL_SNAP_MANUAL_UNKNOWN_COUNT manual run(s) carry an expiresAt label that could not be parsed (expiry unknown, not counted either way)${COLOR_RESET}\n"
-  fi
-  if [ "$RESIDUAL_SNAP_UNVERIFIABLE_COUNT" -gt 0 ]; then
-    printf "  ${COLOR_YELLOW}    $RESIDUAL_SNAP_UNVERIFIABLE_COUNT carry a policy name that could not be checked (policy list empty, unreadable or partial)${COLOR_RESET}\n"
-  fi
-  if [ "$RESIDUAL_SNAP_RETENTION_UNKNOWN_COUNT" -gt 0 ]; then
-    printf "  ${COLOR_YELLOW}    $RESIDUAL_SNAP_RETENTION_UNKNOWN_COUNT belong to a policy declaring no snapshot retention (window unknown)${COLOR_RESET}\n"
-  fi
-  if [ "$RESIDUAL_SNAP_UNKNOWN_AGE_COUNT" -gt 0 ]; then
-    printf "  ${COLOR_YELLOW}    $RESIDUAL_SNAP_UNKNOWN_AGE_COUNT with an absent or unparsable timestamp (age unknown, not counted either way)${COLOR_RESET}\n"
-  fi
-  if [ "$RESIDUAL_SNAP_UNRETAINED_COUNT" -gt 0 ] && [ "$RESIDUAL_SNAP_OLDEST_UNRET_DAYS" -gt 0 ] 2>/dev/null; then
-    printf "  ${COLOR_CYAN}    oldest residual snapshot: $RESIDUAL_SNAP_OLDEST_UNRET_DAYS days${COLOR_RESET}\n"
-  fi
-  # Printed only when at least one size is known, and never called reclaimable
-  # space: what the storage layer reports back varies by CSI driver.
-  if [ "$RESIDUAL_SNAP_BYTES" -gt 0 ] 2>/dev/null; then
-    printf "  ${COLOR_CYAN}    reported physical size: ~$((RESIDUAL_SNAP_BYTES / 1073741824)) GiB over $((RESIDUAL_SNAP_COUNT - RESIDUAL_SNAP_SIZE_UNKNOWN_COUNT)) snapshot(s)${COLOR_RESET}\n"
-  fi
-  if [ "$RESIDUAL_SNAP_SIZE_UNKNOWN_COUNT" -gt 0 ]; then
-    printf "  ${COLOR_CYAN}    $RESIDUAL_SNAP_SIZE_UNKNOWN_COUNT report no physical size (unknown, not zero)${COLOR_RESET}\n"
-  fi
-  # Snapshots with no expiry (issue #63): information over local AND exported
-  # content, never a finding on its own. Exports sit in the export repository,
-  # so they are not residual snapshots and do not move the best practice.
-  printf "  ${COLOR_BOLD}Snapshots with no expiry${COLOR_RESET} (all RestorePointContents, local and exported, imports excluded)\n"
-  if [ "$(_ep "$RESIDUAL_EXPIRY" | jq -r '.status // "NOT_ASSESSED"')" != "OK" ]; then
-    printf "  ${COLOR_YELLOW}[INFO]${COLOR_RESET} Expiry not assessed - not a verified zero\n"
-  else
-    printf "  ${COLOR_CYAN}    scheduled, N/A (retention carried by the policy): $(_ep "$RESIDUAL_EXPIRY" | jq -r '.scheduledNA')${COLOR_RESET}\n"
-    printf "  ${COLOR_CYAN}    manual runs with no expiration: $(_ep "$RESIDUAL_EXPIRY" | jq -r '.manualNoExpiration') ($(_ep "$RESIDUAL_EXPIRY" | jq -r '.manualNoExpirationLocal') local, $(_ep "$RESIDUAL_EXPIRY" | jq -r '.manualNoExpirationExported') exported) - nothing ever retires them${COLOR_RESET}\n"
-    printf "  ${COLOR_CYAN}    manual runs with an expiry date: $(_ep "$RESIDUAL_EXPIRY" | jq -r '.manualWithExpiry') ($(_ep "$RESIDUAL_EXPIRY" | jq -r '.manualExpiryPassed') past it by more than $(_ep "$RESIDUAL_EXPIRY" | jq -r '.graceDays') days, $(_ep "$RESIDUAL_EXPIRY" | jq -r '.unparseable') unparsable)${COLOR_RESET}\n"
-    if [ "$(_ep "$RESIDUAL_EXPIRY" | jq -r '.drPolicy')" -gt 0 ]; then
-      printf "  ${COLOR_CYAN}    $(_ep "$RESIDUAL_EXPIRY" | jq -r '.drPolicy') Kasten disaster-recovery snapshot(s) excluded from the counts above (managed by Kasten)${COLOR_RESET}\n"
-    fi
-    _ep "$RESIDUAL_EXPIRY" | jq -r '.items[:5][] | "    - \(.name) [\(if .appNamespace == "" then "unknown" else .appNamespace end)] policy \(if .policy == "" then "none" else .policy end) \(if .ageDays == null then "age unknown" else (((.ageDays * 10 | floor) / 10) as $a | (if ($a | floor) == $a then ($a | floor) else $a end | tostring) + "d") end) (\(if .exported then "exported" else "local" end))"' 2>/dev/null
-    printf "  ${COLOR_CYAN}    Information only. Label semantics (isRunNow, expiresAt) verified on Kasten 9.0.x only.${COLOR_RESET}\n"
-  fi
-fi
-
-### RestorePoints by Namespace - Top 5 (NEW v1.9)
-printf "\n${COLOR_BOLD}[RP-DIST] RestorePoints by Namespace - Top 5${COLOR_RESET} ${COLOR_CYAN}(NEW v1.9)${COLOR_RESET}\n"
-RP_TOP_LEN=$(_ep "$RP_BY_NAMESPACE_TOP5" | jq 'length // 0' 2>/dev/null)
-if [ "${RP_TOP_LEN:-0}" -eq 0 ]; then
-  printf "  ${COLOR_YELLOW}[INFO] No RestorePoints found${COLOR_RESET}\n"
-else
-  _ep "$RP_BY_NAMESPACE_TOP5" | jq -r '.[] | "  - \(.namespace): \(.count) RP(s)"' 2>/dev/null
-fi
-
-### Blueprints & Bindings
-printf "\n${COLOR_BOLD}[WRENCH] Kanister Blueprints${COLOR_RESET}\n"
-printf "  Blueprints: $BLUEPRINT_COUNT\n"
-if [ "$BLUEPRINT_COUNT" -gt 0 ]; then
-  jq -r '.items[] | "  - \(.metadata.name) (ns: \(.metadata.namespace // "cluster-scoped")) actions: \((.actions // .spec.actions // {}) | keys | join(", "))"' "$BLUEPRINTS_FILE" 2>/dev/null
-fi
-printf "  Blueprint Bindings: $BINDING_COUNT\n"
-if [ "$BINDING_COUNT" -gt 0 ]; then
-  jq -r '.items[] | "  - \(.metadata.name) -> \(.spec.blueprintRef.name)"' "$BINDINGS_FILE" 2>/dev/null
-fi
-if [ "$BLUEPRINT_COUNT" -eq 0 ] && [ "$BINDING_COUNT" -eq 0 ]; then
-  printf "  ${COLOR_YELLOW}[INFO]  Consider using Blueprints for database-consistent backups${COLOR_RESET}\n"
-fi
-
-### TransformSets
-printf "\n${COLOR_BOLD}[RESTORE] Transform Sets${COLOR_RESET}\n"
-if [ "$TRANSFORMSET_COUNT" -gt 0 ]; then
-  printf "  TransformSets: ${COLOR_GREEN}$TRANSFORMSET_COUNT${COLOR_RESET}\n"
-  _ep "$TRANSFORMSETS_JSON" | jq -r '.items[] | "  - \(.metadata.name) (\(.spec.transforms | length) transforms)"'
-else
-  printf "  TransformSets: 0\n"
-  printf "  ${COLOR_YELLOW}[INFO]  TransformSets are useful for DR and cross-cluster migrations${COLOR_RESET}\n"
-fi
-
-### Monitoring
-printf "\n${COLOR_BOLD}[CHART] Monitoring${COLOR_RESET}\n"
-if [ "$PROMETHEUS_ENABLED" = "true" ]; then
-  printf "  Prometheus: ${COLOR_GREEN}ENABLED${COLOR_RESET} ($PROMETHEUS_RUNNING pods running)\n"
-  if [ "$PROM_REMOTE_WRITE_ENABLED" = "true" ]; then
-    printf "  Remote Write: ${COLOR_GREEN}ENABLED${COLOR_RESET} (from $PROM_CM_NAME)\n"
-  elif [ "$PROM_REMOTE_WRITE_ENABLED" = "false" ]; then
-    printf "  Remote Write: ${COLOR_CYAN}NOT CONFIGURED${COLOR_RESET} (optional - for shipping metrics off-cluster)\n"
-  else
-    printf "  Remote Write: ${COLOR_CYAN}NOT ASSESSED${COLOR_RESET} (Prometheus config not readable)\n"
-  fi
-else
-  printf "  Prometheus: ${COLOR_YELLOW}NOT DETECTED${COLOR_RESET}\n"
-fi
-
-### Virtualization (NEW v1.7)
-printf "\n${COLOR_BOLD}[VM]  Virtualization${COLOR_RESET}\n"
-if [ "$VM_CRD_EXISTS" = "true" ]; then
-  printf "  Platform:           ${COLOR_BOLD}$VIRT_PLATFORM${COLOR_RESET}"
-  if [ "$VIRT_VERSION" != "unknown" ] && [ "$VIRT_VERSION" != "N/A" ]; then
-    printf " ($VIRT_VERSION)"
-  fi
-  printf "\n"
-  printf "  Total VMs:          $TOTAL_VMS"
-  if [ "$TOTAL_VMS" -gt 0 ]; then
-    printf " (${COLOR_GREEN}$VMS_RUNNING running${COLOR_RESET}"
-    if [ "$VMS_STOPPED" -gt 0 ]; then
-      printf ", ${COLOR_YELLOW}$VMS_STOPPED stopped${COLOR_RESET}"
-    fi
-    printf ")"
-  fi
-  printf "\n"
-
-  if [ "$TOTAL_VMS" -gt 0 ]; then
-    printf "  VM Policies:        $VM_POLICY_COUNT"
-    if [ "$VM_POLICY_COUNT" -gt 0 ]; then
-      printf " (byRef: $VM_POLICY_REF_COUNT, byLabel: $VM_POLICY_LABEL_COUNT)"
-    fi
-    printf "\n"
-
-    if [ "$VM_POLICY_COUNT" -gt 0 ]; then
-      # byLabel policies (Kasten 9.0) select by namespace pattern + VM labels,
-      # so print the label selector rather than a (non-existent) VM ref list.
-      _ep "$VM_POLICY_DETAILS_JSON" | jq -r '.[] |
-        "    - \(.name) [\(.frequency)] (\(.selectorKind)) -> " +
-        (
-          [ (if (.vmRefs | length) > 0 then (.vmRefs | join(", ")) else empty end),
-            (if (.vmNamespaces | length) > 0 then
-               "ns=" + (.vmNamespaces | join(",")) +
-               (if (.vmLabels | length) > 0
-                then " labels=" + ([.vmLabels | to_entries[] | "\(.key)=\(.value)"] | join(","))
-                else " labels=<none: all VMs in namespace>" end)
-             else empty end)
-          ] | join(" | ")
-        )'
-    fi
-
-    # Protection summary
-    if [ "$UNPROTECTED_VM_COUNT" -eq 0 ]; then
-      printf "  Protected VMs:      ${COLOR_GREEN}$PROTECTED_VM_COUNT / $TOTAL_VMS${COLOR_RESET}\n"
-    elif [ "$PROTECTED_VM_COUNT" -gt 0 ]; then
-      printf "  Protected VMs:      ${COLOR_YELLOW}$PROTECTED_VM_COUNT / $TOTAL_VMS${COLOR_RESET} ($UNPROTECTED_VM_COUNT unprotected)\n"
-    else
-      printf "  Protected VMs:      ${COLOR_RED}0 / $TOTAL_VMS${COLOR_RESET} (no coverage detected)\n"
-    fi
-    printf "    via VM policies: $VM_PROTECTED_BY_VM_POLICY | via namespace policies: $VM_COVERED_BY_NS_POLICY\n"
-    if [ "$UNPROTECTED_VM_COUNT" -gt 0 ]; then
-      printf "  ${COLOR_YELLOW}Unprotected:${COLOR_RESET}        "
-      _ep "$UNPROTECTED_VM_LIST" | jq -r 'if length > 10 then (.[0:10] | join(", ")) + " (+\(length - 10) more)" else join(", ") end'
-    fi
-
-    printf "  VM RestorePoints:   $VM_RESTORE_POINTS\n"
-
-    # Snapshot consistency (v2.2.0) — a crash-consistent VM restore point means
-    # the guest was not quiesced, so the restore may need application recovery.
-    if [ "$(_ep "$VM_RP_CONSISTENCY" | jq '.total // 0')" -gt 0 ] 2>/dev/null; then
-      printf "  Snapshot Consistency: "
-      if [ "$VM_RP_CRASH_CONSISTENT" -gt 0 ] 2>/dev/null; then
-        printf "${COLOR_YELLOW}%s crash-consistent${COLOR_RESET}, %s application-consistent" \
-          "$(_ep "$VM_RP_CONSISTENCY" | jq -r '.crashConsistent')" \
-          "$(_ep "$VM_RP_CONSISTENCY" | jq -r '.applicationConsistent')"
+def sec_license:
+  .license as $l
+  | "",
+    "@C_BOLD@[LICENSE] License Information@C_RESET@",
+    ( if $l.status == "NOT_FOUND" then
+        "  @C_YELLOW@[WARN]  No license secret detected@C_RESET@"
+      elif $l.status == "ERROR" then
+        "  @C_YELLOW@[WARN]  License information could not be computed (jq error); this is NOT 'no license'@C_RESET@"
       else
-        printf "${COLOR_GREEN}%s application-consistent${COLOR_RESET}" \
-          "$(_ep "$VM_RP_CONSISTENCY" | jq -r '.applicationConsistent')"
-      fi
-      _unk=$(_ep "$VM_RP_CONSISTENCY" | jq -r '.unknown')
-      [ "$_unk" -gt 0 ] 2>/dev/null && printf ", %s not reported" "$_unk"
-      printf "\n"
-    fi
+        ($l.parseableCount // 0) as $parseable
+        | (($l.unparseable | length) // 0) as $unparseable
+        | "  Secrets found:    \($l.secretCount // 0) (\($parseable) parseable, \($unparseable) unparseable)",
+          ( if $unparseable > 0 then
+              ($l.unparseable[]? | "  Unparseable:      \(.secret) (\(.reason))")
+            else empty end ),
+          ( $l.licenses | to_entries[] | .key as $i | .value as $x |
+            "\n  License #\($i + 1): \($x.secret)"
+            + "\n    Customer:       \($x.customer)"
+            + "\n    License ID:     \($x.id)"
+            + "\n    Type:           \($x.type)"
+            + "\n    Product:        \($x.product)"
+            + "\n    Valid:          \($x.dateStart | sub("T.*"; "")) -> \($x.dateEnd | sub("T.*"; ""))"
+              + (if $x.daysRemaining == null then "" else " (\($x.daysRemaining) days remaining)" end)
+            + "\n    Status:         \($x.status)"
+            + "\n    Node Limit:     \($x.nodes)"
+            + "\n    Features:       \($x.features)" ),
+          "",
+          "  Node Limit Reconciliation:",
+          "    From secrets:   \($l.nodeLimitAggregate.fromSecrets) (sum across \($parseable) license(s))",
+          "    From Report CR: \($l.nodeLimitAggregate.fromReportCR // "n/a")",
+          ( if $l.nodeLimitAggregate.mismatch == true then
+              "    @C_YELLOW@[WARN]          Mismatch detected - K10 may apply internal caps or license\n                    logic not visible from the secret payload@C_RESET@"
+            else empty end ),
+          ( $l.nodeConsumption as $c
+            | "",
+              ( if $c.status == "NOT_ASSESSED" then
+                  "  Node Consumption: @C_YELLOW@[INFO] not assessed (RBAC - node listing denied)@C_RESET@"
+                elif $c.status == "EXCEEDED" then
+                  "  Node Consumption: @C_RED@[FAIL] \($c.current) / \($c.limit) (EXCEEDED)@C_RESET@"
+                else
+                  "  Node Consumption: @C_GREEN@[OK] \($c.current) / \($c.limit)@C_RESET@"
+                end ),
+              ( ($c.paidLimit | tostring) as $pl
+                | if $c.paidStatus == "NOT_ASSESSED" then
+                    "  Paid Entitlement: @C_YELLOW@[INFO] not assessed (RBAC - node listing denied)@C_RESET@"
+                  elif $c.paidStatus == "EXCEEDS_PAID" then
+                    "  Paid Entitlement: @C_RED@[FAIL] \($c.current) / \($pl) (consumption exceeds paid licenses)@C_RESET@"
+                  elif $c.paidStatus == "NO_PAID_LICENSE" then
+                    "  Paid Entitlement: @C_YELLOW@[WARN] no paid (non-trial) license detected@C_RESET@"
+                  elif $pl != "unlimited" and $pl != "none" then
+                    "  Paid Entitlement: @C_GREEN@[OK] \($c.current) / \($pl)@C_RESET@"
+                  else empty end ),
+              ( if $c.trialInflating == true then
+                  "    @C_YELLOW@[WARN]          A TRIAL license is inflating the effective node limit; the\n                    deployment only stays within limit because of it@C_RESET@"
+                else empty end ) )
+      end );
 
-    # Freeze configuration
-    printf "  Guest Freeze:       "
-    if [ "$VMS_FREEZE_DISABLED" -eq 0 ]; then
-      printf "${COLOR_GREEN}Enabled${COLOR_RESET} (timeout: $FREEZE_TIMEOUT)\n"
+def sec_health:
+  .health as $h
+  | "",
+    "@C_BOLD@[HEALTH] Health Status@C_RESET@",
+    "  Pods:",
+    "    Total:   \($h.pods.total)",
+    "    Running: \($h.pods.running)",
+    "    Ready:   \($h.pods.ready)",
+    "",
+    "  Backup Health (Last 14 Days):",
+    "    Total Actions:    \($h.backups.totalActions)",
+    "    Finished Actions: \($h.backups.finishedActions) (Complete + Failed)",
+    "    Backup Actions:   \($h.backups.backupActions.total) (@C_GREEN@\($h.backups.backupActions.completed) ok@C_RESET@, @C_RED@\($h.backups.backupActions.failed) failed@C_RESET@)",
+    "    Export Actions:   \($h.backups.exportActions.total) (@C_GREEN@\($h.backups.exportActions.completed) ok@C_RESET@, @C_RED@\($h.backups.exportActions.failed) failed@C_RESET@)",
+    "    Restore Points:   \($h.backups.restorePoints)",
+    ( $h.backups.successRate as $sr
+      | if $sr != "N/A" then
+          ( ($sr | tonumber) as $n
+            | (if $n > 95 then "GREEN" elif $n > 80 then "YELLOW" else "RED" end) as $c
+            | "    Success Rate:     @C_\($c)@\($sr)%@C_RESET@ @C_CYAN@(of finished actions)@C_RESET@" )
+        else "    Success Rate:     N/A" end );
+
+def sec_restore:
+  .health.backups.restoreActions as $ra
+  | "",
+    "@C_BOLD@[RESTORE] Restore Actions History@C_RESET@ @C_CYAN@(NEW)@C_RESET@",
+    "  Total:     \($ra.total)",
+    "  Completed: @C_GREEN@\($ra.completed)@C_RESET@",
+    "  Failed:    @C_RED@\($ra.failed)@C_RESET@",
+    "  Running:   \($ra.running)",
+    ( if $ra.total > 0 then
+        "  Recent restores:",
+        limit(5; $ra.recent[] | "    - \(.timestamp | if type == "string" then split("T")[0] else "unknown time" end) | \(.state) | \(.targetNamespace)")
+      else empty end );
+
+def sec_failed:
+  .failedActionsTop5 as $f
+  | "",
+    "@C_BOLD@[FAIL] Failed Actions - Top 5@C_RESET@ @C_CYAN@(NEW v1.9)@C_RESET@",
+    ( if $f.status == "NOT_ASSESSED" then
+        "  @C_YELLOW@[INFO]@C_RESET@ Not assessed - the failed-action list could not be built (\($f.total) failed action(s) counted); this is NOT 'no failed actions'"
+      elif $f.count == 0 then
+        "  @C_GREEN@[OK] No failed actions found@C_RESET@"
+      else
+        "  @C_RED@\($f.count) recent failure(s)@C_RESET@ (most recent first):",
+        ( if $f.total > $f.count then
+            "  Showing the \($f.count) most recent of \($f.total) failed actions."
+          else empty end ),
+        ( $f.items[] |
+          "  - [\(.kind)] \(.timestamp | split("T")[0])  ns=\(.namespace)" +
+          (if .policy != "" then "  policy=\(.policy)" else "" end) +
+          "\n      " + (if .message != "" then .message else "(no error message)" end) )
+      end );
+
+def sec_stuck:
+  .stuckActions as $s
+  | "",
+    "@C_BOLD@[STUCK] Stuck Actions (Running > \($s.thresholdHours)h)@C_RESET@ @C_CYAN@(NEW v1.9)@C_RESET@",
+    ( if $s.count == 0 then
+        "  @C_GREEN@[OK] No stuck actions detected@C_RESET@"
+      else
+        "  @C_YELLOW@[WARN] \($s.count) action(s) Running for more than \($s.thresholdHours)h@C_RESET@:",
+        ( $s.items[] |
+          "  - [\(.kind)] \(.name) ns=\(.namespace) age=\(.ageHours)h" +
+          (if .policy != "" then " policy=\(.policy)" else "" end) )
+      end );
+
+def sec_multicluster:
+  .multiCluster as $m
+  | "",
+    "@C_BOLD@[GLOBE] Multi-Cluster@C_RESET@",
+    ( if $m.role == "primary" then
+        "  Role:     @C_GREEN@PRIMARY@C_RESET@",
+        "  Clusters: \($m.clusterCount) joined"
+      elif $m.role == "secondary" then
+        "  Role:     @C_CYAN@SECONDARY@C_RESET@",
+        ( if ($m.primaryName // "") != "" then "  Primary:  \($m.primaryName)" else empty end ),
+        ( if ($m.clusterId // "") != "" then "  Cluster ID: \($m.clusterId)" else empty end )
+      else
+        "  Status:   @C_YELLOW@Not configured@C_RESET@"
+      end );
+
+def sec_reports:
+  .reportsPolicy as $p
+  | "",
+    "@C_BOLD@[REPORTS] k10-system-reports-policy@C_RESET@ @C_CYAN@(NEW v1.9)@C_RESET@",
+    ( if $p.exists != true then
+        "  Status:    @C_YELLOW@NOT FOUND@C_RESET@",
+        "  @C_YELLOW@[WARN] Without this policy, Export Storage and Dedup Ratio metrics are unavailable@C_RESET@"
+      else
+        "  Exists:    @C_GREEN@YES@C_RESET@",
+        "  Frequency: \($p.frequency)",
+        "  ReportActions found: \($p.reportActionsCount)",
+        ( if $p.lastRun.timestamp == "N/A" then
+            "  Last run:  @C_YELLOW@Never executed@C_RESET@"
+          else
+            "  Last run:  \($p.lastRun.timestamp)",
+            ( $p.lastRun.state as $st
+              | (if ($st == "Complete" or $st == "Succeeded" or $st == "Success") then "GREEN"
+                 elif $st == "Failed" then "RED" else "YELLOW" end) as $c
+              | "  Last state: @C_\($c)@\($st)@C_RESET@" )
+          end )
+      end );
+
+def sec_dr:
+  .disasterRecovery as $d
+  | "",
+    "@C_BOLD@[SHIELD] Disaster Recovery (KDR)@C_RESET@",
+    ( if $d.enabled == true then
+        ( if $d.status == "ENABLED" then
+            "  Status:    @C_GREEN@[OK] ENABLED@C_RESET@"
+          elif $d.status == "CONFIGURED_NOT_HEALTHY" then
+            "  Status:    @C_RED@[WARN] CONFIGURED_NOT_HEALTHY@C_RESET@ @C_CYAN@(last run: \($d.lastRunState))@C_RESET@"
+          elif $d.status == "CONFIGURED_INCOMPLETE" then
+            "  Status:    @C_YELLOW@[WARN] CONFIGURED_INCOMPLETE@C_RESET@ @C_CYAN@(config cannot protect data)@C_RESET@"
+          else
+            "  Status:    @C_YELLOW@[WARN] \($d.status)@C_RESET@"
+          end ),
+        "  Mode:      \($d.mode)",
+        "  Frequency: \($d.frequency)",
+        "  Profile:   \($d.profile)",
+        ( if ($d.lastSuccessfulRun // "") != "" then "  Last OK:   \($d.lastSuccessfulRun)"
+          else "  Last OK:   @C_YELLOW@none@C_RESET@" end )
+      else
+        "  @C_RED@[FAIL] NOT CONFIGURED@C_RESET@",
+        "  @C_YELLOW@[WARN]  This is critical for Kasten platform resilience@C_RESET@"
+      end );
+
+def sec_immutability:
+  "",
+  "@C_BOLD@[LOCK] Immutability Signal@C_RESET@",
+  ( if .immutabilitySignal == true then
+      "  Detected:  @C_GREEN@[OK] Yes@C_RESET@",
+      ( if .immutabilityDays > 0 then "  Max Protection Period: \(.immutabilityDays) days"
+        elif (.immutabilityProtectionPeriod // "") != "" then "  Max Protection Period: \(.immutabilityProtectionPeriod)"
+        else empty end ),
+      ( "  Profiles with immutability: \(.profiles.immutableCountTotal)"
+        + (if .profiles.vbrHardenedCount > 0 then " (incl. \(.profiles.vbrHardenedCount) hardened VBR repository/ies)" else "" end) )
     else
-      printf "${COLOR_YELLOW}$VMS_FREEZE_DISABLED VM(s) excluded${COLOR_RESET} (timeout: $FREEZE_TIMEOUT)\n"
-    fi
+      "  Detected:  @C_YELLOW@[WARN]  No@C_RESET@"
+    end );
 
-    printf "  Snapshot Concurrency: $VM_SNAPSHOT_CONCURRENCY VM(s) at a time\n"
-  fi
-else
-  printf "  ${COLOR_CYAN}No KubeVirt / OpenShift Virtualization detected${COLOR_RESET}\n"
-fi
+def sec_profiles:
+  .profiles as $p
+  | "",
+    "@C_BOLD@[PACKAGE] Location Profiles@C_RESET@",
+    ( "  Profiles: \($p.count)"
+      + (if $p.infraCount > 0 then " (\($p.locationCount) location + \($p.infraCount) infrastructure)" else "" end)
+      + (if $p.immutableCountTotal > 0 then " (@C_GREEN@\($p.immutableCountTotal) with immutability@C_RESET@)" else "" end)
+      + (if $p.vbrCount > 0 or $p.veeamVaultCount > 0 then " | VBR: \($p.vbrCount) | Veeam Vault: \($p.veeamVaultCount)" else "" end) ),
+    ( if $p.count > 0 then
+        ( $p.items[] |
+          "  - \(.name)\n" +
+          "    Backend: \(.backend)\n" +
+          (if .vbrRepoName then "    VBR repository: \(.vbrRepoName)" +
+             (if .vbrRepoType then " (type=\(.vbrRepoType)" + (if .vbrImmutable then ", immutable" else "" end) + ")" else "" end) + "\n"
+           else "" end) +
+          "    Region: \(.region)\n" +
+          "    Endpoint: \(if .endpoint == "N/A" then "default" else .endpoint end)\n" +
+          "    Protection period: \(.protectionPeriod // "not set")\n" )
+      else empty end ),
+    ( if $p.count > 0 then
+        "",
+        "  @C_BOLD@Validation status@C_RESET@ @C_CYAN@(NEW v1.9)@C_RESET@:",
+        ( if .profileValidation.failedCount > 0 then
+            "  @C_RED@[WARN] \(.profileValidation.failedCount) profile(s) in Failed state@C_RESET@"
+          else empty end ),
+        ( .profileValidation.items[] |
+          if (.state == "Failed" or .state == "Failing") then
+            "  - " + .name + ": [FAIL] " + (.state // "Failed") +
+              (if .error then " (" + (if (.error|tostring|length) > 120 then (.error|tostring)[0:120]+"..." else .error|tostring end) + ")" else "" end)
+          else
+            "  - " + .name + ": [OK] " + (.state // "Unknown")
+          end )
+      else empty end );
 
+def sec_presets:
+  .policyPresets as $p
+  | ($p.status // "OK") as $st
+  | ($p.unreadable // 0) as $unr
+  | "",
+    "@C_BOLD@[LIST] Policy Presets@C_RESET@",
+    ( if ($st == "NOT_ASSESSED") and ($p.count == null) then
+        "  Presets: @C_YELLOW@NOT ASSESSED@C_RESET@ (\($p.reason // "the list of policy presets could not be read"); this is NOT 'no presets')"
+      elif $st == "NOT_ASSESSED" then
+        "  Presets: @C_YELLOW@NOT ASSESSED@C_RESET@ (\($p.count) listed; the preset details could not be read, this is NOT 'no presets')"
+      elif $p.count > 0 then
+        "  Presets: @C_GREEN@\($p.count)@C_RESET@",
+        ( $p.items[] |
+          "  - \(.name // "(unreadable preset, no name)")\n" +
+          "    Frequency: \(.frequency // "not set")\n" +
+          (if .retention then "    Retention: " + (.retention | ret_str) + "\n" else "" end) +
+          ([.exports[]? | "    Export" + (if .profile then " to " + .profile else "" end) + ": "
+             + (.frequency // "not set")
+             + (if .retention then " (retention " + (.retention | ret_str) + ")" else "" end) + "\n"] | join("")) ),
+        ( if .policies.withPresets > 0 then
+            "  Policies using presets: @C_GREEN@\(.policies.withPresets)@C_RESET@"
+          else empty end ),
+        ( if $st == "PARTIAL" then
+            "  @C_YELLOW@[WARN] \($unr) of \($p.count) preset(s) unreadable: the details above are partial@C_RESET@"
+          else empty end )
+      else
+        "  Presets: @C_YELLOW@0 (consider using presets to standardize SLAs)@C_RESET@"
+      end );
+def vm_ref_key: "k10.kasten.io/virtualMachineRef";
+def vm_ns_key:  "k10.kasten.io/virtualMachineNamespace";
+def app_ns_key: "k10.kasten.io/appNamespace";
 
-### K10 Configuration & Security (NEW v1.8)
-printf "\n${COLOR_BOLD}${COLOR_BLUE}K10 Configuration${COLOR_RESET}"
-if [ "$HELM_VALUES_SOURCE" != "none" ]; then
-  printf " ${COLOR_CYAN}(source: $HELM_VALUES_SOURCE)${COLOR_RESET}"
-fi
-printf "\n"
+def hms_s($s):
+  if ($s | type) != "number" or $s != ($s | floor) or $s < 0 then "n/a"
+  elif $s < 60 then "\($s)s"
+  elif $s < 3600 then "\(($s / 60) | floor)m\($s % 60)s"
+  else "\(($s / 3600) | floor)h\((($s % 3600) / 60) | floor)m"
+  end;
 
-printf "\n  ${COLOR_BOLD}Security:${COLOR_RESET}\n"
+def ordered_retention:
+  [["hourly","daily","weekly","monthly","yearly"][] as $k |
+    if .[$k] then "\($k | ascii_upcase)=\(.[$k])" else empty end
+  ] | join(", ");
 
-# Authentication
-printf "  Authentication:     "
-if [ "$AUTH_METHOD" != "none" ]; then
-  printf "${COLOR_GREEN}$AUTH_METHOD${COLOR_RESET}"
-  [ -n "$AUTH_DETAILS" ] && printf " ($AUTH_DETAILS)"
-  printf "\n"
-else
-  printf "${COLOR_RED}NONE${COLOR_RESET} (dashboard may be unauthenticated)\n"
-fi
+def policy_selector_text:
+  ( .selector ) as $sel
+  | if ($sel | type) != "object" then "all namespaces"
+    elif $sel.unrecognised == true then
+      "selector not recognised" +
+      (if (($sel.keys // []) | length) > 0 then " (keys: " + (($sel.keys // []) | join(", ")) + ")" else "" end)
+    else
+      ($sel.matchExpressions // []) as $ex |
+      ([$ex[]? | select(.key == vm_ref_key) | (.values // [])[]?]) as $vmRefs |
+      ([$ex[]? | select(.key == vm_ns_key)  | (.values // [])[]?]) as $vmNs |
+      ([$ex[]? | select(.key == app_ns_key and .operator == "In")    | (.values // [])[]?]) as $inNs |
+      ([$ex[]? | select(.key == app_ns_key and .operator == "NotIn") | (.values // [])[]?]) as $notNs |
+      ($sel.matchLabels // {}) as $ml |
+      # A virtualMachineNamespace expression prints the VM labels inline; every
+      # other matchLabels is its own AND-ed part. All forms are shown: the
+      # selector is their intersection, and printing one reads as a wider scope.
+      ( ($sel.matchExpressions != null) and (($vmRefs | length) == 0) and (($vmNs | length) > 0) ) as $labelsInline |
+      ( if $sel.matchNames != null then "matchNames: " + ($sel.matchNames | join(", ")) else null end ) as $namesText |
+      ( if $sel.matchExpressions == null then null
+        elif ($vmRefs | length) > 0 then "VMs: " + ($vmRefs | join(", "))
+        elif ($vmNs | length) > 0 then
+          "namespaces: " + ($vmNs | join(", ")) +
+          (if ($ml | length) > 0
+           then " + VM labels: " + ([$ml | to_entries[] | "\(.key)=\(.value)"] | join(", "))
+           else " (all VMs)" end)
+        elif ($inNs | length) > 0 then
+          "namespaces: " + ($inNs | join(", ")) +
+          (if ($notNs | length) > 0 then " EXCEPT " + ($notNs | join(", ")) else "" end)
+        else "matchExpressions (complex selector)"
+        end ) as $exprText |
+      ( if (($ml | length) > 0) and ($labelsInline | not)
+        then "matchLabels: " + ([$ml | to_entries[] | "\(.key)=\(.value)"] | join(", "))
+        else null end ) as $labelsText |
+      [$namesText, $exprText, $labelsText] | map(select(. != null))
+      | if length == 0 then "all namespaces" else join(" AND ") end
+    end;
 
-# KMS Encryption
-printf "  KMS Encryption:     "
-if [ "$ENCRYPTION_PROVIDER" != "none" ]; then
-  printf "${COLOR_GREEN}$ENCRYPTION_PROVIDER${COLOR_RESET}"
-  [ -n "$ENCRYPTION_DETAILS" ] && printf " ($ENCRYPTION_DETAILS)"
-  printf "\n"
-else
-  printf "${COLOR_CYAN}NOT CONFIGURED${COLOR_RESET} (optional)\n"
-fi
+def policy_text($k10ns):
+  "  - \(.name)" + (if ((.namespace // $k10ns) != $k10ns) then " (namespace: \(.namespace))" else "" end) + "\n" +
+  "    Frequency: \(.frequency // "manual")\n" +
+  (if .presetRef then "    Preset: \(.presetRef)\n" else "" end) +
+  (if .subFrequency then
+    "    Schedule:\n" +
+    (if .subFrequency.minutes and (.subFrequency.minutes | length) > 0 then "      Minutes: \(.subFrequency.minutes | join(", "))\n" else "" end) +
+    (if .subFrequency.hours and (.subFrequency.hours | length) > 0 then "      Hours: \(.subFrequency.hours | join(", "))\n" else "" end) +
+    (if .subFrequency.weekdays and (.subFrequency.weekdays | length) > 0 then "      Weekdays: \(.subFrequency.weekdays | join(", "))\n" else "" end) +
+    (if .subFrequency.days and (.subFrequency.days | length) > 0 then "      Days: \(.subFrequency.days | join(", "))\n" else "" end) +
+    (if .subFrequency.months and (.subFrequency.months | length) > 0 then "      Months: \(.subFrequency.months | join(", "))\n" else "" end)
+  else "" end) +
+  "    Actions: \(.actions | join(", "))\n" +
+  (
+    .exports as $exports |
+    if ($exports | length) == 0 then ""
+    else
+      (if ($exports | length) > 1 then "    Export destinations: \($exports | length) (additional export)\n" else "" end) +
+      ( [ $exports | to_entries[] |
+          "    Export[\(.key + 1)]: profile=\(.value.profile // "not set")" +
+          " frequency=\(.value.frequency // "inherits policy")" +
+          (if .value.blockModeProfile then " vbrSnapshotData=\(.value.blockModeProfile)" else "" end) +
+          (if .value.metadataOnly == true then " [metadata only]" else "" end) +
+          "\n"
+        ] | join("") )
+    end
+  ) +
+  (if .scope == "virtualMachine" then "    VM selector: " else "    Namespace selector: " end) +
+    policy_selector_text + "\n" +
+  "    Retention: " +
+  (
+    ( if .snapshotRetentionEffective != null then "Snapshot(" + (.snapshotRetentionEffective | ordered_retention) + ")" else null end ) as $snap |
+    ( [.exports[]? | select(.retention != null and (.retention | length) > 0) |
+        "Export(" + (.retention | ordered_retention) + ")"
+      ] | if length > 0 then join(" + ") else null end ) as $exp |
+    if $snap and $exp then $snap + " | " + $exp
+    elif $snap then $snap
+    elif $exp then $exp
+    else "not defined" end
+  ) + "\n";
 
-# FIPS
-[ "$FIPS_ENABLED" = "true" ] && printf "  FIPS Mode:          ${COLOR_GREEN}ENABLED${COLOR_RESET}\n"
+def sec_policies:
+  .k10InfraVolumes.namespace as $ns
+  | .policyCollection as $pc
+  | .policies as $pol
+  | "",
+    "@C_BOLD@[LICENSE] Kasten Policies@C_RESET@",
+    "  Total: \($pol.count) (App: \($pol.appCount), System: \($pol.systemCount))",
+    "  With export: \($pol.withExport) | Using presets: \($pol.withPresets)",
+    ( if $pc.mode == "cluster" then
+        "  Policy scope: cluster-wide (all namespaces)"
+      elif $pc.mode == "per-namespace" then
+        "  Policy scope: per-namespace read, \($pc.namespacesRead) of \($pc.namespacesAttempted) namespace(s) read, \($pc.namespacesDenied | length) denied"
+      else
+        "  Policy scope: K10 namespace only (cluster-wide read refused and no namespace list available)"
+      end ),
+    ( if $pc.partial == true then
+        "  @C_YELLOW@[WARN] Partial policy set: policies in namespaces that could not be read are NOT in this report.@C_RESET@",
+        "  @C_YELLOW@       Verdicts that an unseen policy could change are reported as not assessed, not as clean.@C_RESET@",
+        ( ($pc.namespacesDenied | length) as $den
+          | if $den > 0 then
+              "  @C_YELLOW@       Not readable (\($den)): \($pc.namespacesDenied[:8] | join(", "))\(if ($pc.namespacesDenied | length) > 8 then ", and \(($pc.namespacesDenied | length) - 8) more (see policyCollection in the JSON)" else "" end)@C_RESET@"
+            else empty end ),
+        ( ($pc.namespacesNotAttempted // 0) as $na
+          | if $na > 0 then
+              "  @C_YELLOW@       \($na) namespace(s) were not attempted (read cap reached)@C_RESET@"
+            else empty end )
+      else empty end ),
+    ( if $pol.additionalExport.count > 0 then
+        "  Additional export (Kasten 9.0): @C_GREEN@\($pol.additionalExport.count) policy(ies) with 2 export destinations@C_RESET@",
+        ( ($pol.additionalExport.sameProfileTwice | length) as $sp
+          | if $sp > 0 then
+              "  @C_YELLOW@[WARN] \($sp) policy(ies) export twice to the SAME profile (no added redundancy): \($pol.additionalExport.sameProfileTwice | join(", "))@C_RESET@"
+            else empty end )
+      else empty end ),
+    ( if $pol.count > 0 then ($pol.items[] | policy_text($ns)) else empty end );
 
-# Network Policies
-printf "  Network Policies:   "
-if [ "$NETPOL_ENABLED" = "true" ]; then
-  printf "${COLOR_GREEN}ENABLED${COLOR_RESET}\n"
-else
-  printf "${COLOR_YELLOW}DISABLED${COLOR_RESET}\n"
-fi
+def sec_import:
+  .k10InfraVolumes.namespace as $ns
+  | .importPolicies as $ip
+  | "",
+    "@C_BOLD@[IMPORT] Import Policies@C_RESET@ @C_CYAN@(NEW v1.9)@C_RESET@",
+    ( if $ip.count == 0 then
+        ( if .multiCluster.role == "secondary" then
+            "  @C_YELLOW@[WARN] Secondary cluster but no import policy configured@C_RESET@"
+          else
+            "  @C_CYAN@[INFO] No import policies (used for multi-cluster catalog imports)@C_RESET@"
+          end )
+      else
+        "  Import policies: @C_GREEN@\($ip.count)@C_RESET@",
+        ( $ip.items[] | "  - \(pdisp($ns)) [\(.frequency)]" + (if .profile != "" then " profile=\(.profile)" else "" end) )
+      end );
 
-# Audit Logging
-printf "  Audit Logging:      "
-if [ "$AUDIT_ENABLED" = "true" ]; then
-  printf "${COLOR_GREEN}ENABLED${COLOR_RESET} (targets: $AUDIT_TARGETS)\n"
-else
-  printf "${COLOR_YELLOW}NOT CONFIGURED${COLOR_RESET}\n"
-fi
+def sec_lastrun:
+  .k10InfraVolumes.namespace as $ns
+  | "",
+    "@C_BOLD@[TIME] Policy Last Run Status@C_RESET@ @C_CYAN@(NEW)@C_RESET@",
+    "  @C_CYAN@App policies only (\(.policyRunStats.averageDuration.scopedPolicyCount)); system DR/reports policies excluded here too@C_RESET@",
+    ( .policyRunStats.lastRuns[]? |
+      "  \(pdisp($ns)): " +
+      (if .lastRun then
+        .lastRun.timestamp + " | " + .lastRun.state +
+        (if .lastRun.duration then " | " + (.lastRun.duration | tostring) + "s" else "" end) +
+        (if .lastRun.error and .lastRun.error != "" then
+          "\n      [ERROR] " + (if (.lastRun.error|length) > 180 then .lastRun.error[0:180]+"..." else .lastRun.error end)
+        else "" end)
+      else "Never" end) );
 
-# Custom CA
-[ -n "$CUSTOM_CA" ] && printf "  Custom CA Cert:     ${COLOR_GREEN}$CUSTOM_CA${COLOR_RESET}\n"
+def sec_duration:
+  .k10InfraVolumes.namespace as $ns
+  | .policyRunStats.averageDuration as $d
+  | (.policyRunStats.phaseBreakdown) as $pb
+  | ($d.sampleCount) as $n
+  | ($pb.overall.snapshot) as $sn
+  | ($pb.overall.export) as $ex
+  | ($sn.measuredCount // 0) as $snm
+  | ($ex.measuredCount // 0) as $exm
+  | ($sn.unknownCount // 0) as $snu
+  | ($ex.unknownCount // 0) as $exu
+  | ($ex.notConfiguredCount // 0) as $exna
+  | "",
+    "@C_BOLD@[TIME] Policy Run Duration@C_RESET@ @C_CYAN@(NEW, v2.7.0: app-policy scope)@C_RESET@",
+    "  @C_CYAN@App policies only (\($d.scopedPolicyCount) in scope); excluded \($d.systemExcludedCount) system-policy run(s) and \($d.unknownAttributionCount) run(s) with an unresolved policy owner from this sample@C_RESET@",
+    "  Sample size: \($n) runs (last 14 days)",
+    ( if $n > 0 then
+        "  Average: @C_GREEN@\(hms_s($d.seconds))@C_RESET@",
+        "  Min: \(hms_s($d.min)) | Max: \(hms_s($d.max))"
+      else
+        "  @C_YELLOW@[INFO]  No completed runs in the last 14 days@C_RESET@"
+      end ),
+    "",
+    "  @C_BOLD@Phase breakdown@C_RESET@ @C_CYAN@(snapshot vs export, same window/scope)@C_RESET@",
+    ( if $snm > 0 then
+        "    Snapshot: avg \($sn.avg)s | min \($sn.min)s | max \($sn.max)s (measured on \($snm)/\($n) runs"
+        + (if $snu > 0 then ", \($snu) unknown -- action evicted or unreadable" else "" end) + ")"
+      else
+        "    Snapshot: @C_YELLOW@no measurable phase data in this sample@C_RESET@"
+      end ),
+    ( if $exm > 0 then
+        "    Export:   avg \($ex.avg)s | min \($ex.min)s | max \($ex.max)s (measured on \($exm)/\($n) runs"
+        + (if $exu > 0 then ", \($exu) unknown" else "" end)
+        + (if $exna > 0 then ", \($exna) not configured" else "" end) + ")"
+      else
+        "    Export:   @C_YELLOW@no measurable export-phase data in this sample@C_RESET@ (\($exna) not configured, \($exu) unknown)"
+      end ),
+    "    @C_CYAN@(export phase = wall-clock envelope of a run export action(s), not their sum; snapshot+export is NOT expected to equal the total -- queue time belongs to neither)@C_RESET@",
+    ( if ($pb.byPolicy | length) > 0 then
+        "",
+        "  @C_BOLD@Per policy (14 days)@C_RESET@",
+        ( def hms($s):
+            if $s == null then "n/a"
+            elif $s < 60 then "\($s|floor)s"
+            elif $s < 3600 then "\(($s/60)|floor)m\(($s%60)|floor)s"
+            else "\(($s/3600)|floor)h\((($s%3600)/60)|floor)m"
+            end;
+          $pb.byPolicy[] |
+          "    " + pdisp($ns) + " | runs=\(.runCount)" +
+          " | total avg=" + hms(.total.avg) + " min=" + hms(.total.min) + " max=" + hms(.total.max) +
+          " | snapshot avg=" + hms(.snapshot.avg) + (if .snapshot.unknownCount > 0 then " (\(.snapshot.unknownCount) unknown)" else "" end) +
+          " | export avg=" + hms(.export.avg) +
+            (if .runCount > 0 and .export.notConfiguredCount == .runCount then " (not configured)"
+             elif .export.unknownCount > 0 then " (\(.export.unknownCount) unknown)"
+             else "" end) )
+      else empty end );
 
-# Security Context
-printf "  Security Context:   runAsUser=$SC_RUN_AS_USER, fsGroup=$SC_FS_GROUP\n"
+def sec_rpo:
+  .k10InfraVolumes.namespace as $ns
+  | .policyRunStats.effectiveRpo as $r
+  | $r.summary as $s
+  | ($s.totalPolicies - $s.withEnoughSamples) as $notan
+  | "",
+    "@C_BOLD@[RPO] Effective RPO per Policy@C_RESET@ @C_CYAN@(NEW v2.0)@C_RESET@",
+    "  @C_CYAN@Median interval between consecutive successful backups (14d window)@C_RESET@",
+    "  Policies analysed:        \($s.totalPolicies)",
+    "  With known frequency:     \($s.withKnownFrequency) (alias-based: @hourly, @daily, etc.)",
+    "  With enough samples (>=2): \($s.withEnoughSamples)",
+    ( if $s.inDrift > 0 then "  In drift (median > 1.5x): @C_RED@\($s.inDrift)@C_RESET@"
+      else "  In drift (median > 1.5x): @C_GREEN@0@C_RESET@" end ),
+    ( if $s.pausedSchemaStatus != "schema_confirmed" then
+        "  @C_YELLOW@Paused/enabled state:     could not be read (\($s.pausedSchemaStatus))@C_RESET@"
+      elif $s.paused > 0 then
+        "  Paused (0 samples expected): @C_CYAN@\($s.paused)@C_RESET@"
+      else empty end ),
+    ( if $s.withEnoughSamples > 0 then
+        "",
+        "  Per-policy:",
+        ( def hms($s):
+            if $s == null then "N/A"
+            elif $s < 60 then "\($s|floor)s"
+            elif $s < 3600 then "\(($s/60)|floor)m\(($s%60)|floor)s"
+            elif $s < 86400 then "\(($s/3600)|floor)h\((($s%3600)/60)|floor)m"
+            else "\(($s/86400)|floor)d\((($s%86400)/3600)|floor)h"
+            end;
+          $r.items[] | select(.samples > 0) |
+          "    " +
+          (if .drift == true then "[DRIFT] " elif .drift == false then "[OK]    " else "[INFO]  " end) +
+          pdisp($ns) +
+          " | freq=" + (.frequencyDeclared // "n/a") +
+          " | median=" + hms(.median) +
+          " | max=" + hms(.max) +
+          " | n=\(.samples)" +
+          (if .pausedState == "paused" then " | PAUSED" else "" end) )
+      else empty end ),
+    ( if $notan > 0 then
+        "",
+        "  @C_CYAN@Not analysed (no/insufficient samples in 14d):@C_RESET@",
+        limit(10; $r.items[] | select(.samples == 0) |
+          "    - " + pdisp($ns) + " (freq=" + (.frequencyDeclared // "manual") + ", samples=0" +
+          (if .pausedState == "paused" then ", PAUSED -- expected, not an incident"
+           elif .pausedState == "unknown" then ", paused-state unknown"
+           else "" end) + ")"),
+        ( if $notan > 10 then "    ... and \($notan - 10) more" else empty end )
+      else empty end );
 
-# Platform-specific
-[ "$PLATFORM" = "OpenShift" ] && [ "$SCC_CREATED" = "true" ] && printf "  SCC:                ${COLOR_GREEN}Created${COLOR_RESET}\n"
-[ "$VAP_ENABLED" = "true" ] && printf "  VAP:                ${COLOR_GREEN}ENABLED${COLOR_RESET}\n"
+def sec_nsprotection_body:
+  .coverage as $c
+  | .policies as $pol
+  | .policyAnalysis.summary as $ps
+  | .policyCollection.partial as $partial
+  | $c.protectedNamespaces as $prot
+  | ($prot | length) as $protn
+  | $c.namespacesInventory as $inv
+  | $c.unprotectedNamespaces.count as $unp
+  | $c.unprotectedBreakdown as $bd
+  | ($c.labelSelectorPolicies | length > 0) as $complex
+  | "",
+    "@C_BOLD@[SHIELD] Namespace Protection@C_RESET@ @C_CYAN@(NEW)@C_RESET@",
+    "  @C_CYAN@(Based on \($pol.appCount) app policies, excludes DR/report system policies)@C_RESET@",
+    "  Total namespaces in cluster: \($inv.total)",
+    "  Application namespaces (non-system): \($inv.application)",
+    "  Explicitly targeted by policies: \($protn)",
+    ( if $pol.pausedSchemaStatus != "schema_confirmed" then
+        "  @C_YELLOW@[INFO]  Paused/enabled state could not be read (\($pol.pausedSchemaStatus)) -- coverage below assumes every policy is active, as it always has@C_RESET@"
+      elif ($ps.pausedCount // 0) > 0 then
+        "  @C_CYAN@Paused (excluded from coverage): \($ps.pausedCount)@C_RESET@"
+      else empty end ),
+    ( if $pol.appCount == 0 and $partial == true then
+        "  @C_YELLOW@[INFO]  No application backup policy in the policy set that could be read (partial)@C_RESET@",
+        "  @C_YELLOW@    Policies in namespaces that were not readable are unseen: this is NOT a verified absence.@C_RESET@"
+      elif $pol.appCount == 0 then
+        "  @C_RED@[WARN]  No application backup policies found!@C_RESET@",
+        "  @C_YELLOW@    Only system policies (DR/report) detected.@C_RESET@"
+      elif $c.hasCatchallPolicy == true then
+        "  @C_GREEN@[OK] Catch-all policy detected@C_RESET@ - All namespaces protected",
+        "  @C_CYAN@    Policy: \($c.catchallPolicies | join(", "))@C_RESET@"
+      elif $inv.application == 0 then
+        "  @C_YELLOW@[INFO]  No application namespaces found@C_RESET@",
+        "  @C_YELLOW@    All namespaces match system patterns (openshift-*, kube-*, etc.)@C_RESET@",
+        ( if $protn > 0 then "  @C_CYAN@    Policies target system namespaces: \($prot | join(", "))@C_RESET@" else empty end )
+      elif $complex and $protn == 0 then
+        "  @C_YELLOW@[WARN]  Cannot determine coverage@C_RESET@",
+        "  @C_YELLOW@    Policies use label-based selectors: \($c.labelSelectorPolicies | join(", "))@C_RESET@",
+        "  @C_YELLOW@    Coverage depends on namespace labels matching policy selectors@C_RESET@",
+        ( if $unp > 0 then
+            "  @C_RED@    \($unp) namespace(s) not matching any explicit selector:@C_RESET@",
+            ( $c.unprotectedNamespaces.items[:10][] | "      - \(.)" )
+          else empty end )
+      elif $unp == 0 then
+        "  @C_GREEN@[OK] All application namespaces are protected@C_RESET@",
+        ( if $protn > 0 then "  @C_CYAN@    Targeted: \($prot | join(", "))@C_RESET@" else empty end )
+      elif $c.protection.policySetPartial == true then
+        "  @C_YELLOW@[INFO]  \($unp) namespace(s) are matched by no policy that was READ - NOT ASSESSED@C_RESET@",
+        "  @C_YELLOW@    The policy set is partial (see Kasten Policies above): a policy in an unreadable namespace may protect them.@C_RESET@",
+        ( $c.unprotectedNamespaces.items[:10][] | "    - \(.)" ),
+        ( if $unp > 10 then "    ... and \($unp - 10) more" else empty end )
+      else
+        "  @C_RED@[WARN]  \($unp) unprotected namespace(s) detected:@C_RESET@",
+        ( $c.unprotectedNamespaces.items[:10][] | "    - \(.)" ),
+        ( if $unp > 10 then "    ... and \($unp - 10) more" else empty end ),
+        ( if ($bd.status // "OK") == "NOT_ASSESSED" then
+            "  @C_YELLOW@    Excluded and actionable: not assessed (\($bd.reason)); this is NOT 'none excluded'@C_RESET@"
+          elif ($bd.deliberatelyExcluded // 0) > 0 then
+            "  @C_CYAN@    Of which deliberately excluded (Helm excludedApps / policy exceptions): \($bd.deliberatelyExcluded)@C_RESET@",
+            "  @C_YELLOW@    Actionable: \($bd.actionable)@C_RESET@"
+          else empty end ),
+        ( if $protn > 0 then "  @C_GREEN@  Protected: \($prot | join(", "))@C_RESET@" else empty end )
+      end ),
+    ( if $complex then
+        "  @C_YELLOW@[INFO]  Policies with label selectors: \($c.labelSelectorPolicies | join(", "))@C_RESET@",
+        "  @C_YELLOW@    (May protect additional namespaces based on labels)@C_RESET@"
+      else empty end );
 
-# Dashboard Access
-printf "\n  ${COLOR_BOLD}Dashboard Access:${COLOR_RESET}\n"
-printf "  Method:             $DASHBOARD_ACCESS"
-[ -n "$DASHBOARD_HOST" ] && printf " ($DASHBOARD_HOST)"
-printf "\n"
+def sec_policyanalysis_body:
+  .k10InfraVolumes.namespace as $ns
+  | .policyAnalysis as $pa
+  | $pa.summary as $s
+  | ($s.redundantPairsGenuine // 0) as $redG
+  | ($s.redundantPairsWithCatchall // 0) as $redC
+  | ($s.pausedCount // 0) as $paused
+  | ($s.emptyCount // 0) as $nempty
+  | ($s.withNonExistingNsCount // 0) as $nonex
+  | ($s.unresolvableCount // 0) as $unres
+  | ($redG + $redC) as $totred
+  | "",
+    "@C_BOLD@[POLICY-ANALYSIS] Policy Analysis@C_RESET@ @C_CYAN@(NEW v2.0)@C_RESET@",
+    "  @C_CYAN@Scope: \(.policies.appCount) app policies (system DR/reports excluded)@C_RESET@",
+    ( if .policies.pausedSchemaStatus != "schema_confirmed" then
+        "  @C_YELLOW@[INFO]@C_RESET@  Paused/enabled state:  could not be read (\(.policies.pausedSchemaStatus))"
+      elif $paused > 0 then
+        "  @C_CYAN@[INFO]@C_RESET@  Paused policies:       \($paused) (excluded from coverage and redundant-pair checks)",
+        limit(10; $pa.resolved[]? | select(.pausedState == "paused") |
+          "    - " + pdisp($ns) + " | selector=" + .selectorKind + " | targeted namespaces=" + (.targetedCount | tostring)),
+        ( if $paused > 10 then "    ... and \($paused - 10) more" else empty end )
+      else
+        "  @C_GREEN@[OK]@C_RESET@ Paused policies:       0"
+      end ),
+    ( if $nempty == 0 then
+        "  @C_GREEN@[OK]@C_RESET@ Empty policies:        0 (all selectors match at least one existing namespace)"
+      else
+        "  @C_RED@[WARN]@C_RESET@ Empty policies:        \($nempty) (selector matches no existing namespace)",
+        limit(10; $pa.emptyPolicies[]? |
+          "    - " + pdisp($ns) +
+          " | selector=" + .selectorKind +
+          (if (.nonExistingReferences | length) > 0 then " | references non-existing: " + (.nonExistingReferences | join(", ")) else "" end))
+      end ),
+    ( if $nonex > $nempty then
+        "  @C_YELLOW@[INFO]@C_RESET@  Policies with dead refs:\($nonex - $nempty) (matchNames includes some non-existing namespaces but still has live ones)"
+      else empty end ),
+    ( if $unres > 0 then
+        "  @C_CYAN@[INFO]@C_RESET@  Unresolvable selectors:\($unres) (complex matchExpressions - NotIn/Exists/etc. - not statically resolved)",
+        limit(5; $pa.unresolvablePolicies[]? | "    - " + pdisp($ns) + " (" + .selectorKind + ")")
+      else empty end ),
+    ( if $totred == 0 then
+        "  @C_GREEN@[OK]@C_RESET@ Redundant policy pairs: 0 (no policies share both a namespace and an action)"
+      else
+        ( if $redG > 0 then
+            "  @C_YELLOW@[WARN]@C_RESET@ Redundant policy pairs: \($redG) genuine (two non-catchall policies overlap)",
+            limit(10; $pa.redundantPairs[]? | select(.involvesCatchall | not) |
+              "    - [" + ([range(0; (.policies | length)) as $i | .policies[$i] + (if ((.policyNamespaces[$i] // $ns) != $ns) then " (ns: " + .policyNamespaces[$i] + ")" else "" end)] | join(" <-> ")) + "]" +
+              " | shared NS: " + (.sharedNamespaces | join(", ")) +
+              " | shared actions: " + (.sharedActions | join(", ")) +
+              (if .sameFrequency then " | same frequency" else " | different frequencies" end)),
+            ( if $redG > 10 then "    ... and \($redG - 10) more (see JSON output)" else empty end )
+          else
+            "  @C_GREEN@[OK]@C_RESET@ Redundant policy pairs: 0 genuine"
+          end ),
+        ( if $redC > 0 then
+            "  @C_CYAN@[INFO]@C_RESET@  Redundant with catch-all: \($redC) pair(s) (by-design when a catch-all policy exists)"
+          else empty end )
+      end );
 
-# Concurrency & Performance
-printf "\n  ${COLOR_BOLD}Concurrency Limiters:${COLOR_RESET}\n"
-printf "  Executor:           ${LIM_EXEC_REPLICAS} replicas x ${LIM_EXEC_THREADS} threads\n"
-printf "  CSI Snapshots:      $LIM_CSI_SNAP/cluster"
-[ "$LIM_CSI_SNAP" != "10" ] && printf " ${COLOR_CYAN}(tuned)${COLOR_RESET}"
-printf "\n"
-printf "  Exports:            $LIM_EXPORTS/cluster, $LIM_EXPORTS_ACT/action\n"
-printf "  Restores:           $LIM_RESTORES/cluster, $LIM_RESTORES_ACT/action\n"
-printf "  VM Snapshots:       $LIM_VM_SNAP/cluster"
-[ "$LIM_VM_SNAP" != "1" ] && printf " ${COLOR_CYAN}(tuned)${COLOR_RESET}"
-printf "\n"
-printf "  GVB:                $LIM_GVB/cluster\n"
+def sec_nsstatus_body:
+  .namespaceProtectionStatus as $n
+  | "",
+    "@C_BOLD@[NS-STATUS] Per-Namespace Protection Status@C_RESET@ @C_CYAN@(NEW v1.9)@C_RESET@",
+    "  Last successful action per application namespace (stale = > \($n.thresholdDays) days)",
+    "  Application namespaces analyzed: \($n.total)",
+    ( if $n.total == 0 then
+        "  @C_YELLOW@[INFO]  No application namespaces to evaluate@C_RESET@"
+      else
+        ( if $n.neverBackedUp > 0 then
+            "  @C_RED@[WARN] \($n.neverBackedUp) namespace(s) never successfully backed up@C_RESET@"
+          else empty end ),
+        ( if $n.stale > 0 then
+            "  @C_YELLOW@[WARN] \($n.stale) namespace(s) with stale last backup (>\($n.thresholdDays)d)@C_RESET@"
+          else empty end ),
+        ( ($n.total - $n.stale - $n.neverBackedUp) as $f
+          | (if $f < 0 then 0 else $f end) as $fresh
+          | "  @C_GREEN@[OK]   \($fresh) namespace(s) with recent successful backup@C_RESET@" ),
+        "",
+        "  Detail (showing up to 20):",
+        ( $n.items
+          | sort_by(if .lastBackup == null then "0000" else .lastBackup end)
+          | .[0:20]
+          | .[]
+          | (if .lastBackup == null then "    [NEVER]"
+             elif .stale then "    [STALE]"
+             else "    [OK]   " end)
+            + " " + .namespace
+            + (if .lastBackup then "  last_backup=" + (.lastBackup | split("T")[0]) + " (" + ((.backupAgeDays|tostring)+"d") + ")" else "  last_backup=never" end)
+            + (if .lastExport then "  last_export=" + (.lastExport | split("T")[0]) else "" end)
+            + (if .lastRestore then "  last_restore=" + (.lastRestore | split("T")[0]) else "" end) ),
+        ( if $n.total > 20 then "    ... and \($n.total - 20) more (use --json for the full list)" else empty end )
+      end );
+def sec_nsprotection:
+  if ((.coverage.unprotectedNamespaces.status // "OK") == "NOT_ASSESSED") then
+    "",
+    "@C_BOLD@[SHIELD] Namespace Protection@C_RESET@ @C_CYAN@(NEW)@C_RESET@",
+    "  @C_YELLOW@[INFO]@C_RESET@  Not assessed: the list of unprotected namespaces could not be computed (\(.coverage.unprotectedNamespaces.reason)); this is NOT 'all namespaces are protected'"
+  else sec_nsprotection_body end;
 
-# Timeouts
-printf "\n  ${COLOR_BOLD}Timeouts (minutes):${COLOR_RESET}\n"
-printf "  Blueprint backup:   $TO_BP_BACKUP"
-[ "$TO_BP_BACKUP" != "45" ] && printf " ${COLOR_CYAN}(tuned)${COLOR_RESET}"
-printf "  | restore: $TO_BP_RESTORE"
-[ "$TO_BP_RESTORE" != "600" ] && printf " ${COLOR_CYAN}(tuned)${COLOR_RESET}"
-printf "\n"
-printf "  Blueprint hooks:    $TO_BP_HOOKS  | delete: $TO_BP_DELETE\n"
-printf "  Worker pod:         $TO_WORKER  | Job wait: $TO_JOB"
-[ "$TO_JOB" != "600" ] && printf " ${COLOR_CYAN}(tuned)${COLOR_RESET}"
-printf "\n"
+def sec_policyanalysis:
+  if ((.policyAnalysis.status // "OK") == "NOT_ASSESSED") then
+    "",
+    "@C_BOLD@[POLICY-ANALYSIS] Policy Analysis@C_RESET@ @C_CYAN@(NEW v2.0)@C_RESET@",
+    "  @C_YELLOW@[INFO]@C_RESET@  Not assessed: the policy analysis could not be computed (\(.policyAnalysis.reason)); this is NOT 'no empty policy and no redundant pair'"
+  else sec_policyanalysis_body end;
 
-# Datastore Parallelism
-printf "\n  ${COLOR_BOLD}Datastore Parallelism:${COLOR_RESET}\n"
-printf "  File uploads:       $DS_UPLOADS  | downloads: $DS_DOWNLOADS\n"
-printf "  Block uploads:      $DS_BLK_UPLOADS  | downloads: $DS_BLK_DOWNLOADS\n"
+def sec_nsstatus:
+  if ((.namespaceProtectionStatus.status // "OK") == "NOT_ASSESSED") then
+    "",
+    "@C_BOLD@[NS-STATUS] Per-Namespace Protection Status@C_RESET@ @C_CYAN@(NEW v1.9)@C_RESET@",
+    "  @C_YELLOW@[INFO]@C_RESET@  Not assessed: the per-namespace protection status could not be computed (\(.namespaceProtectionStatus.reason)); this is NOT 'every namespace has a recent backup'"
+  else sec_nsstatus_body end;
 
-# Persistence
-printf "\n  ${COLOR_BOLD}Persistence:${COLOR_RESET}\n"
-printf "  Default size:       $PERSIST_SIZE\n"
-printf "  Catalog:            $PERSIST_CATALOG | Jobs: $PERSIST_JOBS\n"
-printf "  Logging:            $PERSIST_LOGGING | Metering: $PERSIST_METERING\n"
-[ -n "$PERSIST_SC" ] && printf "  Storage class:      $PERSIST_SC\n"
+def sec_k10resources:
+  .k10Resources as $k
+  | $k.summary as $s
+  | "",
+    "@C_BOLD@[STATS] K10 Resource Limits@C_RESET@ @C_CYAN@(NEW)@C_RESET@",
+    "  K10 Pods: \($s.totalPods)",
+    ( "  K10 Deployments: \($s.totalDeployments)"
+      + (if $s.multiReplicaDeployments > 0 then " (@C_GREEN@\($s.multiReplicaDeployments) with multiple replicas@C_RESET@)" else "" end) ),
+    "  Total Containers: \($s.totalContainers)",
+    ( if $s.withLimits > 0 then "  Containers with limits: @C_GREEN@\($s.withLimits)@C_RESET@"
+      else "  Containers with limits: @C_YELLOW@\($s.withLimits)@C_RESET@" end ),
+    ( if $s.withoutLimits == 0 then "  Containers without limits: @C_GREEN@0@C_RESET@"
+      else "  Containers without limits: @C_YELLOW@\($s.withoutLimits)@C_RESET@" end ),
+    ( if $s.totalDeployments > 0 then
+        "",
+        "  Deployment Replicas:",
+        limit(30; $k.deployments[]? |
+          "  - \(.name): \(.ready)/\(.replicas) ready" + (if .replicas > 1 then " *" else "" end)),
+        ( ($k.deployments | length) as $dc
+          | if $dc > 30 then "  ... and \($dc - 30) more deployments" else empty end )
+      else
+        "",
+        "  @C_YELLOW@No deployments found@C_RESET@"
+      end ),
+    ( if $s.totalPods > 0 then
+        "",
+        "  Pod Resource Details:",
+        limit(60; $k.pods[:15][]? |
+          "  - \(.name) [\(.status // "unknown")]",
+          (.containers[]? |
+            "      \(.name): CPU \(.requests_cpu)/\(.limits_cpu) | MEM \(.requests_mem)/\(.limits_mem)")),
+        ( if $s.totalPods > 15 then "  ... and \($s.totalPods - 15) more pods" else empty end )
+      else empty end );
 
-# Excluded Apps
-printf "\n  ${COLOR_BOLD}Excluded Applications (global / Helm):${COLOR_RESET} $EXCLUDED_APPS_COUNT\n"
-if [ "$EXCLUDED_APPS_COUNT" -gt 0 ] 2>/dev/null; then
-  _ep "$EXCLUDED_APPS_JSON" | jq -r '.[:10][] | "    - \(.)"' 2>/dev/null
-  [ "$EXCLUDED_APPS_COUNT" -gt 10 ] 2>/dev/null && printf "    ... and $((EXCLUDED_APPS_COUNT - 10)) more\n"
-fi
+def sec_catalog:
+  .catalog as $c
+  | "",
+    "@C_BOLD@[CATALOG] Catalog@C_RESET@",
+    "  PVC Name:   \($c.pvcName)",
+    "  Size:       \($c.size)",
+    ( if $c.freeSpacePercent != null then
+        ( if $c.freeSpacePercent < 10 then
+            "  Free Space: @C_RED@\($c.freeSpacePercent)%@C_RESET@ (Used: \($c.usedPercent)%)",
+            "  @C_RED@[WARN]  WARNING: Catalog storage critically low!@C_RESET@"
+          elif $c.freeSpacePercent < 20 then
+            "  Free Space: @C_YELLOW@\($c.freeSpacePercent)%@C_RESET@ (Used: \($c.usedPercent)%)",
+            "  @C_YELLOW@[WARN]  Consider expanding catalog storage@C_RESET@"
+          else
+            "  Free Space: @C_GREEN@\($c.freeSpacePercent)%@C_RESET@ (Used: \($c.usedPercent)%)"
+          end )
+      else
+        "  Free Space: @C_YELLOW@N/A@C_RESET@ (could not determine)"
+      end );
 
-printf "\n  ${COLOR_BOLD}Policy-level Exclusions (selector NotIn):${COLOR_RESET} $POLICY_EXCLUSIONS_COUNT policy(ies)\n"
-if [ "$POLICY_EXCLUSIONS_COUNT" -gt 0 ] 2>/dev/null; then
-  printf "  ${COLOR_CYAN}(A policy-level exclusion only means that policy skips these namespaces; another policy may still protect them.)${COLOR_RESET}\n"
-  _ep "$POLICY_EXCLUSIONS_JSON" | jq -r '.[] | "    - \(.policy): patterns [\(.patterns | join(", "))] -> \(.matchedNamespaces | length) namespace(s)" + (if (.matchedNamespaces | length) > 0 then " (\(.matchedNamespaces[:10] | join(", ")))" else "" end)' 2>/dev/null
-fi
+def amodes: "[" + (if ((.accessModes // []) | length) == 0 then "unknown" else (.accessModes | join(",")) end) + "]";
 
-# Features
-printf "\n  ${COLOR_BOLD}Features:${COLOR_RESET}\n"
-[ "$GVB_SIDECAR" = "true" ] && printf "  GVB Sidecar:        ${COLOR_GREEN}ENABLED${COLOR_RESET}\n"
-[ "$LOG_LEVEL" != "info" ] && printf "  Log Level:          ${COLOR_YELLOW}$LOG_LEVEL${COLOR_RESET} (non-default)\n"
-[ -n "$CLUSTER_NAME" ] && printf "  Cluster Name:       $CLUSTER_NAME\n"
-printf "  Garbage Collector:  keepMax=$GC_KEEP_MAX, period=${GC_PERIOD}s\n"
+def sec_infravol:
+  .k10InfraVolumes as $v
+  | ($v.storageClassUnresolvedCount + $v.backendUnrecognisedCount) as $unassessed
+  | .bestPractices.k10InfraVolumeAccessMode as $bp
+  | "",
+    "@C_BOLD@[DISK] K10 Infrastructure Volumes@C_RESET@",
+    "  @C_CYAN@Scope: PVCs created by the Kasten Helm chart. FileStore profile targets and",
+    "         other PVCs in the namespace are listed separately and never flagged.@C_RESET@",
+    ( if $v.total == 0 then
+        "  @C_CYAN@No Helm-created K10 PVC visible in namespace \($v.namespace)@C_RESET@ (RBAC-limited, or K10 services use storage KDL cannot attribute)"
+      else
+        "  Namespace:  \($v.namespace) (\($v.total) assessed PVC(s), read: \($v.source), scope: \($v.scope))",
+        ( $v.items[] |
+          "  - " + .name
+            + "  " + amodes
+            + "  sc=" + (.storageClass // "N/A")
+            + (if .storageClassFromDefault then " (cluster default)" else "" end)
+            + "  " + (.capacity // "N/A")
+            + (if .provisioner then "  via " + .provisioner else "  (StorageClass not readable)" end) ),
+        ( if $v.readWriteManyCount > 0 then
+            "  @C_YELLOW@[WARN]  \($v.readWriteManyCount) volume(s) in ReadWriteMany@C_RESET@ - these are single-writer volumes, ReadWriteOnce is sufficient"
+          else empty end ),
+        ( if $v.sharedFilesystemCount > 0 then
+            "  @C_YELLOW@[WARN]  \($v.sharedFilesystemCount) volume(s) on a shared-filesystem backend@C_RESET@ - prefer a block-backed StorageClass (ceph-rbd over ceph-fs, managed disk over Azure Files, EBS over EFS)"
+          else empty end ),
+        ( if $v.readWriteManyCount > 0 or $v.sharedFilesystemCount > 0 then
+            "  @C_YELLOW@        The catalog is a file-backed database: on a shared filesystem it can keep@C_RESET@",
+            "  @C_YELLOW@        a stale advisory lock across a K10 upgrade, blocking the new catalog pod.@C_RESET@"
+          else empty end ),
+        ( if $v.storageClassUnresolvedCount > 0 then
+            "  @C_CYAN@[INFO]  \($v.storageClassUnresolvedCount) volume(s) whose StorageClass could not be resolved@C_RESET@ - backend shape not assessed"
+          else empty end ),
+        ( if $v.backendUnrecognisedCount > 0 then
+            "  @C_CYAN@[INFO]  \($v.backendUnrecognisedCount) volume(s) on a provisioner KDL does not recognise@C_RESET@ - backend shape not assessed, check whether it is block or shared"
+          else empty end ),
+        ( if $bp == "OK" then
+            "  @C_GREEN@[OK]@C_RESET@ All K10 infrastructure volumes are ReadWriteOnce on block-backed storage"
+          elif $v.readWriteManyCount == 0 and $v.sharedFilesystemCount == 0 and $unassessed > 0 then
+            "  @C_CYAN@[INFO]@C_RESET@  All access modes are ReadWriteOnce, but the backend shape of \($unassessed) volume(s) was not determined - no verdict"
+          else empty end ),
+        ( if ($v.scope | contains("known-name")) then
+            "  @C_CYAN@[INFO]  Helm labels absent - scoping fell back to the canonical K10 PVC name list;",
+            "          verify it matches this deployment before acting on the finding@C_RESET@"
+          else empty end )
+      end ),
+    ( if $v.excludedCount > 0 then
+        "  Not assessed (\($v.excludedCount) PVC(s) in \($v.namespace), out of scope):",
+        ( $v.excluded[:10][] | "    - " + .name + "  " + amodes + "  " + .reason )
+      else empty end );
 
-# Non-default summary
-if [ "$NON_DEFAULT_COUNT" -gt 0 ]; then
-  printf "\n  ${COLOR_CYAN}$NON_DEFAULT_COUNT non-default setting(s): $NON_DEFAULT_ITEMS${COLOR_RESET}\n"
-fi
+def sr_tag:
+  if . == "error" then "@C_RED@[FAIL]@C_RESET@"
+  elif . == "warn" then "@C_YELLOW@[WARN]@C_RESET@"
+  elif . == "ok" then "@C_GREEN@[OK]@C_RESET@"
+  else "@C_CYAN@[INFO]@C_RESET@" end;
 
-### K10 RBAC Inventory (NEW v2.0 - patch 2/7)
-printf "\n${COLOR_BOLD}[RBAC] K10 RBAC Inventory${COLOR_RESET} ${COLOR_CYAN}(NEW v2.0)${COLOR_RESET}\n"
+def sr_pre_notes:
+  ((.storageRepositories.summary.preconditionNotes // [])[]
+    | "  " + (if .level == "warn" then "@C_YELLOW@[WARN]@C_RESET@" else "@C_CYAN@[INFO]@C_RESET@" end) + "  " + .text);
 
-# Accessibility status - tell the user what could be read
-if [ "$RBAC_FULLY_ACCESSIBLE" = "true" ]; then
-  printf "  Access:             ${COLOR_GREEN}All RBAC resources accessible${COLOR_RESET}\n"
-else
-  printf "  Access:             ${COLOR_YELLOW}Partial${COLOR_RESET} (some lookups denied — re-run with cluster-wide RBAC view to complete)\n"
-  [ "$CLUSTERROLES_RBAC_ACCESSIBLE" = "false" ] && printf "    ${COLOR_YELLOW}- ClusterRoles read DENIED${COLOR_RESET}\n"
-  [ "$CRB_RBAC_ACCESSIBLE" = "false" ] && printf "    ${COLOR_YELLOW}- ClusterRoleBindings read DENIED${COLOR_RESET}\n"
-  [ "$ROLES_RBAC_ACCESSIBLE" = "false" ] && printf "    ${COLOR_YELLOW}- Roles (in $NAMESPACE) read DENIED${COLOR_RESET}\n"
-  [ "$RB_RBAC_ACCESSIBLE" = "false" ] && printf "    ${COLOR_YELLOW}- RoleBindings (in $NAMESPACE) read DENIED${COLOR_RESET}\n"
-fi
+def sec_storagerepo:
+  .storageRepositories as $sr
+  | "",
+    "@C_BOLD@[STORAGE] Repository Maintenance@C_RESET@ @C_CYAN@(NEW v2.4)@C_RESET@",
+    ( if $sr.total == 0 then
+        "  @C_CYAN@[INFO]@C_RESET@  \($sr.summary.message // "No Storage Repositories found (not using exports or imports)")",
+        sr_pre_notes
+      else
+        "  \($sr.summary.total.label // "Total repositories"): \($sr.summary.total.value // ($sr.total | tostring))",
+        "  Status is evidence a run SUCCEEDED, not the newest timestamp. Durations exclude time spent queued.",
+        sr_pre_notes,
+        ( $sr.items[] |
+          "  - " + .name
+            + " [\(.contentType)]"
+            + (if (.exportProfile // .importProfile) then " profile=" + (.exportProfile // .importProfile)
+               elif .policyName then " policy=" + .policyName
+               elif .profile != "N/A" then " profile=" + .profile
+               else "" end)
+            + ((if has("lastRunDurationHuman") then
+                  (if .lastRunDurationHuman != null then .lastRunDurationHuman
+                   else .lastRunSpanHuman end)
+                else .lastFullMaintenanceDurationHuman end) as $dur
+               | if $dur then " duration=" + $dur else "" end)
+            + (if .profileMismatch == true then " profile-mismatch" else "" end)
+            + (if .inactive == true then " idle=" + (((.daysSinceLastWrite * 10) | round) / 10 | tostring) + "d" else "" end)
+            + " " + (if .statusLevel == "error" then "@C_RED@" elif .statusLevel == "warn" then "@C_YELLOW@"
+                     elif .statusLevel == "ok" then "@C_GREEN@" else "@C_CYAN@" end)
+            + "[" + ((.statusLabel // .status) | tostring) + "]@C_RESET@",
+          (.rowNotes[]? | select(type == "string" and . != "") | "      " + .) ),
+        ( $sr.summary as $s
+          | (if (($s.status // []) | length) > 0 then "  " + $s.statusNote else empty end),
+            ($s.status[]? | "  " + (.level | sr_tag) + "  " + .label + ": " + (.count | tostring)),
+            (if (($s.context // []) | length) > 0 then "  " + $s.contextNote else empty end),
+            ($s.context[]? | ("  " + (.level | sr_tag) + "  " + .label + ": " + (.count | tostring)),
+                             ((.note // empty) | "          " + .),
+                             (.parts[]? | "          " + .label + ": " + (.count | tostring))) )
+      end );
 
-printf "  ClusterRoles:       $K10_CLUSTERROLES_COUNT\n"
-printf "  ClusterRoleBindings:$K10_CRB_COUNT\n"
-printf "  Roles (in $NAMESPACE): $K10_ROLES_COUNT\n"
-printf "  RoleBindings (in $NAMESPACE): $K10_RB_COUNT\n"
+def sec_orphaned:
+  .orphanedRestorePoints as $o
+  | "",
+    "@C_BOLD@[TRASH] Orphaned RestorePoints@C_RESET@ @C_CYAN@(NEW)@C_RESET@",
+    ( if $o.status == "NOT_ASSESSED" then
+        "  @C_YELLOW@[INFO]@C_RESET@ Not assessed - the computation failed; this is NOT a verified zero"
+      elif $o.count == 0 and $o.status == "PARTIAL" then
+        "  @C_YELLOW@[INFO]@C_RESET@ No orphan confirmed, but this is NOT a clean verdict (see below)",
+        ( if $o.clusterRestorePointsRead != true then
+            "  @C_YELLOW@    ClusterRestorePoints could not be listed (RBAC on 'clusterrestorepoints', or not served): an orphan among them cannot be ruled out@C_RESET@"
+          else empty end )
+      elif $o.count == 0 then
+        "  @C_GREEN@[OK] No orphaned RestorePoints detected@C_RESET@"
+      else
+        "  @C_YELLOW@[WARN]  \($o.count) orphaned RestorePoint(s) found@C_RESET@",
+        ( $o.items[:5][] | "    - \(.name) [\(.namespace)]" ),
+        ( if $o.clusterRestorePointsRead != true then
+            "  @C_YELLOW@    ClusterRestorePoints could not be listed (RBAC on 'clusterrestorepoints', or not served): the list above may be incomplete@C_RESET@"
+          else empty end )
+      end ),
+    ( if $o.unverifiable > 0 then
+        "  @C_YELLOW@    \($o.unverifiable) RestorePoint(s) name a policy in a namespace that could not be read: orphan status unknown (partial policy set)@C_RESET@"
+      else empty end ),
+    ( if $o.unattributable > 0 then
+        "  @C_CYAN@    \($o.unattributable) RestorePoint(s) have no source action name (not attributable)@C_RESET@"
+      else empty end ),
+    ( if $o.importedExcluded > 0 then
+        "  @C_CYAN@    \($o.importedExcluded) imported RestorePoint(s) not assessed (retired by the source cluster)@C_RESET@"
+      else empty end );
 
-# Subjects summary
-printf "\n  ${COLOR_BOLD}Subjects with K10 access:${COLOR_RESET} $RBAC_SUBJECTS_TOTAL"
-if [ "$RBAC_SUBJECTS_TOTAL" -gt 0 ]; then
-  printf " ("
-  _first=true
-  if [ "$RBAC_USERS" -gt 0 ]; then
-    printf "${COLOR_GREEN}$RBAC_USERS user(s)${COLOR_RESET}"
-    _first=false
-  fi
-  if [ "$RBAC_GROUPS" -gt 0 ]; then
-    [ "$_first" = "false" ] && printf ", "
-    printf "${COLOR_GREEN}$RBAC_GROUPS group(s)${COLOR_RESET}"
-    _first=false
-  fi
-  if [ "$RBAC_SAS" -gt 0 ]; then
-    [ "$_first" = "false" ] && printf ", "
-    printf "${COLOR_CYAN}$RBAC_SAS SA(s)${COLOR_RESET}"
-  fi
-  printf ")"
-fi
-printf "\n"
+def sec_residual:
+  .residualSnapshots as $r
+  | $r.breakdown as $b
+  | ($r.unknownAge + $b.policyUnverifiable + $b.policyRetentionUnknown + $b.manualExpiryUnknown) as $unk
+  | $r.expiry as $x
+  | "",
+    "@C_BOLD@[SNAP] Residual Snapshots@C_RESET@ @C_CYAN@(NEW v2.5)@C_RESET@",
+    "  Local snapshots older than \($r.thresholdDays) days (RestorePointContents, exports excluded)",
+    ( if $r.status == "NOT_ASSESSED" then
+        "  @C_YELLOW@[INFO]@C_RESET@ Not assessed - RestorePointContents could not be listed or parsed; this is NOT a verified zero"
+      else
+        ( if $r.clusterRestorePointsRead == true then
+            "  RestorePointContents listed: \($r.listed), ClusterRestorePoints: \($r.clusterRestorePointsListed) (\($r.localSnapshots) local snapshot(s))"
+          else
+            "  RestorePointContents listed: \($r.listed) (\($r.localSnapshots) local snapshot(s))",
+            "  @C_YELLOW@    ClusterRestorePoints could not be listed (RBAC on 'clusterrestorepoints', or not served): a residual one cannot be ruled out@C_RESET@"
+          end ),
+        ( if $r.imported > 0 then
+            "  @C_CYAN@    \($r.imported) imported restore point(s) not assessed (retired by the source cluster)@C_RESET@"
+          else empty end ),
+        ( if $r.unretained > 0 then
+            "  @C_YELLOW@[WARN]  \($r.unretained) residual snapshot(s) no live policy retains@C_RESET@",
+            "  @C_CYAN@    on demand: \($b.onDemand) | policy deleted: \($b.policyDeleted) | application gone: \($b.unbound) | past declared retention: \($b.policyOverRetention) | manual run, no expiration: \($b.manualNoExpiry) | manual run, expiry passed: \($b.manualExpired)@C_RESET@",
+            ( $r.items[:5][] | "    - \(.name) [\(if .kind == "ClusterRestorePoint" then "(cluster-scoped)" elif .appNamespace == "" then "unknown" else .appNamespace end)] \(((.ageDays * 10 | floor) / 10) as $a | if ($a | floor) == $a then ($a | floor) else $a end)d (\(.reason)\(if .reason == "manual-expired" and .state == "Unbound" then "; RestorePoint already removed, content left Unbound" else "" end))" )
+          elif $r.clusterRestorePointsRead != true then
+            "  @C_YELLOW@[INFO]@C_RESET@ No residual snapshot identified among the RestorePointContents, but this is NOT a clean pass (ClusterRestorePoints not read)"
+          elif $r.localSnapshots == 0 then
+            "  @C_GREEN@[OK] No local snapshots in the catalog@C_RESET@"
+          elif $unk > 0 then
+            "  @C_YELLOW@[INFO]@C_RESET@ No residual snapshot identified, but \($unk) snapshot(s) could not be assessed - see below"
+          elif $r.beyondThreshold == 0 then
+            "  @C_GREEN@[OK] No local snapshot past the threshold@C_RESET@"
+          else
+            "  @C_GREEN@[OK] No residual snapshot: all \($r.beyondThreshold) past the threshold are accounted for (retained by a live policy or an unexpired expiry date, or managed by Kasten)@C_RESET@"
+          end ),
+        ( if $b.policyRetained > 0 then
+            "  @C_CYAN@    \($b.policyRetained) past the threshold but retained by a live policy (expected with GFS retention)@C_RESET@"
+          else empty end ),
+        ( if $b.manualExpires > 0 then
+            "  @C_CYAN@    \($b.manualExpires) manual run(s) past the threshold but still inside their expiry date (Kasten retires them; not counted as residual)@C_RESET@"
+          else empty end ),
+        ( if $b.k10Dr > 0 then
+            "  @C_CYAN@    \($b.k10Dr) Kasten disaster-recovery manual run(s) with no expiry not assessed (managed by Kasten)@C_RESET@"
+          else empty end ),
+        ( if $b.manualExpiryUnknown > 0 then
+            "  @C_YELLOW@    \($b.manualExpiryUnknown) manual run(s) carry an expiresAt label that could not be parsed (expiry unknown, not counted either way)@C_RESET@"
+          else empty end ),
+        ( if $b.policyUnverifiable > 0 then
+            "  @C_YELLOW@    \($b.policyUnverifiable) carry a policy name that could not be checked (policy list empty, unreadable or partial)@C_RESET@"
+          else empty end ),
+        ( if $b.policyRetentionUnknown > 0 then
+            "  @C_YELLOW@    \($b.policyRetentionUnknown) belong to a policy declaring no snapshot retention (window unknown)@C_RESET@"
+          else empty end ),
+        ( if $r.unknownAge > 0 then
+            "  @C_YELLOW@    \($r.unknownAge) with an absent or unparsable timestamp (age unknown, not counted either way)@C_RESET@"
+          else empty end ),
+        ( if $r.unretained > 0 and $r.oldestUnretainedDays != null and $r.oldestUnretainedDays > 0 then
+            "  @C_CYAN@    oldest residual snapshot: \($r.oldestUnretainedDays) days@C_RESET@"
+          else empty end ),
+        ( if $r.physicalSizeBytes > 0 then
+            "  @C_CYAN@    reported physical size: ~\(($r.physicalSizeBytes / 1073741824) | floor) GiB over \($r.beyondThreshold - $r.sizeUnknownCount) snapshot(s)@C_RESET@"
+          else empty end ),
+        ( if $r.sizeUnknownCount > 0 then
+            "  @C_CYAN@    \($r.sizeUnknownCount) report no physical size (unknown, not zero)@C_RESET@"
+          else empty end ),
+        "  @C_BOLD@Snapshots with no expiry@C_RESET@ (all RestorePointContents, local and exported, imports excluded)",
+        ( if ($x.status // "NOT_ASSESSED") != "OK" then
+            "  @C_YELLOW@[INFO]@C_RESET@ Expiry not assessed - not a verified zero"
+          else
+            "  @C_CYAN@    scheduled, N/A (retention carried by the policy): \($x.scheduledNA)@C_RESET@",
+            "  @C_CYAN@    manual runs with no expiration: \($x.manualNoExpiration) (\($x.manualNoExpirationLocal) local, \($x.manualNoExpirationExported) exported) - nothing ever retires them@C_RESET@",
+            "  @C_CYAN@    manual runs with an expiry date: \($x.manualWithExpiry) (\($x.manualExpiryPassed) past it by more than \($x.graceDays) days, \($x.unparseable) unparsable)@C_RESET@",
+            ( if $x.drPolicy > 0 then
+                "  @C_CYAN@    \($x.drPolicy) Kasten disaster-recovery snapshot(s) excluded from the counts above (managed by Kasten)@C_RESET@"
+              else empty end ),
+            ( $x.items[:5][] | "    - \(.name) [\(if .appNamespace == "" then "unknown" else .appNamespace end)] policy \(if .policy == "" then "none" else .policy end) \(if .ageDays == null then "age unknown" else (((.ageDays * 10 | floor) / 10) as $a | (if ($a | floor) == $a then ($a | floor) else $a end | tostring) + "d") end) (\(if .exported then "exported" else "local" end))" ),
+            "  @C_CYAN@    Information only. Label semantics (isRunNow, expiresAt) verified on Kasten 9.0.x only.@C_RESET@"
+          end )
+      end );
 
-# Show users + groups (audit-relevant; SAs are usually internal)
-RBAC_HUMAN_SUBJECTS=$(_ep "$ALL_RBAC_SUBJECTS" | jq -r '
-  [.[] | select(.kind == "User" or .kind == "Group")]
-  | sort_by(.kind, .name)
-  | .[]
-  | "    - [\(.kind)] \(.name)"
-' 2>/dev/null)
-if [ -n "$RBAC_HUMAN_SUBJECTS" ]; then
-  printf "  Users & Groups:\n"
-  echo "$RBAC_HUMAN_SUBJECTS" | head -20
-  RBAC_HUMAN_COUNT=$(echo "$RBAC_HUMAN_SUBJECTS" | wc -l | tr -d '[:space:]')
-  if [ "${RBAC_HUMAN_COUNT:-0}" -gt 20 ] 2>/dev/null; then
-    printf "    ... and $((RBAC_HUMAN_COUNT - 20)) more (see JSON output for full list)\n"
-  fi
-fi
+def sec_rpdist:
+  .restorePointsByNamespace.top5 as $t
+  | "",
+    "@C_BOLD@[RP-DIST] RestorePoints by Namespace - Top 5@C_RESET@ @C_CYAN@(NEW v1.9)@C_RESET@",
+    ( if ($t | length) == 0 then
+        "  @C_YELLOW@[INFO] No RestorePoints found@C_RESET@"
+      else
+        ( $t[] | "  - \(.namespace): \(.count) RP(s)" )
+      end );
 
-# Flag any ClusterRole with wildcard verbs/resources (informational, not a hard fail —
-# K10 cluster-admin role is wildcard by design)
-RBAC_WILDCARD_ROLES=$(_ep "$K10_CLUSTERROLES_JSON" | jq -r '
-  [.[] | select(.verbsAll or .resourcesAll) | .name] | join(", ")
-' 2>/dev/null)
-if [ -n "$RBAC_WILDCARD_ROLES" ] && [ "$RBAC_WILDCARD_ROLES" != "null" ]; then
-  printf "  ${COLOR_CYAN}Wildcard ClusterRole(s): $RBAC_WILDCARD_ROLES${COLOR_RESET}\n"
-fi
+def sec_kanister:
+  .kanister as $k
+  | "",
+    "@C_BOLD@[WRENCH] Kanister Blueprints@C_RESET@",
+    "  Blueprints: \($k.blueprints.count)",
+    ( if $k.blueprints.count > 0 then
+        ( $k.blueprints.items[] | "  - \(.name) (ns: \(.namespace // "cluster-scoped")) actions: \(.actions | join(", "))" )
+      else empty end ),
+    "  Blueprint Bindings: \($k.bindings.count)",
+    ( if $k.bindings.count > 0 then
+        ( $k.bindings.items[] | "  - \(.name) -> \(.blueprint)" )
+      else empty end ),
+    ( if $k.blueprints.count == 0 and $k.bindings.count == 0 then
+        "  @C_YELLOW@[INFO]  Consider using Blueprints for database-consistent backups@C_RESET@"
+      else empty end );
 
-### Policy Coverage Summary
-printf "\n${COLOR_BOLD}[STATS] Policy Coverage Summary${COLOR_RESET}\n"
-printf "  ${COLOR_CYAN}(Excludes system policies: DR, reporting)${COLOR_RESET}\n"
-printf "  App policies targeting all namespaces: $ALL_NS_POLICIES\n"
+def sec_transformsets:
+  .transformSets as $t
+  | "",
+    "@C_BOLD@[RESTORE] Transform Sets@C_RESET@",
+    ( if $t.count > 0 then
+        "  TransformSets: @C_GREEN@\($t.count)@C_RESET@",
+        ( $t.items[] | "  - \(.name) (\(.transformCount) transforms)" )
+      else
+        "  TransformSets: 0",
+        "  @C_YELLOW@[INFO]  TransformSets are useful for DR and cross-cluster migrations@C_RESET@"
+      end );
 
-### Data Usage
-printf "\n${COLOR_BOLD}${COLOR_BLUE}[DISK] Data Usage${COLOR_RESET}\n"
-printf "  Total PVCs:      $TOTAL_PVCS\n"
-printf "  Total Capacity:  ${TOTAL_CAPACITY_GB} GiB\n"
-printf "  Snapshot Data:   ~${SNAPSHOT_DATA} GiB\n"
-if [ "$EXPORT_DATA_SOURCE" = "none" ]; then
-  printf "  Export Storage:  ${COLOR_YELLOW}N/A${COLOR_RESET} (enable k10-system-reports-policy)\n"
-elif [ "$EXPORT_PHYSICAL_BYTES" -gt 0 ] 2>/dev/null; then
-  printf "  Export Storage:  $EXPORT_STORAGE_DISPLAY"
-  if [ "$DEDUP_DISPLAY" != "N/A" ]; then
-    printf "  (Dedup: ${COLOR_CYAN}$DEDUP_DISPLAY${COLOR_RESET})"
-  fi
-  printf "\n"
-else
-  printf "  Export Storage:  0 B\n"
-fi
+def sec_monitoring:
+  .monitoring as $m
+  | "",
+    "@C_BOLD@[CHART] Monitoring@C_RESET@",
+    ( if $m.prometheus == true then
+        "  Prometheus: @C_GREEN@ENABLED@C_RESET@ (\($m.prometheusPodsRunning) pods running)",
+        ( $m.prometheusRemoteWrite as $rw
+          | if $rw.enabled == true then
+              "  Remote Write: @C_GREEN@ENABLED@C_RESET@ (from \($rw.configSource // ""))"
+            elif $rw.enabled == false then
+              "  Remote Write: @C_CYAN@NOT CONFIGURED@C_RESET@ (optional - for shipping metrics off-cluster)"
+            else
+              "  Remote Write: @C_CYAN@NOT ASSESSED@C_RESET@ (Prometheus config not readable)"
+            end )
+      else
+        "  Prometheus: @C_YELLOW@NOT DETECTED@C_RESET@"
+      end );
 
-### StorageClasses & VolumeSnapshotClasses Inventory (NEW v1.9)
-printf "\n${COLOR_BOLD}[STORAGE] StorageClasses & VolumeSnapshotClasses${COLOR_RESET} ${COLOR_CYAN}(NEW v1.9)${COLOR_RESET}\n"
+def sec_virtualization:
+  .virtualization as $v
+  | $v.vmRestorePointConsistency as $con
+  | "",
+    "@C_BOLD@[VM]  Virtualization@C_RESET@",
+    ( if $v.crdPresent == true then
+        ( "  Platform:           @C_BOLD@\($v.platform)@C_RESET@"
+          + (if $v.version != "unknown" and $v.version != "N/A" then " (\($v.version))" else "" end) ),
+        ( "  Total VMs:          \($v.totalVMs)"
+          + (if $v.totalVMs > 0 then
+               " (@C_GREEN@\($v.vmsRunning) running@C_RESET@"
+               + (if $v.vmsStopped > 0 then ", @C_YELLOW@\($v.vmsStopped) stopped@C_RESET@" else "" end)
+               + ")"
+             else "" end) ),
+        ( if $v.totalVMs > 0 then
+            ( "  VM Policies:        \($v.vmPolicies.count)"
+              + (if $v.vmPolicies.count > 0 then " (byRef: \($v.vmPolicies.byRefSelector), byLabel: \($v.vmPolicies.byLabelSelector))" else "" end) ),
+            ( if $v.vmPolicies.count > 0 then
+                ( $v.vmPolicies.items[] |
+                  "    - \(.name) [\(.frequency)] (\(.selectorKind)) -> " +
+                  (
+                    [ (if (.vmRefs | length) > 0 then (.vmRefs | join(", ")) else empty end),
+                      (if (.vmNamespaces | length) > 0 then
+                         "ns=" + (.vmNamespaces | join(",")) +
+                         (if (.vmLabels | length) > 0
+                          then " labels=" + ([.vmLabels | to_entries[] | "\(.key)=\(.value)"] | join(","))
+                          else " labels=<none: all VMs in namespace>" end)
+                       else empty end)
+                    ] | join(" | ")
+                  ) )
+              else empty end ),
+            ( $v.protection as $p
+              | if ($p.status // "OK") == "NOT_ASSESSED" then
+                  "  Protected VMs:      @C_YELLOW@not assessed@C_RESET@ (\($p.reason)); this is NOT 'every VM is protected'"
+                elif $p.unprotectedVMs == 0 then
+                  "  Protected VMs:      @C_GREEN@\($p.protectedVMs) / \($v.totalVMs)@C_RESET@"
+                elif $p.protectedVMs > 0 then
+                  "  Protected VMs:      @C_YELLOW@\($p.protectedVMs) / \($v.totalVMs)@C_RESET@ (\($p.unprotectedVMs) unprotected)"
+                else
+                  "  Protected VMs:      @C_RED@0 / \($v.totalVMs)@C_RESET@ (no coverage detected)"
+                end ),
+            ( if ($v.protection.status // "OK") == "NOT_ASSESSED" then empty else
+                "    via VM policies: \($v.protection.coveredByVmPolicies) | via namespace policies: \($v.protection.coveredByNamespacePolicies)" end ),
+            ( if ($v.protection.status // "OK") == "NOT_ASSESSED" then empty
+              elif $v.protection.unprotectedVMs > 0 then
+                "  @C_YELLOW@Unprotected:@C_RESET@        "
+                + ( $v.protection.unprotectedVmList
+                    | if length > 10 then (.[0:10] | join(", ")) + " (+\(length - 10) more)" else join(", ") end )
+              else empty end ),
+            "  VM RestorePoints:   \($v.vmRestorePoints)",
+            ( if ($con.total // 0) > 0 then
+                ( "  Snapshot Consistency: "
+                  + ( if $con.crashConsistent > 0 then
+                        "@C_YELLOW@\($con.crashConsistent) crash-consistent@C_RESET@, \($con.applicationConsistent) application-consistent"
+                      else
+                        "@C_GREEN@\($con.applicationConsistent) application-consistent@C_RESET@"
+                      end )
+                  + (if $con.unknown > 0 then ", \($con.unknown) not reported" else "" end) )
+              else empty end ),
+            ( "  Guest Freeze:       "
+              + ( if $v.freezeConfiguration.vmsWithFreezeDisabled == 0 then
+                    "@C_GREEN@Enabled@C_RESET@ (timeout: \($v.freezeConfiguration.timeout))"
+                  else
+                    "@C_YELLOW@\($v.freezeConfiguration.vmsWithFreezeDisabled) VM(s) excluded@C_RESET@ (timeout: \($v.freezeConfiguration.timeout))"
+                  end ) ),
+            "  Snapshot Concurrency: \($v.snapshotConcurrency) VM(s) at a time"
+          else empty end )
+      else
+        "  @C_CYAN@No KubeVirt / OpenShift Virtualization detected@C_RESET@"
+      end );
+def sec_k10config:
+  .k10Configuration as $c
+  | $c.security as $s
+  | $c.concurrencyLimiters as $l
+  | $c.timeouts as $t
+  | $c.datastore as $d
+  | $c.persistence as $p
+  | "",
+    ( "@C_BOLD@@C_BLUE@K10 Configuration@C_RESET@"
+      + (if $c.source != "none" then " @C_CYAN@(source: \($c.source))@C_RESET@" else "" end) ),
+    "",
+    "  @C_BOLD@Security:@C_RESET@",
+    ( "  Authentication:     "
+      + ( if $s.authentication.method != "none" then
+            "@C_GREEN@\($s.authentication.method)@C_RESET@"
+            + (if $s.authentication.details != null then " (\($s.authentication.details))" else "" end)
+          else "@C_RED@NONE@C_RESET@ (dashboard may be unauthenticated)" end ) ),
+    ( "  KMS Encryption:     "
+      + ( if $s.encryption.provider != "none" then
+            "@C_GREEN@\($s.encryption.provider)@C_RESET@"
+            + (if $s.encryption.details != null then " (\($s.encryption.details))" else "" end)
+          else "@C_CYAN@NOT CONFIGURED@C_RESET@ (optional)" end ) ),
+    ( if $s.fipsMode == true then "  FIPS Mode:          @C_GREEN@ENABLED@C_RESET@" else empty end ),
+    ( "  Network Policies:   "
+      + (if $s.networkPolicies == true then "@C_GREEN@ENABLED@C_RESET@" else "@C_YELLOW@DISABLED@C_RESET@" end) ),
+    ( "  Audit Logging:      "
+      + (if $s.auditLogging.enabled == true then "@C_GREEN@ENABLED@C_RESET@ (targets: \($s.auditLogging.targets // ""))"
+         else "@C_YELLOW@NOT CONFIGURED@C_RESET@" end) ),
+    ( if $s.customCaCertificate != null then "  Custom CA Cert:     @C_GREEN@\($s.customCaCertificate)@C_RESET@" else empty end ),
+    "  Security Context:   runAsUser=\($s.securityContext.runAsUser), fsGroup=\($s.securityContext.fsGroup)",
+    ( if .platform == "OpenShift" and $s.scc == true then "  SCC:                @C_GREEN@Created@C_RESET@" else empty end ),
+    ( if $s.vap == true then "  VAP:                @C_GREEN@ENABLED@C_RESET@" else empty end ),
+    "",
+    "  @C_BOLD@Dashboard Access:@C_RESET@",
+    ( "  Method:             \($c.dashboardAccess.method)"
+      + (if $c.dashboardAccess.host != null then " (\($c.dashboardAccess.host))" else "" end) ),
+    "",
+    "  @C_BOLD@Concurrency Limiters:@C_RESET@",
+    "  Executor:           \($l.executorReplicas) replicas x \($l.executorThreads) threads",
+    ( "  CSI Snapshots:      \($l.csiSnapshotsPerCluster)/cluster"
+      + (if $l.csiSnapshotsPerCluster != "10" then " @C_CYAN@(tuned)@C_RESET@" else "" end) ),
+    "  Exports:            \($l.snapshotExportsPerCluster)/cluster, \($l.snapshotExportsPerAction)/action",
+    "  Restores:           \($l.volumeRestoresPerCluster)/cluster, \($l.volumeRestoresPerAction)/action",
+    ( "  VM Snapshots:       \($l.vmSnapshotsPerCluster)/cluster"
+      + (if $l.vmSnapshotsPerCluster != "1" then " @C_CYAN@(tuned)@C_RESET@" else "" end) ),
+    "  GVB:                \($l.genericVolumeBackupsPerCluster)/cluster",
+    "",
+    "  @C_BOLD@Timeouts (minutes):@C_RESET@",
+    ( "  Blueprint backup:   \($t.blueprintBackup)"
+      + (if $t.blueprintBackup != "45" then " @C_CYAN@(tuned)@C_RESET@" else "" end)
+      + "  | restore: \($t.blueprintRestore)"
+      + (if $t.blueprintRestore != "600" then " @C_CYAN@(tuned)@C_RESET@" else "" end) ),
+    "  Blueprint hooks:    \($t.blueprintHooks)  | delete: \($t.blueprintDelete)",
+    ( "  Worker pod:         \($t.workerPodReady)  | Job wait: \($t.jobWait)"
+      + (if $t.jobWait != "600" then " @C_CYAN@(tuned)@C_RESET@" else "" end) ),
+    "",
+    "  @C_BOLD@Datastore Parallelism:@C_RESET@",
+    "  File uploads:       \($d.parallelUploads)  | downloads: \($d.parallelDownloads)",
+    "  Block uploads:      \($d.parallelBlockUploads)  | downloads: \($d.parallelBlockDownloads)",
+    "",
+    "  @C_BOLD@Persistence:@C_RESET@",
+    "  Default size:       \($p.defaultSize)",
+    "  Catalog:            \($p.catalogSize) | Jobs: \($p.jobsSize)",
+    "  Logging:            \($p.loggingSize) | Metering: \($p.meteringSize)",
+    ( if $p.storageClass != null then "  Storage class:      \($p.storageClass)" else empty end ),
+    "",
+    "  @C_BOLD@Excluded Applications (global / Helm):@C_RESET@ \($c.excludedApps.count)",
+    ( if $c.excludedApps.count > 0 then
+        ( $c.excludedApps.items[:10][] | "    - \(.)" ),
+        ( if $c.excludedApps.count > 10 then "    ... and \($c.excludedApps.count - 10) more" else empty end )
+      else empty end ),
+    "",
+    ( if ($c.policyExclusions.status // "OK") == "NOT_ASSESSED" then
+        "  @C_BOLD@Policy-level Exclusions (selector NotIn):@C_RESET@ @C_YELLOW@not assessed@C_RESET@ (\($c.policyExclusions.reason)); this is NOT 'no exclusion'"
+      else
+        "  @C_BOLD@Policy-level Exclusions (selector NotIn):@C_RESET@ \($c.policyExclusions.count) policy(ies)"
+      end ),
+    ( if $c.policyExclusions.count > 0 then
+        "  @C_CYAN@(A policy-level exclusion only means that policy skips these namespaces; another policy may still protect them.)@C_RESET@",
+        ( $c.policyExclusions.byPolicy[] | "    - \(.policy): patterns [\(.patterns | join(", "))] -> \(.matchedNamespaces | length) namespace(s)" + (if (.matchedNamespaces | length) > 0 then " (\(.matchedNamespaces[:10] | join(", ")))" else "" end) )
+      else empty end ),
+    "",
+    "  @C_BOLD@Features:@C_RESET@",
+    ( if $c.features.gvbSidecarInjection == true then "  GVB Sidecar:        @C_GREEN@ENABLED@C_RESET@" else empty end ),
+    ( if $c.logLevel != "info" then "  Log Level:          @C_YELLOW@\($c.logLevel)@C_RESET@ (non-default)" else empty end ),
+    ( if $c.clusterName != null then "  Cluster Name:       \($c.clusterName)" else empty end ),
+    "  Garbage Collector:  keepMax=\($c.garbageCollector.keepMaxActions), period=\($c.garbageCollector.daemonPeriod)s",
+    ( if $c.nonDefaultSettings.count > 0 then
+        "",
+        "  @C_CYAN@\($c.nonDefaultSettings.count) non-default setting(s): \($c.nonDefaultSettings.items // "")@C_RESET@"
+      else empty end );
 
-if [ "$SC_RBAC_OK" != "true" ]; then
-  printf "  ${COLOR_YELLOW}StorageClasses: N/A (RBAC denied or unreachable)${COLOR_RESET}\n"
-else
-  printf "  StorageClasses: $SC_COUNT"
-  if [ "$SC_DEFAULT_COUNT" -gt 0 ]; then
-    printf " (${COLOR_GREEN}$SC_DEFAULT_COUNT default${COLOR_RESET})"
+def sec_rbac:
+  .k10Rbac as $r
+  | $r.accessibility as $a
+  | $r.subjects as $s
+  | ([$s.items[] | select(.kind == "User" or .kind == "Group")] | sort_by(.kind, .name) | map("    - [\(.kind)] \(.name)")) as $human
+  | ([$r.clusterRoles.items[] | select(.verbsAll or .resourcesAll) | .name] | join(", ")) as $wild
+  | "",
+    "@C_BOLD@[RBAC] K10 RBAC Inventory@C_RESET@ @C_CYAN@(NEW v2.0)@C_RESET@",
+    ( if $a.fullyAccessible == true then
+        "  Access:             @C_GREEN@All RBAC resources accessible@C_RESET@"
+      else
+        "  Access:             @C_YELLOW@Partial@C_RESET@ (some lookups denied - re-run with cluster-wide RBAC view to complete)",
+        ( if $a.clusterRoles == false then "    @C_YELLOW@- ClusterRoles read DENIED@C_RESET@" else empty end ),
+        ( if $a.clusterRoleBindings == false then "    @C_YELLOW@- ClusterRoleBindings read DENIED@C_RESET@" else empty end ),
+        ( if $a.roles == false then "    @C_YELLOW@- Roles (in \(.k10InfraVolumes.namespace)) read DENIED@C_RESET@" else empty end ),
+        ( if $a.roleBindings == false then "    @C_YELLOW@- RoleBindings (in \(.k10InfraVolumes.namespace)) read DENIED@C_RESET@" else empty end )
+      end ),
+    "  ClusterRoles:       \($r.clusterRoles.count)",
+    "  ClusterRoleBindings:\($r.clusterRoleBindings.count)",
+    "  Roles (in \(.k10InfraVolumes.namespace)): \($r.roles.count)",
+    "  RoleBindings (in \(.k10InfraVolumes.namespace)): \($r.roleBindings.count)",
+    "",
+    ( "  @C_BOLD@Subjects with K10 access:@C_RESET@ \($s.total)"
+      + ( if $s.total > 0 then
+            " ("
+            + ( [ (if $s.users > 0 then "@C_GREEN@\($s.users) user(s)@C_RESET@" else empty end),
+                  (if $s.groups > 0 then "@C_GREEN@\($s.groups) group(s)@C_RESET@" else empty end),
+                  (if $s.serviceAccounts > 0 then "@C_CYAN@\($s.serviceAccounts) SA(s)@C_RESET@" else empty end) ]
+                | join(", ") )
+            + ")"
+          else "" end ) ),
+    ( if ($human | length) > 0 then
+        "  Users & Groups:",
+        $human[:20][],
+        ( if ($human | length) > 20 then "    ... and \(($human | length) - 20) more (see JSON output for full list)" else empty end )
+      else empty end ),
+    ( if $wild != "" then "  @C_CYAN@Wildcard ClusterRole(s): \($wild)@C_RESET@" else empty end );
+
+def sec_coveragesummary:
+  "",
+  "@C_BOLD@[STATS] Policy Coverage Summary@C_RESET@",
+  "  @C_CYAN@(Excludes system policies: DR, reporting)@C_RESET@",
+  "  App policies targeting all namespaces: \(.coverage.policiesTargetingAllNamespaces)";
+
+def sec_datausage:
+  .dataUsage as $d
+  | "",
+    "@C_BOLD@@C_BLUE@[DISK] Data Usage@C_RESET@",
+    "  Total PVCs:      \($d.totalPvcs)",
+    "  Total Capacity:  \($d.totalCapacityGi) GiB",
+    "  Snapshot Data:   ~\($d.snapshotDataGi) GiB",
+    ( if $d.exportStorage.dataSource == "none" then
+        "  Export Storage:  @C_YELLOW@N/A@C_RESET@ (enable k10-system-reports-policy)"
+      elif $d.exportStorage.physicalBytes > 0 then
+        ( "  Export Storage:  \($d.exportStorage.display)"
+          + (if $d.deduplication.display != "N/A" then "  (Dedup: @C_CYAN@\($d.deduplication.display)@C_RESET@)" else "" end) )
+      else
+        "  Export Storage:  0 B"
+      end );
+
+def sec_storageclasses:
+  .storageClasses as $sc
+  | .volumeSnapshotClasses as $vsc
+  | $vsc.provisionerClassification as $pc
+  | "",
+    "@C_BOLD@[STORAGE] StorageClasses & VolumeSnapshotClasses@C_RESET@ @C_CYAN@(NEW v1.9)@C_RESET@",
+    ( if $sc.rbacAccessible != true then
+        "  @C_YELLOW@StorageClasses: N/A (RBAC denied or unreachable)@C_RESET@"
+      else
+        ( "  StorageClasses: \($sc.count)"
+          + (if $sc.defaultCount > 0 then " (@C_GREEN@\($sc.defaultCount) default@C_RESET@)" else " (@C_YELLOW@no default flagged@C_RESET@)" end) ),
+        ( if $sc.count > 0 then
+            ( $sc.items[] |
+              "  - " + .name +
+              (if .isDefault then " [DEFAULT]" else "" end) +
+              "  provisioner=" + .provisioner +
+              "  expand=" + (.expandable|tostring) +
+              "  reclaim=" + .reclaimPolicy +
+              "  binding=" + .bindingMode )
+          else empty end )
+      end ),
+    ( if $vsc.rbacAccessible != true then
+        "",
+        "  @C_YELLOW@VolumeSnapshotClasses: N/A (RBAC denied or unreachable)@C_RESET@"
+      else
+        "",
+        ( "  VolumeSnapshotClasses: \($vsc.count)"
+          + (if $vsc.defaultCount > 0 then " (@C_GREEN@\($vsc.defaultCount) default@C_RESET@)" else "" end) ),
+        ( if $vsc.count > 0 then
+            ( $vsc.items[] |
+              "  - " + .name +
+              (if .isDefault then " [DEFAULT]" else "" end) +
+              "  driver=" + .driver +
+              "  deletion=" + .deletionPolicy )
+          else empty end )
+      end ),
+    ( if $vsc.csiDriversWithoutVsc.count > 0 then
+        "",
+        "  @C_YELLOW@[WARN] \($vsc.csiDriversWithoutVsc.count) CSI driver(s) used by SC have NO matching VolumeSnapshotClass:@C_RESET@",
+        ( $vsc.csiDriversWithoutVsc.drivers[] | "    - " + . ),
+        "  @C_YELLOW@    These PVCs cannot be CSI-snapshotted by Kasten - Kanister/GVB needed@C_RESET@"
+      else empty end ),
+    ( if $pc.inTree.count > 0 then
+        "",
+        "  @C_CYAN@[INFO] \($pc.inTree.count) legacy in-tree provisioner(s) in use:@C_RESET@",
+        ( $pc.inTree.provisioners[] | "    - " + . ),
+        "  @C_CYAN@    CSI snapshots do not apply - a VolumeSnapshotClass would not help here@C_RESET@"
+      else empty end ),
+    ( if $pc.unrecognised.count > 0 then
+        "",
+        "  @C_CYAN@[INFO] \($pc.unrecognised.count) provisioner(s) not classifiable as CSI or in-tree:@C_RESET@",
+        ( $pc.unrecognised.provisioners[] | "    - " + . ),
+        ( if $pc.classificationSource != "csidriver-api" then
+            "  @C_CYAN@    CSIDriver API not readable - classification fell back to driver naming@C_RESET@"
+          else empty end )
+      else empty end );
+
+def spaces($n): if $n <= 0 then "" else (" " * $n) end;
+def padr($n): tostring | . + spaces($n - length);
+def padl($n): tostring | spaces($n - length) + .;
+
+def pillar_line($plabel; $score; $max; $evidence):
+  if $score >= $max then
+    "    @C_GREEN@[OK]@C_RESET@   \($plabel | padr(22)) \($score | padl(2))/\($max | padr(2))  \($evidence)"
+  elif $score > 0 then
+    "    @C_YELLOW@[PARTIAL]@C_RESET@ \($plabel | padr(22)) \($score | padl(2))/\($max | padr(2))  \($evidence)"
   else
-    printf " (${COLOR_YELLOW}no default flagged${COLOR_RESET})"
-  fi
-  printf "\n"
-  if [ "$SC_COUNT" -gt 0 ]; then
-    _ep "$SC_SUMMARY" | jq -r '.[] |
-      "  - " + .name +
-      (if .isDefault then " [DEFAULT]" else "" end) +
-      "  provisioner=" + .provisioner +
-      "  expand=" + (.expandable|tostring) +
-      "  reclaim=" + .reclaimPolicy +
-      "  binding=" + .bindingMode
-    ' 2>/dev/null
-  fi
-fi
+    "    @C_RED@[FAIL]@C_RESET@ \($plabel | padr(22)) \($score | padl(2))/\($max | padr(2))  \($evidence)"
+  end;
 
-if [ "$VSC_RBAC_OK" != "true" ]; then
-  printf "\n  ${COLOR_YELLOW}VolumeSnapshotClasses: N/A (RBAC denied or unreachable)${COLOR_RESET}\n"
-else
-  printf "\n  VolumeSnapshotClasses: $VSC_COUNT"
-  if [ "$VSC_DEFAULT_COUNT" -gt 0 ]; then
-    printf " (${COLOR_GREEN}$VSC_DEFAULT_COUNT default${COLOR_RESET})"
-  fi
-  printf "\n"
-  if [ "$VSC_COUNT" -gt 0 ]; then
-    _ep "$VSC_SUMMARY" | jq -r '.[] |
-      "  - " + .name +
-      (if .isDefault then " [DEFAULT]" else "" end) +
-      "  driver=" + .driver +
-      "  deletion=" + .deletionPolicy
-    ' 2>/dev/null
-  fi
-fi
-
-if [ "$CSI_DRIVERS_WITHOUT_VSC_COUNT" -gt 0 ]; then
-  printf "\n  ${COLOR_YELLOW}[WARN] $CSI_DRIVERS_WITHOUT_VSC_COUNT CSI driver(s) used by SC have NO matching VolumeSnapshotClass:${COLOR_RESET}\n"
-  _ep "$CSI_DRIVERS_WITHOUT_VSC" | jq -r '.[] | "    - " + .' 2>/dev/null
-  printf "  ${COLOR_YELLOW}    These PVCs cannot be CSI-snapshotted by Kasten - Kanister/GVB needed${COLOR_RESET}\n"
-fi
-
-if [ "${IN_TREE_PROVISIONER_COUNT:-0}" -gt 0 ] 2>/dev/null; then
-  printf "\n  ${COLOR_CYAN}[INFO] $IN_TREE_PROVISIONER_COUNT legacy in-tree provisioner(s) in use:${COLOR_RESET}\n"
-  _ep "$IN_TREE_PROVISIONERS" | jq -r '.[] | "    - " + .' 2>/dev/null
-  printf "  ${COLOR_CYAN}    CSI snapshots do not apply - a VolumeSnapshotClass would not help here${COLOR_RESET}\n"
-fi
-
-if [ "${UNKNOWN_PROVISIONER_COUNT:-0}" -gt 0 ] 2>/dev/null; then
-  printf "\n  ${COLOR_CYAN}[INFO] $UNKNOWN_PROVISIONER_COUNT provisioner(s) not classifiable as CSI or in-tree:${COLOR_RESET}\n"
-  _ep "$UNKNOWN_PROVISIONERS" | jq -r '.[] | "    - " + .' 2>/dev/null
-  if [ "$CSIDRIVER_RBAC_OK" != "true" ]; then
-    printf "  ${COLOR_CYAN}    CSIDriver API not readable - classification fell back to driver naming${COLOR_RESET}\n"
-  fi
-fi
-
-### Ransomware Readiness Score (NEW v2.0 - patch 5/7)
-# Color based on grade
-case "$RANSOM_GRADE" in
-  A) _grade_color="$COLOR_GREEN" ;;
-  B) _grade_color="$COLOR_GREEN" ;;
-  C) _grade_color="$COLOR_YELLOW" ;;
-  D) _grade_color="$COLOR_YELLOW" ;;
-  F) _grade_color="$COLOR_RED" ;;
-  *) _grade_color="$COLOR_RESET" ;;
-esac
-
-printf "\n${COLOR_BOLD}[RANSOMWARE-READINESS] Ransomware Readiness Score${COLOR_RESET} ${COLOR_CYAN}(NEW v2.0)${COLOR_RESET}\n"
-printf "  ${COLOR_BOLD}Grade: ${_grade_color}${RANSOM_GRADE}${COLOR_RESET}${COLOR_BOLD} (${RANSOM_TOTAL}/${RANSOM_MAX_TOTAL}$([ "$RANSOM_EXPORT_ASSESSED" = "true" ] || printf ', lower bound'))${COLOR_RESET}\n"
-printf "\n"
-
-# Show each pillar with check/cross
-_pillar_line() {
-  # $1=label, $2=score, $3=max, $4=evidence-string
-  if [ "$2" -ge "$3" ] 2>/dev/null; then
-    printf "    ${COLOR_GREEN}[OK]${COLOR_RESET}   %-22s %2d/%-2d  %s\n" "$1" "$2" "$3" "$4"
-  elif [ "$2" -gt 0 ] 2>/dev/null; then
-    printf "    ${COLOR_YELLOW}[PARTIAL]${COLOR_RESET} %-22s %2d/%-2d  %s\n" "$1" "$2" "$3" "$4"
+def sec_ransomware:
+  .ransomwareReadiness as $r
+  | $r.pillars as $p
+  | .disasterRecovery as $dr
+  | .k10Configuration.security as $sec
+  | ( if $r.grade == "A" or $r.grade == "B" then "@C_GREEN@"
+      elif $r.grade == "C" or $r.grade == "D" then "@C_YELLOW@"
+      elif $r.grade == "F" then "@C_RED@"
+      else "@C_RESET@" end ) as $gc
+  | "",
+    "@C_BOLD@[RANSOMWARE-READINESS] Ransomware Readiness Score@C_RESET@ @C_CYAN@(NEW v2.0)@C_RESET@",
+    "  @C_BOLD@Grade: \($gc)\($r.grade)@C_RESET@@C_BOLD@ (\($r.score)/\($r.maxScore)\(if $r.scoreIsLowerBound then ", lower bound" else "" end))@C_RESET@",
+    "",
+    pillar_line("Immutability"; $p.immutability.score; $p.immutability.max;
+      (if $p.immutability.evidence == true then "\(.profiles.immutableCount) profile(s) with retention lock" else "no immutable profile configured" end)),
+    ( if $p.offClusterExport.assessed == true then
+        pillar_line("Off-cluster export"; $p.offClusterExport.score; $p.offClusterExport.max;
+          (if $p.offClusterExport.evidence == true then "\($p.offClusterExport.activeExportPolicies) active policy/policies export to remote location" else "no active policy with export action" end))
+      else
+        "    @C_CYAN@[NOT ASSESSED]@C_RESET@ \("Off-cluster export" | padr(22)) \($p.offClusterExport.score | padl(2))/\($p.offClusterExport.max | padr(2))  no exporting policy among the policies READ; the policy set is partial, so an exporting policy may be unseen (score is a lower bound)"
+      end ),
+    pillar_line("Authentication"; $p.authentication.score; $p.authentication.max;
+      (if $p.authentication.evidence == true then $sec.authentication.method else "dashboard may be unauthenticated" end)),
+    pillar_line("Disaster Recovery"; $p.disasterRecovery.score; $p.disasterRecovery.max;
+      (if $dr.status == "ENABLED" then "KDR healthy (\($dr.mode))"
+       elif $dr.enabled == true then "KDR present but \($dr.status) - no credit"
+       else "KDR not configured" end)),
+    pillar_line("Audit logging"; $p.auditLogging.score; $p.auditLogging.max;
+      (if $p.auditLogging.evidence == true then "SIEM targets: \($sec.auditLogging.targets // "")" else "no audit/SIEM configured" end)),
+    pillar_line("KMS encryption"; $p.kmsEncryption.score; $p.kmsEncryption.max;
+      (if $p.kmsEncryption.evidence == true then $sec.encryption.provider else "no KMS provider configured" end)),
+    pillar_line("Network policies"; $p.networkPolicies.score; $p.networkPolicies.max;
+      (if $p.networkPolicies.evidence == true then "NetworkPolicies present" else "no NetworkPolicies on K10 namespace" end)),
+    pillar_line("TLS verification"; $p.tlsVerification.score; $p.tlsVerification.max;
+      (if $p.tlsVerification.evidence == true then "all profiles verify TLS" else "\($p.tlsVerification.profilesSkippingTls | length) profile(s) skip TLS verification" end)),
+    ( if $r.biggestGap != null and $r.biggestGap.pointsLost > 0 then
+        "",
+        "  @C_CYAN@Biggest gap:@C_RESET@ @C_BOLD@\($r.biggestGap.pillar)@C_RESET@ (-\($r.biggestGap.pointsLost) points)"
+      else empty end ),
+    ( if ($p.tlsVerification.profilesSkippingTls | length) > 0 then
+        "  @C_RED@Profile(s) skipping TLS verification:@C_RESET@",
+        ( $p.tlsVerification.profilesSkippingTls[] | "    - " + .name )
+      else empty end );
+# The level of a best-practice line is the level of the HTML report, from the same
+# place: the report's own bestPracticesCatalog (key, severity) and, for
+# storageRepositoryMaintenance, the rule that follows the VALUE (kdl-json-to-html.sh:
+# bpSevMap and bpSeverityOf). A line is [OK] when the value is a passing one,
+# [INFO] when it could not be assessed or does not apply (N/A), and otherwise [FAIL]
+# (crit), [WARN] (warn) or [INFO] (info). Spacing after the tag is by level.
+def bp_ok($v):
+  (["CONFIGURED","IN_USE","ENABLED","COMPLETE","OK","VALID","COMPLIANT"] | index($v | tostring)) != null or ($v == true);
+def bp_sev($cat; $key; $v):
+  ( [ $cat[] | select(.key == $key) ] | .[0] ) as $c
+  | if $c == null then null
+    else ( if $c.severity == "value-dependent" then $c.baseSeverity else $c.severity end ) as $base
+      | if $key == "storageRepositoryMaintenance" then
+          ( if $v == "FAILING" then "crit"
+            elif ($v == "FAILING_INACTIVE") or ($v == "BLOCKED_DR_OWNERSHIP") or ($v == "DISABLED_BY_CONFIG") then "warn"
+            elif $v == "NOT_CONFIGURED" then null
+            else $base end )
+        else $base end
+    end;
+def bp_tag($cat; $key; $v):
+  if ($v == "NOT_ASSESSED") or ($v == "N/A") then "@C_CYAN@[INFO]@C_RESET@  "
+  elif bp_ok($v) then "@C_GREEN@[OK]@C_RESET@ "
   else
-    printf "    ${COLOR_RED}[FAIL]${COLOR_RESET} %-22s %2d/%-2d  %s\n" "$1" "$2" "$3" "$4"
+    ( bp_sev($cat; $key; $v) ) as $s
+    | if $s == "crit" then "@C_RED@[FAIL]@C_RESET@ "
+      elif $s == "warn" then "@C_YELLOW@[WARN]@C_RESET@  "
+      else "@C_CYAN@[INFO]@C_RESET@  " end
+  end;
+
+def sec_bestpractices:
+  .bestPractices as $bp
+  | (.bestPracticesCatalog // []) as $cat
+  | .disasterRecovery as $dr
+  | .coverage as $cov
+  | .virtualization as $vz
+  | .k10InfraVolumes as $iv
+  | .k10Resources.summary as $kr
+  | .retentionAnalysis as $ra
+  | .storageRepositories as $sr
+  | .k10Configuration.security as $sec
+  | ((.rbacLimited.denied // []) | index("list namespaces (cluster-wide)") != null) as $nsdenied
+  | ($iv.storageClassUnresolvedCount + $iv.backendUnrecognisedCount) as $backendUnassessed
+  | "",
+    "@C_BOLD@[LIST] Best Practices Compliance@C_RESET@",
+    ( if $bp.disasterRecovery == "ENABLED" then
+        "  \(bp_tag($cat; "disasterRecovery"; $bp.disasterRecovery))Disaster Recovery:    @C_GREEN@ENABLED@C_RESET@ (\($dr.mode))"
+      elif $dr.enabled == true then
+        "  \(bp_tag($cat; "disasterRecovery"; $bp.disasterRecovery))Disaster Recovery:    @C_YELLOW@\($dr.status)@C_RESET@ (\($dr.mode))"
+      else
+        "  \(bp_tag($cat; "disasterRecovery"; $bp.disasterRecovery))Disaster Recovery:    @C_RED@NOT ENABLED@C_RESET@"
+      end ),
+    ( if $bp.immutability == "ENABLED" then
+        "  \(bp_tag($cat; "immutability"; $bp.immutability))Immutability:         @C_GREEN@ENABLED@C_RESET@ (\(.profiles.immutableCount) profiles)"
+      else
+        "  \(bp_tag($cat; "immutability"; $bp.immutability))Immutability:         @C_YELLOW@NOT CONFIGURED@C_RESET@"
+      end ),
+    ( if $bp.policyPresets == "IN_USE" then
+        "  \(bp_tag($cat; "policyPresets"; $bp.policyPresets))Policy Presets:       @C_GREEN@IN USE@C_RESET@ (\(.policyPresets.count) presets)"
+      elif $bp.policyPresets == "NOT_ASSESSED" then
+        "  \(bp_tag($cat; "policyPresets"; $bp.policyPresets))Policy Presets:       NOT ASSESSED (\(.policyPresets.reason // "the list of policy presets could not be read"))"
+      else
+        "  \(bp_tag($cat; "policyPresets"; $bp.policyPresets))Policy Presets:       Not used (optional - standardizes SLAs)"
+      end ),
+    ( if $bp.monitoring == "ENABLED" then
+        ( if .monitoring.prometheusRemoteWrite.enabled == true then
+            "  \(bp_tag($cat; "monitoring"; $bp.monitoring))Monitoring:           @C_GREEN@ENABLED@C_RESET@ (Prometheus + remote write)"
+          else
+            "  \(bp_tag($cat; "monitoring"; $bp.monitoring))Monitoring:           @C_GREEN@ENABLED@C_RESET@ (Prometheus)"
+          end )
+      else
+        "  \(bp_tag($cat; "monitoring"; $bp.monitoring))Monitoring:           @C_YELLOW@NOT ENABLED@C_RESET@"
+      end ),
+    ( if $bp.resourceLimits == "CONFIGURED" then
+        "  \(bp_tag($cat; "resourceLimits"; $bp.resourceLimits))Resource Limits:      @C_GREEN@CONFIGURED@C_RESET@"
+      else
+        "  \(bp_tag($cat; "resourceLimits"; $bp.resourceLimits))Resource Limits:      @C_CYAN@PARTIAL@C_RESET@ (informational, not a warning - \($kr.withoutLimits) container(s) without limits; service-mesh/monitoring sidecars routinely lack them)"
+      end ),
+    ( if $bp.namespaceProtection == "COMPLETE" then
+        "  \(bp_tag($cat; "namespaceProtection"; $bp.namespaceProtection))Namespace Protection: @C_GREEN@COMPLETE@C_RESET@"
+      elif $bp.namespaceProtection == "NOT_ASSESSED" then
+        ( if $cov.protection.policySetPartial == true and ($nsdenied | not) then
+            "  \(bp_tag($cat; "namespaceProtection"; $bp.namespaceProtection))Namespace Protection: NOT ASSESSED (partial policy set - policies in unreadable namespaces may protect the namespaces reported unmatched)"
+          elif $nsdenied then
+            "  \(bp_tag($cat; "namespaceProtection"; $bp.namespaceProtection))Namespace Protection: NOT ASSESSED (RBAC-limited - cluster-wide namespace listing was denied)"
+          else
+            "  \(bp_tag($cat; "namespaceProtection"; $bp.namespaceProtection))Namespace Protection: NOT ASSESSED (\($cov.protection.unresolvedPolicyCount) policy selector(s) use an operator KDL does not evaluate)"
+          end )
+      else
+        ( if ($cov.unprotectedBreakdown.status // "OK") == "NOT_ASSESSED" then
+            "  \(bp_tag($cat; "namespaceProtection"; $bp.namespaceProtection))Namespace Protection: GAPS DETECTED (\($cov.unprotectedNamespaces.count) total, actionable not assessed)"
+          else
+            "  \(bp_tag($cat; "namespaceProtection"; $bp.namespaceProtection))Namespace Protection: GAPS DETECTED (\($cov.unprotectedBreakdown.actionable) actionable / \($cov.unprotectedNamespaces.count) total)"
+          end )
+      end ),
+    ( if $bp.vmProtection == "COMPLETE" then
+        "  \(bp_tag($cat; "vmProtection"; $bp.vmProtection))VM Protection:        @C_GREEN@COMPLETE@C_RESET@ (\($vz.totalVMs) VMs)"
+      elif $bp.vmProtection == "PARTIAL" then
+        "  \(bp_tag($cat; "vmProtection"; $bp.vmProtection))VM Protection:        @C_YELLOW@PARTIAL@C_RESET@ (\($vz.protection.protectedVMs)/\($vz.totalVMs) VMs protected)"
+      elif $bp.vmProtection == "NOT_CONFIGURED" then
+        "  \(bp_tag($cat; "vmProtection"; $bp.vmProtection))VM Protection:        @C_RED@NOT CONFIGURED@C_RESET@ (\($vz.totalVMs) VMs unprotected)"
+      elif $bp.vmProtection == "NOT_ASSESSED" then
+        "  \(bp_tag($cat; "vmProtection"; $bp.vmProtection))VM Protection:        NOT ASSESSED (partial policy set - a policy in an unreadable namespace may protect VMs listed as unprotected)"
+      else
+        "  \(bp_tag($cat; "vmProtection"; $bp.vmProtection))VM Protection:        \($bp.vmProtection // "N/A") (no VM to protect on this cluster)"
+      end ),
+    ( if $bp.vmSnapshotConsistency == "OK" then
+        "  \(bp_tag($cat; "vmSnapshotConsistency"; $bp.vmSnapshotConsistency))VM snapshot consistency: @C_GREEN@OK@C_RESET@ (no crash-consistent VM restore point)"
+      elif $bp.vmSnapshotConsistency == "WARN" then
+        "  \(bp_tag($cat; "vmSnapshotConsistency"; $bp.vmSnapshotConsistency))VM snapshot consistency: @C_YELLOW@WARN@C_RESET@ (\($vz.vmRestorePointConsistency.crashConsistent // 0) crash-consistent VM restore point(s) - the guest was not quiesced)"
+      else
+        "  \(bp_tag($cat; "vmSnapshotConsistency"; $bp.vmSnapshotConsistency))VM snapshot consistency: \($bp.vmSnapshotConsistency // "N/A") (no VM restore point to judge)"
+      end ),
+    ( if $bp.authentication == "CONFIGURED" then
+        "  \(bp_tag($cat; "authentication"; $bp.authentication))Authentication:       @C_GREEN@CONFIGURED@C_RESET@ (\($sec.authentication.method))"
+      else
+        "  \(bp_tag($cat; "authentication"; $bp.authentication))Authentication:       @C_RED@NOT CONFIGURED@C_RESET@"
+      end ),
+    ( if $bp.encryption == "CONFIGURED" then
+        "  \(bp_tag($cat; "encryption"; $bp.encryption))KMS Encryption:       @C_GREEN@CONFIGURED@C_RESET@ (\($sec.encryption.provider))"
+      else
+        "  \(bp_tag($cat; "encryption"; $bp.encryption))KMS Encryption:       @C_CYAN@NOT CONFIGURED@C_RESET@ (optional - for data-at-rest encryption)"
+      end ),
+    ( if $bp.auditLogging == "ENABLED" then
+        "  \(bp_tag($cat; "auditLogging"; $bp.auditLogging))Audit Logging:        @C_GREEN@ENABLED@C_RESET@ (\($sec.auditLogging.targets // ""))"
+      else
+        "  \(bp_tag($cat; "auditLogging"; $bp.auditLogging))Audit Logging:        Not enabled (optional - SIEM integration)"
+      end ),
+    ( if $bp.snapshotRetentionHigh == "OK" then
+        "  \(bp_tag($cat; "snapshotRetentionHigh"; $bp.snapshotRetentionHigh))Snapshot retention:   @C_GREEN@WITHIN LIMITS@C_RESET@ (no policy with snapshot retention >7)"
+      elif $bp.snapshotRetentionHigh == "NOT_ASSESSED" then
+        "  \(bp_tag($cat; "snapshotRetentionHigh"; $bp.snapshotRetentionHigh))Snapshot retention:   NOT ASSESSED (partial policy set - policies in unreadable namespaces were not checked)"
+      else
+        "  \(bp_tag($cat; "snapshotRetentionHigh"; $bp.snapshotRetentionHigh))Snapshot retention:   @C_YELLOW@HIGH@C_RESET@ (\($ra.snapshotRetentionHigh.count) policy/policies with snapshot retention >7 - source SC I/O impact)",
+        ( $ra.snapshotRetentionHigh.items[:5][] | "      - " + .name + " (max=" + (.max|tostring) + ")" )
+      end ),
+    ( if $bp.snapshotRetentionZero == "OK" then
+        "  \(bp_tag($cat; "snapshotRetentionZero"; $bp.snapshotRetentionZero))Fast local recovery:  @C_GREEN@AVAILABLE@C_RESET@ (all backup policies retain at least 1 snapshot)"
+      elif $bp.snapshotRetentionZero == "NOT_ASSESSED" then
+        "  \(bp_tag($cat; "snapshotRetentionZero"; $bp.snapshotRetentionZero))Fast local recovery:  NOT ASSESSED (partial policy set - policies in unreadable namespaces were not checked)"
+      else
+        "  \(bp_tag($cat; "snapshotRetentionZero"; $bp.snapshotRetentionZero))Fast local recovery:  @C_YELLOW@LIMITED@C_RESET@ (\($ra.snapshotRetentionZero.count) policy/policies with zero snapshot retention)",
+        ( $ra.snapshotRetentionZero.items[:5][] | "      - " + . )
+      end ),
+    ( if $bp.exportRetentionExplicit == "OK" then
+        "  \(bp_tag($cat; "exportRetentionExplicit"; $bp.exportRetentionExplicit))Export retention:     @C_GREEN@EXPLICIT@C_RESET@"
+      elif $bp.exportRetentionExplicit == "NOT_ASSESSED" then
+        "  \(bp_tag($cat; "exportRetentionExplicit"; $bp.exportRetentionExplicit))Export retention:     NOT ASSESSED (partial policy set - policies in unreadable namespaces were not checked)"
+      else
+        "  \(bp_tag($cat; "exportRetentionExplicit"; $bp.exportRetentionExplicit))Export retention:     @C_YELLOW@IMPLICIT@C_RESET@ (\($ra.exportWithoutExplicitRetention.count) policy/policies with export but no explicit .retention)",
+        ( $ra.exportWithoutExplicitRetention.items[:5][] | "      - " + . )
+      end ),
+    ( if $bp.clusterScopedResources == "CONFIGURED" then
+        "  \(bp_tag($cat; "clusterScopedResources"; $bp.clusterScopedResources))Cluster-scoped:       @C_GREEN@CONFIGURED@C_RESET@ (CRDs/ClusterRoles backed up)"
+      elif $bp.clusterScopedResources == "NOT_ASSESSED" then
+        "  \(bp_tag($cat; "clusterScopedResources"; $bp.clusterScopedResources))Cluster-scoped:       NOT ASSESSED (partial policy set - policies in unreadable namespaces were not checked)"
+      else
+        "  \(bp_tag($cat; "clusterScopedResources"; $bp.clusterScopedResources))Cluster-scoped:       Not configured (no policy with includeClusterResources or appType=cluster)"
+      end ),
+    ( if $bp.k10InfraVolumeAccessMode == "OK" then
+        "  \(bp_tag($cat; "k10InfraVolumeAccessMode"; $bp.k10InfraVolumeAccessMode))K10 infra volumes:    @C_GREEN@RWO / BLOCK-BACKED@C_RESET@ (\($iv.total) Helm-created PVC(s))"
+      elif $bp.k10InfraVolumeAccessMode == "NOT_ASSESSED" and $iv.total == 0 then
+        "  \(bp_tag($cat; "k10InfraVolumeAccessMode"; $bp.k10InfraVolumeAccessMode))K10 infra volumes:    NOT ASSESSED (no Helm-created K10 PVC visible in \($iv.namespace))"
+      elif $bp.k10InfraVolumeAccessMode == "NOT_ASSESSED" then
+        "  \(bp_tag($cat; "k10InfraVolumeAccessMode"; $bp.k10InfraVolumeAccessMode))K10 infra volumes:    NOT ASSESSED (all RWO, but backend shape undetermined on \($backendUnassessed) of \($iv.total) volume(s))"
+      else
+        "  \(bp_tag($cat; "k10InfraVolumeAccessMode"; $bp.k10InfraVolumeAccessMode))K10 infra volumes:    @C_YELLOW@REVIEW@C_RESET@ (\($iv.readWriteManyCount) RWX, \($iv.sharedFilesystemCount) on shared filesystem - RWO on block storage recommended)",
+        ( $iv.findings[:5][] | "      - " + .name + ": " + (.reasons | join("; ")) )
+      end ),
+    ( if $bp.policiesWithoutExport == "OK" then
+        "  \(bp_tag($cat; "policiesWithoutExport"; $bp.policiesWithoutExport))Export coverage:      @C_GREEN@ALL POLICIES EXPORT@C_RESET@"
+      elif $bp.policiesWithoutExport == "NOT_ASSESSED" then
+        "  \(bp_tag($cat; "policiesWithoutExport"; $bp.policiesWithoutExport))Export coverage:      NOT ASSESSED (partial policy set - policies in unreadable namespaces were not checked)"
+      else
+        "  \(bp_tag($cat; "policiesWithoutExport"; $bp.policiesWithoutExport))Export coverage:      @C_YELLOW@\(.policiesWithoutExport.count) policy/policies snapshot-only (no export)@C_RESET@",
+        ( .policiesWithoutExport.items[:5][] | "      - " + . )
+      end ),
+    ( ( if ($sr.verdictDetail // "") != "" then " (" + $sr.verdictDetail + ")" else "" end ) as $tail
+      | $bp.storageRepositoryMaintenance as $st
+      | if $st == "OK" then
+          "  \(bp_tag($cat; "storageRepositoryMaintenance"; $st))Repository maintenance: @C_GREEN@OK@C_RESET@ - \($sr.verdictGloss)\($tail)"
+        elif $st == "FAILING" then
+          "  \(bp_tag($cat; "storageRepositoryMaintenance"; $st))Repository maintenance: @C_RED@FAILING@C_RESET@ - \($sr.verdictGloss)\($tail)"
+        elif $st == "FAILING_INACTIVE" then
+          "  \(bp_tag($cat; "storageRepositoryMaintenance"; $st))Repository maintenance: @C_YELLOW@FAILING_INACTIVE@C_RESET@ - \($sr.verdictGloss)\($tail)"
+        elif $st == "PARTIAL" then
+          "  \(bp_tag($cat; "storageRepositoryMaintenance"; $st))Repository maintenance: @C_YELLOW@PARTIAL@C_RESET@ - \($sr.verdictGloss)\($tail)"
+        elif $st == "BLOCKED_DR_OWNERSHIP" then
+          "  \(bp_tag($cat; "storageRepositoryMaintenance"; $st))Repository maintenance: @C_YELLOW@BLOCKED_DR_OWNERSHIP@C_RESET@ - \($sr.verdictGloss)\($tail)"
+        elif $st == "DISABLED_BY_CONFIG" then
+          "  \(bp_tag($cat; "storageRepositoryMaintenance"; $st))Repository maintenance: @C_YELLOW@DISABLED_BY_CONFIG@C_RESET@ - \($sr.verdictGloss)\($tail)"
+        elif $st == "NOT_ASSESSED" then
+          "  \(bp_tag($cat; "storageRepositoryMaintenance"; $st))Repository maintenance: NOT_ASSESSED - \($sr.verdictGloss)\($tail)"
+        elif $st == "NOT_CONFIGURED" then
+          "  \(bp_tag($cat; "storageRepositoryMaintenance"; $st))Repository maintenance: NOT_CONFIGURED - \($sr.verdictGloss)\($tail)"
+        else
+          "  \(bp_tag($cat; "storageRepositoryMaintenance"; $st))Repository maintenance: \($st)"
+        end ),
+    ( $sr.verdictNotes[]? | select(. != "") | "          " + . ),
+    ( .residualSnapshots as $rs
+      | $bp.residualSnapshots as $v
+      | if $v == "OK" then
+          "  \(bp_tag($cat; "residualSnapshots"; $v))Residual snapshots:  @C_GREEN@OK@C_RESET@ (no local snapshot is retained by no live policy past \($rs.thresholdDays // 7)d)"
+        elif $v == "PARTIAL" then
+          "  \(bp_tag($cat; "residualSnapshots"; $v))Residual snapshots:  @C_YELLOW@PARTIAL@C_RESET@ (\($rs.unretained // 0) unretained past \($rs.thresholdDays // 7)d)"
+        elif $v == "NOT_ASSESSED" then
+          "  \(bp_tag($cat; "residualSnapshots"; $v))Residual snapshots:  NOT ASSESSED (a snapshot could not be assessed, or the ClusterRestorePoints could not be read)"
+        elif $v == null then empty
+        else
+          "  \(bp_tag($cat; "residualSnapshots"; $v))Residual snapshots:  \($v)"
+        end );
+
+def sec_footer:
+  ( .discoveryDurationSeconds ) as $e
+  | "",
+    "@C_GREEN@[OK] Discovery completed in \(if $e >= 60 then "\(($e / 60) | floor)m \($e % 60)s" else "\($e)s" end)@C_RESET@";
+def isolate(f; $name):
+  try f catch "  @C_YELLOW@[WARN] Section \($name) could not be rendered (jq error: \(. | tostring | .[0:120])); this is NOT an empty section@C_RESET@";
+
+( isolate(sec_header; "header"), isolate(sec_license; "license"), isolate(sec_health; "health"),
+  isolate(sec_restore; "restore"), isolate(sec_failed; "failed actions"), isolate(sec_stuck; "stuck actions"),
+  isolate(sec_multicluster; "multi-cluster"), isolate(sec_reports; "reports policy"),
+  isolate(sec_dr; "disaster recovery"), isolate(sec_immutability; "immutability"),
+  isolate(sec_profiles; "profiles"), isolate(sec_presets; "presets"),
+  isolate(sec_policies; "policies"), isolate(sec_import; "import policies"),
+  isolate(sec_lastrun; "policy last run"), isolate(sec_duration; "run duration"),
+  isolate(sec_rpo; "effective RPO"), isolate(sec_nsprotection; "namespace protection"),
+  isolate(sec_policyanalysis; "policy analysis"), isolate(sec_nsstatus; "namespace status"),
+  isolate(sec_k10resources; "K10 resources"), isolate(sec_catalog; "catalog"),
+  isolate(sec_infravol; "K10 infrastructure volumes"),
+  isolate(sec_storagerepo; "repository maintenance"), isolate(sec_orphaned; "orphaned restore points"),
+  isolate(sec_residual; "residual snapshots"), isolate(sec_rpdist; "restore points by namespace"),
+  isolate(sec_kanister; "kanister"), isolate(sec_transformsets; "transform sets"),
+  isolate(sec_monitoring; "monitoring"), isolate(sec_virtualization; "virtualization"),
+  isolate(sec_k10config; "K10 configuration"), isolate(sec_rbac; "RBAC"),
+  isolate(sec_coveragesummary; "policy coverage summary"), isolate(sec_datausage; "data usage"),
+  isolate(sec_storageclasses; "storage classes"), isolate(sec_ransomware; "ransomware readiness"),
+  isolate(sec_bestpractices; "best practices"), isolate(sec_footer; "footer") )
+KDL_RENDER_EOF
+} > "$RENDER_PROGRAM"
+
+# COLOR_* hold the characters \033; %b turns them into the real ESC byte, which
+# sed does not do (it would eat the backslash). Empty stays empty.
+_C_RED=$(printf '%b' "$COLOR_RED")
+_C_YELLOW=$(printf '%b' "$COLOR_YELLOW")
+_C_GREEN=$(printf '%b' "$COLOR_GREEN")
+_C_BLUE=$(printf '%b' "$COLOR_BLUE")
+_C_CYAN=$(printf '%b' "$COLOR_CYAN")
+_C_BOLD=$(printf '%b' "$COLOR_BOLD")
+_C_RESET=$(printf '%b' "$COLOR_RESET")
+
+# Data is text, never markup: a value that reads like a colour marker (a policy
+# called "@C_RED@") must print as typed, not turn the rest of the line red. The
+# markers are plain text and one sed turns them into escapes over the WHOLE
+# render, so the sequence "@C_" is neutralised in the DATA first (an SOH byte
+# after the "@", which a JSON report cannot carry unescaped) and restored after
+# the sed. A report without that sequence (every real one) is rendered as is.
+_SOH=$(printf '\001')
+RENDER_INPUT="$REPORT_JSON"
+if grep -q '@C_' "$REPORT_JSON" 2>/dev/null; then
+  RENDER_INPUT="$TEMP_DIR/kdl-render-input.json"
+  # shellcheck disable=SC2016  # jq program: $vars are jq variables
+  if ! jq -c --arg soh "$_SOH" '
+      def neutral: gsub("@C_"; "@" + $soh + "C_");
+      def esc: if type == "string" then neutral
+               elif type == "array" then map(esc)
+               elif type == "object" then with_entries(.key |= neutral | .value |= esc)
+               else . end;
+      esc' "$REPORT_JSON" > "$RENDER_INPUT"; then
+    error "The terminal report could not be prepared from the JSON (jq error)."
+    exit 1
   fi
+fi
+
+if ! jq -r -f "$RENDER_PROGRAM" "$RENDER_INPUT" > "$TEMP_DIR/kdl-render.txt"; then
+  error "The terminal report could not be rendered from the JSON (jq error)."
+  exit 1
+fi
+
+kdl_colorize() {
+  sed \
+    -e "s/@C_RED@/${_C_RED}/g" \
+    -e "s/@C_YELLOW@/${_C_YELLOW}/g" \
+    -e "s/@C_GREEN@/${_C_GREEN}/g" \
+    -e "s/@C_BLUE@/${_C_BLUE}/g" \
+    -e "s/@C_CYAN@/${_C_CYAN}/g" \
+    -e "s/@C_BOLD@/${_C_BOLD}/g" \
+    -e "s/@C_RESET@/${_C_RESET}/g" \
+    -e "s/@${_SOH}C_/@C_/g" \
+    "$TEMP_DIR/kdl-render.txt"
 }
 
-_pillar_line "Immutability"        "$RANSOM_IMMUT"   "$RANSOM_IMMUT_MAX"   "$([ "$IMMUTABILITY" = "true" ] && [ "$IMMUTABLE_PROFILES" -gt 0 ] && echo "$IMMUTABLE_PROFILES profile(s) with retention lock" || echo "no immutable profile configured")"
-if [ "$RANSOM_EXPORT_ASSESSED" = "true" ]; then
-  _pillar_line "Off-cluster export"  "$RANSOM_EXPORT"  "$RANSOM_EXPORT_MAX"  "$([ "$POLICIES_WITH_ACTIVE_EXPORT" -gt 0 ] && echo "$POLICIES_WITH_ACTIVE_EXPORT active policy/policies export to remote location" || echo "no active policy with export action")"
-else
-  printf "    ${COLOR_CYAN}[NOT ASSESSED]${COLOR_RESET} %-22s %2d/%-2d  %s\n" "Off-cluster export" "$RANSOM_EXPORT" "$RANSOM_EXPORT_MAX" "no exporting policy among the policies READ; the policy set is partial, so an exporting policy may be unseen (score is a lower bound)"
-fi
-_pillar_line "Authentication"      "$RANSOM_AUTH"    "$RANSOM_AUTH_MAX"    "$([ "$AUTH_METHOD" != "none" ] && [ -n "$AUTH_METHOD" ] && echo "$AUTH_METHOD" || echo "dashboard may be unauthenticated")"
-_pillar_line "Disaster Recovery"   "$RANSOM_DR"     "$RANSOM_DR_MAX"      "$([ "$KDR_STATUS" = "ENABLED" ] && echo "KDR healthy ($KDR_MODE)" || { [ "$KDR_ENABLED" = "true" ] && echo "KDR present but $KDR_STATUS — no credit" || echo "KDR not configured"; })"
-_pillar_line "Audit logging"       "$RANSOM_AUDIT"  "$RANSOM_AUDIT_MAX"   "$([ "$AUDIT_ENABLED" = "true" ] && echo "SIEM targets: $AUDIT_TARGETS" || echo "no audit/SIEM configured")"
-_pillar_line "KMS encryption"      "$RANSOM_KMS"    "$RANSOM_KMS_MAX"     "$([ "$ENCRYPTION_PROVIDER" != "none" ] && [ -n "$ENCRYPTION_PROVIDER" ] && echo "$ENCRYPTION_PROVIDER" || echo "no KMS provider configured")"
-_pillar_line "Network policies"    "$RANSOM_NETPOL" "$RANSOM_NETPOL_MAX"  "$([ "$NETPOL_ENABLED" = "true" ] && echo "NetworkPolicies present" || echo "no NetworkPolicies on K10 namespace")"
-_pillar_line "TLS verification"    "$RANSOM_TLS"    "$RANSOM_TLS_MAX"     "$([ "$PROFILE_TLS_SKIPPED_COUNT" -eq 0 ] && echo "all profiles verify TLS" || echo "$PROFILE_TLS_SKIPPED_COUNT profile(s) skip TLS verification")"
-
-# Biggest gap (actionable)
-if [ -n "$RANSOM_BIGGEST_GAP" ] && [ "$RANSOM_BIGGEST_GAP_POINTS" -gt 0 ] 2>/dev/null; then
-  printf "\n  ${COLOR_CYAN}Biggest gap:${COLOR_RESET} ${COLOR_BOLD}$RANSOM_BIGGEST_GAP${COLOR_RESET} (-$RANSOM_BIGGEST_GAP_POINTS points)\n"
-fi
-
-# Show profiles with TLS skipped if any
-if [ "$PROFILE_TLS_SKIPPED_COUNT" -gt 0 ] 2>/dev/null; then
-  printf "  ${COLOR_RED}Profile(s) skipping TLS verification:${COLOR_RESET}\n"
-  _ep "$PROFILE_TLS_SKIPPED" | jq -r '.[] | "    - " + .name' 2>/dev/null
-fi
-
-### Best Practices Compliance
-printf "\n${COLOR_BOLD}[LIST] Best Practices Compliance${COLOR_RESET}\n"
-
-# Disaster Recovery
-if [ "$BP_DR_STATUS" = "ENABLED" ]; then
-  printf "  ${COLOR_GREEN}[OK]${COLOR_RESET} Disaster Recovery:    ${COLOR_GREEN}ENABLED${COLOR_RESET} (%s)\n" "$KDR_MODE"
-elif [ "$KDR_ENABLED" = true ]; then
-  printf "  ${COLOR_YELLOW}[WARN]${COLOR_RESET} Disaster Recovery:    ${COLOR_YELLOW}%s${COLOR_RESET} (%s)\n" "$KDR_STATUS" "$KDR_MODE"
-else
-  printf "  ${COLOR_RED}[FAIL]${COLOR_RESET} Disaster Recovery:    ${COLOR_RED}NOT ENABLED${COLOR_RESET}\n"
-fi
-
-# Immutability
-if [ "$BP_IMMUTABILITY_STATUS" = "ENABLED" ]; then
-  printf "  ${COLOR_GREEN}[OK]${COLOR_RESET} Immutability:         ${COLOR_GREEN}ENABLED${COLOR_RESET} ($IMMUTABLE_PROFILES profiles)\n"
-else
-  printf "  ${COLOR_YELLOW}[WARN]${COLOR_RESET}  Immutability:         ${COLOR_YELLOW}NOT CONFIGURED${COLOR_RESET}\n"
-fi
-
-# PolicyPresets
-if [ "$BP_PRESETS_STATUS" = "IN_USE" ]; then
-  printf "  ${COLOR_GREEN}[OK]${COLOR_RESET} Policy Presets:       ${COLOR_GREEN}IN USE${COLOR_RESET} ($PRESET_COUNT presets)\n"
-else
-  printf "  ${COLOR_YELLOW}[INFO]${COLOR_RESET}  Policy Presets:       Not used (optional - standardizes SLAs)\n"
-fi
-
-# Monitoring
-if [ "$BP_MONITORING_STATUS" = "ENABLED" ]; then
-  if [ "$PROM_REMOTE_WRITE_ENABLED" = "true" ]; then
-    printf "  ${COLOR_GREEN}[OK]${COLOR_RESET} Monitoring:           ${COLOR_GREEN}ENABLED${COLOR_RESET} (Prometheus + remote write)\n"
-  else
-    printf "  ${COLOR_GREEN}[OK]${COLOR_RESET} Monitoring:           ${COLOR_GREEN}ENABLED${COLOR_RESET} (Prometheus)\n"
-  fi
-else
-  printf "  ${COLOR_YELLOW}[WARN]${COLOR_RESET}  Monitoring:           ${COLOR_YELLOW}NOT ENABLED${COLOR_RESET}\n"
-fi
-
-# Blueprints (informational)
-if [ "$BLUEPRINT_COUNT" -gt 0 ]; then
-  printf "  ${COLOR_GREEN}[OK]${COLOR_RESET} Kanister Blueprints:  ${COLOR_GREEN}$BLUEPRINT_COUNT configured${COLOR_RESET}\n"
-else
-  printf "  ${COLOR_YELLOW}[INFO]${COLOR_RESET}  Kanister Blueprints:  None (optional for app-consistent backups)\n"
-fi
-
-# Resource Limits (NEW v1.5)
-if [ "$BP_RESOURCES_STATUS" = "CONFIGURED" ]; then
-  printf "  ${COLOR_GREEN}[OK]${COLOR_RESET} Resource Limits:      ${COLOR_GREEN}CONFIGURED${COLOR_RESET}\n"
-else
-  printf "  ${COLOR_CYAN}[INFO]${COLOR_RESET}  Resource Limits:      ${COLOR_CYAN}PARTIAL${COLOR_RESET} (informational, not a warning - $K10_CONTAINERS_WITHOUT_LIMITS container(s) without limits; service-mesh/monitoring sidecars routinely lack them)\n"
-fi
-
-# Namespace Protection (NEW v1.5)
-if [ "$BP_COVERAGE_STATUS" = "COMPLETE" ]; then
-  printf "  ${COLOR_GREEN}[OK]${COLOR_RESET} Namespace Protection: ${COLOR_GREEN}COMPLETE${COLOR_RESET}\n"
-elif [ "$BP_COVERAGE_STATUS" = "NOT_ASSESSED" ]; then
-  if [ "$PROTECTION_POLICY_SET_PARTIAL" = "true" ] && [ "$RBAC_NS_DENIED" != "true" ]; then
-    printf "  ${COLOR_CYAN}[INFO]${COLOR_RESET}  Namespace Protection: NOT ASSESSED (partial policy set - policies in unreadable namespaces may protect the namespaces reported unmatched)\n"
-  elif [ "$RBAC_NS_DENIED" = "true" ]; then
-    printf "  ${COLOR_CYAN}[INFO]${COLOR_RESET}  Namespace Protection: NOT ASSESSED (RBAC-limited - cluster-wide namespace listing was denied)\n"
-  else
-    printf "  ${COLOR_CYAN}[INFO]${COLOR_RESET}  Namespace Protection: NOT ASSESSED ($PROTECTION_UNRESOLVED_COUNT policy selector(s) use an operator KDL does not evaluate)\n"
-  fi
-else
-  # P2: this branch is now driven by the actionable count (deliberate Helm/
-  # policy exclusions are not gaps) - show both figures so the raw total
-  # ($UNPROTECTED_COUNT, reported unchanged elsewhere) is not lost.
-  printf "  ${COLOR_YELLOW}[INFO]${COLOR_RESET}  Namespace Protection: GAPS DETECTED (optional - $UNPROTECTED_ACTIONABLE_COUNT actionable of $UNPROTECTED_COUNT unprotected)\n"
-fi
-
-# VM Protection (NEW v1.7)
-if [ "$BP_VM_PROTECTION_STATUS" = "COMPLETE" ]; then
-  printf "  ${COLOR_GREEN}[OK]${COLOR_RESET} VM Protection:        ${COLOR_GREEN}COMPLETE${COLOR_RESET} ($TOTAL_VMS VMs)\n"
-elif [ "$BP_VM_PROTECTION_STATUS" = "PARTIAL" ]; then
-  printf "  ${COLOR_YELLOW}[WARN]${COLOR_RESET}  VM Protection:        ${COLOR_YELLOW}PARTIAL${COLOR_RESET} ($PROTECTED_VM_COUNT/$TOTAL_VMS VMs protected)\n"
-elif [ "$BP_VM_PROTECTION_STATUS" = "NOT_CONFIGURED" ]; then
-  printf "  ${COLOR_RED}[FAIL]${COLOR_RESET} VM Protection:        ${COLOR_RED}NOT CONFIGURED${COLOR_RESET} ($TOTAL_VMS VMs unprotected)\n"
-elif [ "$BP_VM_PROTECTION_STATUS" = "NOT_ASSESSED" ]; then
-  printf "  ${COLOR_CYAN}[INFO]${COLOR_RESET}  VM Protection:        NOT ASSESSED (partial policy set - a policy in an unreadable namespace may protect VMs listed as unprotected)\n"
-fi
-
-# Authentication (NEW v1.8)
-if [ "$BP_AUTH_STATUS" = "CONFIGURED" ]; then
-  printf "  ${COLOR_GREEN}[OK]${COLOR_RESET} Authentication:       ${COLOR_GREEN}CONFIGURED${COLOR_RESET} ($AUTH_METHOD)\n"
-else
-  printf "  ${COLOR_RED}[FAIL]${COLOR_RESET} Authentication:       ${COLOR_RED}NOT CONFIGURED${COLOR_RESET}\n"
-fi
-
-# KMS Encryption (NEW v1.8)
-if [ "$BP_ENCRYPTION_STATUS" = "CONFIGURED" ]; then
-  printf "  ${COLOR_GREEN}[OK]${COLOR_RESET} KMS Encryption:       ${COLOR_GREEN}CONFIGURED${COLOR_RESET} ($ENCRYPTION_PROVIDER)\n"
-else
-  printf "  ${COLOR_CYAN}[INFO]${COLOR_RESET} KMS Encryption:       ${COLOR_CYAN}NOT CONFIGURED${COLOR_RESET} (optional - for data-at-rest encryption)\n"
-fi
-
-# Audit Logging (NEW v1.8)
-if [ "$BP_AUDIT_STATUS" = "ENABLED" ]; then
-  printf "  ${COLOR_GREEN}[OK]${COLOR_RESET} Audit Logging:        ${COLOR_GREEN}ENABLED${COLOR_RESET} ($AUDIT_TARGETS)\n"
-else
-  printf "  ${COLOR_YELLOW}[INFO]${COLOR_RESET}  Audit Logging:        Not enabled (optional - SIEM integration)\n"
-fi
-
-# Snapshot retention high (NEW v1.9)
-if [ "$BP_SNAP_RETENTION_HIGH_STATUS" = "OK" ]; then
-  printf "  ${COLOR_GREEN}[OK]${COLOR_RESET} Snapshot retention:   ${COLOR_GREEN}WITHIN LIMITS${COLOR_RESET} (no policy with snapshot retention >7)\n"
-elif [ "$BP_SNAP_RETENTION_HIGH_STATUS" = "NOT_ASSESSED" ]; then
-  printf "  ${COLOR_CYAN}[INFO]${COLOR_RESET}  Snapshot retention:   NOT ASSESSED (partial policy set - policies in unreadable namespaces were not checked)\n"
-else
-  printf "  ${COLOR_YELLOW}[WARN]${COLOR_RESET}  Snapshot retention:   ${COLOR_YELLOW}HIGH${COLOR_RESET} ($HIGH_SNAP_COUNT policy/policies with snapshot retention >7 — source SC I/O impact)\n"
-  _ep "$HIGH_SNAP_POLICIES" | jq -r '.[:5][] | "      - " + .name + " (max=" + (.max|tostring) + ")"' 2>/dev/null
-fi
-
-# Snapshot retention zero (NEW v1.9)
-if [ "$BP_SNAP_RETENTION_ZERO_STATUS" = "OK" ]; then
-  printf "  ${COLOR_GREEN}[OK]${COLOR_RESET} Fast local recovery:  ${COLOR_GREEN}AVAILABLE${COLOR_RESET} (all backup policies retain at least 1 snapshot)\n"
-elif [ "$BP_SNAP_RETENTION_ZERO_STATUS" = "NOT_ASSESSED" ]; then
-  printf "  ${COLOR_CYAN}[INFO]${COLOR_RESET}  Fast local recovery:  NOT ASSESSED (partial policy set - policies in unreadable namespaces were not checked)\n"
-else
-  printf "  ${COLOR_YELLOW}[WARN]${COLOR_RESET}  Fast local recovery:  ${COLOR_YELLOW}LIMITED${COLOR_RESET} ($ZERO_SNAP_COUNT policy/policies with zero snapshot retention)\n"
-  _ep "$ZERO_SNAP_POLICIES" | jq -r '.[:5][] | "      - " + .' 2>/dev/null
-fi
-
-# Export retention explicit (NEW v1.9)
-if [ "$BP_EXPORT_RETENTION_STATUS" = "OK" ]; then
-  printf "  ${COLOR_GREEN}[OK]${COLOR_RESET} Export retention:     ${COLOR_GREEN}EXPLICIT${COLOR_RESET}\n"
-elif [ "$BP_EXPORT_RETENTION_STATUS" = "NOT_ASSESSED" ]; then
-  printf "  ${COLOR_CYAN}[INFO]${COLOR_RESET}  Export retention:     NOT ASSESSED (partial policy set - policies in unreadable namespaces were not checked)\n"
-else
-  printf "  ${COLOR_YELLOW}[WARN]${COLOR_RESET}  Export retention:     ${COLOR_YELLOW}IMPLICIT${COLOR_RESET} ($EXPORT_NO_RETENTION_COUNT policy/policies with export but no explicit .retention)\n"
-  _ep "$EXPORT_NO_RETENTION_POLICIES" | jq -r '.[:5][] | "      - " + .' 2>/dev/null
-fi
-
-# Cluster-scoped resources (NEW v1.9)
-if [ "$BP_CLUSTER_SCOPED_STATUS" = "CONFIGURED" ]; then
-  printf "  ${COLOR_GREEN}[OK]${COLOR_RESET} Cluster-scoped:       ${COLOR_GREEN}CONFIGURED${COLOR_RESET} (CRDs/ClusterRoles backed up)\n"
-elif [ "$BP_CLUSTER_SCOPED_STATUS" = "NOT_ASSESSED" ]; then
-  printf "  ${COLOR_CYAN}[INFO]${COLOR_RESET}  Cluster-scoped:       NOT ASSESSED (partial policy set - policies in unreadable namespaces were not checked)\n"
-else
-  printf "  ${COLOR_YELLOW}[INFO]${COLOR_RESET}  Cluster-scoped:       Not configured (no policy with includeClusterResources or appType=cluster)\n"
-fi
-
-# K10 infrastructure volume access mode (NEW)
-if [ "$BP_K10_PVC_ACCESS_STATUS" = "OK" ]; then
-  printf "  ${COLOR_GREEN}[OK]${COLOR_RESET} K10 infra volumes:    ${COLOR_GREEN}RWO / BLOCK-BACKED${COLOR_RESET} ($K10_PVC_TOTAL Helm-created PVC(s))\n"
-elif [ "$BP_K10_PVC_ACCESS_STATUS" = "NOT_ASSESSED" ] && [ "$K10_PVC_TOTAL" -eq 0 ]; then
-  printf "  ${COLOR_CYAN}[INFO]${COLOR_RESET}  K10 infra volumes:    NOT ASSESSED (no Helm-created K10 PVC visible in $NAMESPACE)\n"
-elif [ "$BP_K10_PVC_ACCESS_STATUS" = "NOT_ASSESSED" ]; then
-  printf "  ${COLOR_CYAN}[INFO]${COLOR_RESET}  K10 infra volumes:    NOT ASSESSED (all RWO, but backend shape undetermined on $K10_PVC_BACKEND_UNASSESSED of $K10_PVC_TOTAL volume(s))\n"
-else
-  printf "  ${COLOR_YELLOW}[WARN]${COLOR_RESET}  K10 infra volumes:    ${COLOR_YELLOW}REVIEW${COLOR_RESET} ($K10_PVC_RWX_COUNT RWX, $K10_PVC_SHARED_FS_COUNT on shared filesystem - RWO on block storage recommended)\n"
-  _ep "$K10_PVC_FINDINGS" | jq -r '.[:5][] | "      - " + .name + ": " + (.reasons | join("; "))' 2>/dev/null
-fi
-
-# Policies without export (NEW v1.9)
-if [ "$BP_NO_EXPORT_STATUS" = "OK" ]; then
-  printf "  ${COLOR_GREEN}[OK]${COLOR_RESET} Export coverage:      ${COLOR_GREEN}ALL POLICIES EXPORT${COLOR_RESET}\n"
-elif [ "$BP_NO_EXPORT_STATUS" = "NOT_ASSESSED" ]; then
-  printf "  ${COLOR_CYAN}[INFO]${COLOR_RESET}  Export coverage:      NOT ASSESSED (partial policy set - policies in unreadable namespaces were not checked)\n"
-else
-  printf "  ${COLOR_YELLOW}[WARN]${COLOR_RESET}  Export coverage:      ${COLOR_YELLOW}$POLICIES_NO_EXPORT_COUNT policy/policies snapshot-only (no export)${COLOR_RESET}\n"
-  _ep "$POLICIES_NO_EXPORT_LIST" | jq -r '.[:5][] | "      - " + .' 2>/dev/null
-fi
-
-# Storage repository maintenance (NEW v2.4)
-# The words are built once, beside the rollup, and published as verdictGloss,
-# verdictDetail and verdictNotes: the terminal adds only the tag and the
-# colour, and the HTML prints the same strings. Why each sentence says what it
-# says is recorded there.
-if [ -n "$SR_VERDICT_DETAIL" ]; then _srv_tail=" ($SR_VERDICT_DETAIL)"; else _srv_tail=""; fi
-if [ "$BP_STORAGE_REPO_STATUS" = "OK" ]; then
-  printf "  ${COLOR_GREEN}[OK]${COLOR_RESET} Repository maintenance: ${COLOR_GREEN}OK${COLOR_RESET} - %s%s\n" "$SR_VERDICT_GLOSS" "$_srv_tail"
-elif [ "$BP_STORAGE_REPO_STATUS" = "FAILING" ]; then
-  printf "  ${COLOR_RED}[FAIL]${COLOR_RESET} Repository maintenance: ${COLOR_RED}FAILING${COLOR_RESET} - %s%s\n" "$SR_VERDICT_GLOSS" "$_srv_tail"
-elif [ "$BP_STORAGE_REPO_STATUS" = "FAILING_INACTIVE" ]; then
-  printf "  ${COLOR_YELLOW}[WARN]${COLOR_RESET}  Repository maintenance: ${COLOR_YELLOW}FAILING_INACTIVE${COLOR_RESET} - %s%s\n" "$SR_VERDICT_GLOSS" "$_srv_tail"
-elif [ "$BP_STORAGE_REPO_STATUS" = "PARTIAL" ]; then
-  printf "  ${COLOR_YELLOW}[WARN]${COLOR_RESET}  Repository maintenance: ${COLOR_YELLOW}PARTIAL${COLOR_RESET} - %s%s\n" "$SR_VERDICT_GLOSS" "$_srv_tail"
-elif [ "$BP_STORAGE_REPO_STATUS" = "BLOCKED_DR_OWNERSHIP" ]; then
-  printf "  ${COLOR_YELLOW}[WARN]${COLOR_RESET}  Repository maintenance: ${COLOR_YELLOW}BLOCKED_DR_OWNERSHIP${COLOR_RESET} - %s%s\n" "$SR_VERDICT_GLOSS" "$_srv_tail"
-elif [ "$BP_STORAGE_REPO_STATUS" = "DISABLED_BY_CONFIG" ]; then
-  printf "  ${COLOR_YELLOW}[WARN]${COLOR_RESET}  Repository maintenance: ${COLOR_YELLOW}DISABLED_BY_CONFIG${COLOR_RESET} - %s%s\n" "$SR_VERDICT_GLOSS" "$_srv_tail"
-elif [ "$BP_STORAGE_REPO_STATUS" = "NOT_ASSESSED" ]; then
-  printf "  ${COLOR_CYAN}[INFO]${COLOR_RESET}  Repository maintenance: NOT_ASSESSED - %s%s\n" "$SR_VERDICT_GLOSS" "$_srv_tail"
-elif [ "$BP_STORAGE_REPO_STATUS" = "NOT_CONFIGURED" ]; then
-  printf "  ${COLOR_CYAN}[INFO]${COLOR_RESET}  Repository maintenance: NOT_CONFIGURED - %s%s\n" "$SR_VERDICT_GLOSS" "$_srv_tail"
-else
-  # No branch matched. This chain once had no else, so when FAILING_INACTIVE
-  # was added the check DISAPPEARED from Best Practices Compliance -- no line
-  # at all, which reads as "not checked" rather than as a gap. Print the value
-  # rather than nothing: a rollup nobody wrote a branch for is still news.
-  printf "  ${COLOR_YELLOW}[WARN]${COLOR_RESET}  Repository maintenance: %s\n" "$BP_STORAGE_REPO_STATUS"
-fi
-# One line per published sentence, in order. An if, never "[ ] &&": the loop
-# returns its last body command, and under set -e a false test there would
-# end the script.
-printf '%s\n' "$SR_VERDICT_NOTES" | while IFS= read -r _srv_l; do
-  if [ -n "$_srv_l" ]; then printf "          %s\n" "$_srv_l"; fi
-done
-
-ELAPSED=$(($(date +%s) - START_TIME))
-if [ "$ELAPSED" -ge 60 ] 2>/dev/null; then
-  ELAPSED_DISPLAY="$((ELAPSED / 60))m $((ELAPSED % 60))s"
-else
-  ELAPSED_DISPLAY="${ELAPSED}s"
-fi
-printf "\n${COLOR_GREEN}[OK] Discovery completed in ${ELAPSED_DISPLAY}${COLOR_RESET}\n"
-
-# Finalize output file
 if [ -n "$OUTPUT_FILE" ]; then
-  exec 1>&3 3>&-  # restore stdout
+  kdl_colorize > "$OUTPUT_FILE"
   echo "Output written to $OUTPUT_FILE" >&2
+else
+  kdl_colorize >&3
 fi

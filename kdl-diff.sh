@@ -11,8 +11,13 @@ set -eu
 #
 # Usage:
 #   ./kdl-diff.sh <baseline.json> <current.json> [options]
+#   ./kdl-diff.sh --trend <r1.json> <r2.json> ... <rN.json> [options]   (N >= 2)
 #
 # Options:
+#   --trend       Trend over N reports: per-indicator series, first degradation,
+#                 persistence, improvements. Reports are ordered by an internal
+#                 timestamp when every report carries one, else by argument
+#                 order (oldest first). Works with --json, --summary.
 #   --json        Output as structured JSON (machine-readable)
 #   --no-color    Disable ANSI colors (auto-disabled when not a TTY)
 #   --summary     Human output: only show sections with changes
@@ -22,7 +27,9 @@ set -eu
 # Exit codes:
 #   0     No regressions detected
 #   1-99  Number of regressions (e.g. ransomware grade down, more empty policies,
-#         more failed actions, KDR turned off, etc.) — capped at 99
+#         more failed actions, KDR turned off, etc.) — capped at 99.
+#         With --trend: number of indicators still degraded in the latest
+#         assessed report, capped at 99.
 #   100   Usage error (missing arguments, file not found, invalid JSON)
 #
 # Designed paired with KDL v2.0. Accepts JSON from older KDL versions: missing
@@ -35,17 +42,24 @@ USE_COLOR=true
 SUMMARY_ONLY=false
 BASELINE=""
 CURRENT=""
+TREND=false
+TREND_FILES=""
 
 ### -------------------------
 ### CLI parsing
 ### -------------------------
+# --trend may come after the files: look for it before consuming the positionals.
+for _a in "$@"; do
+  if [ "$_a" = "--trend" ]; then TREND=true; fi
+done
 while [ $# -gt 0 ]; do
   case "$1" in
     --json) MODE="json" ;;
     --no-color) USE_COLOR=false ;;
+    --trend) TREND=true ;;
     --summary) SUMMARY_ONLY=true ;;
     --help|-h)
-      sed -n '/^# Usage:/,/^# Designed paired/p' "$0" | sed 's/^# \{0,1\}//'
+      sed -n '/^# Usage:/,/^# Designed paired/{p;/^# Designed paired/q;}' "$0" | sed 's/^# \{0,1\}//'
       exit 0
       ;;
     --version|-V)
@@ -58,7 +72,10 @@ while [ $# -gt 0 ]; do
       exit 100
       ;;
     *)
-      if [ -z "$BASELINE" ]; then
+      if [ "$TREND" = true ]; then
+        TREND_FILES="${TREND_FILES}${TREND_FILES:+
+}$1"
+      elif [ -z "$BASELINE" ]; then
         BASELINE="$1"
       elif [ -z "$CURRENT" ]; then
         CURRENT="$1"
@@ -70,6 +87,468 @@ while [ $# -gt 0 ]; do
   esac
   shift
 done
+
+### -------------------------
+### Trend mode (--trend r1.json ... rN.json)
+### -------------------------
+# Self-contained: reads N reports, prints a per-indicator series and exits
+# before any two-report code runs, so the two-report output is untouched.
+# The jq programs go through files (heredoc), never through arguments, and the
+# reports themselves are only ever given to jq as files (MAX_ARG_STRLEN).
+kdl_trend_run() {
+  _nl='
+'
+  _oifs=$IFS
+  IFS=$_nl
+  set -f
+  # shellcheck disable=SC2086
+  set -- $TREND_FILES
+  set +f
+  IFS=$_oifs
+
+  if [ $# -lt 2 ]; then
+    echo "Error: --trend needs at least 2 reports (got $#)" >&2
+    echo "Usage: $0 --trend <r1.json> <r2.json> ... <rN.json> [--json|--summary]" >&2
+    exit 100
+  fi
+  for _f in "$@"; do
+    if [ ! -r "$_f" ]; then
+      echo "Error: report not readable: $_f" >&2
+      exit 100
+    fi
+    if [ ! -s "$_f" ] || ! jq -e 'type == "object"' "$_f" >/dev/null 2>&1; then
+      echo "Error: report is not a JSON object: $_f" >&2
+      exit 100
+    fi
+  done
+
+  _tdir=$(mktemp -d "${TMPDIR:-/tmp}/kdl-trend.XXXXXX") || {
+    echo "Error: cannot create a temporary directory" >&2
+    exit 100
+  }
+  trap 'rm -rf "$_tdir"' EXIT
+  trap 'rm -rf "$_tdir"; exit 100' INT TERM
+
+  cat > "$_tdir/build.jq" <<'KDL_TREND_BUILD_JQ'
+# kdl-diff --trend, step 1. Input: every report, slurped (jq -s), in argument order.
+# Args: $names (paths, same order), $diffver.
+# Output: one JSON document (reports, ordering, schema, indicators, summary).
+# jq 1.6 compatible: no pick/abs/toarray/getpath/2, every `if` has an `else`.
+
+def tryv(f): try f catch null;
+def isna: type == "string" and (. == "NOT_ASSESSED" or . == "N/A" or . == "UNKNOWN");
+def asnum: if type == "number" then .
+           elif type == "string" then (. as $x | try tonumber catch $x)
+           else . end;
+def scalar: if type == "object" or type == "array" then null else . end;
+def alen: if type == "array" then length else null end;
+def gate($st; $v): if $st == "NOT_ASSESSED" then "NOT_ASSESSED" else $v end;
+def strv: if type == "boolean" or type == "number" then tostring else scalar end;
+
+def num($id; $g; $l; $dir; $v):
+  {id: $id, group: $g, label: $l, kind: "num", dir: $dir, v: ($v | asnum)};
+def info($id; $g; $l; $v):
+  {id: $id, group: $g, label: $l, kind: "info", v: ($v | scalar)};
+def sta($id; $g; $l; $good; $v):
+  {id: $id, group: $g, label: $l, kind: "status", good: $good, v: ($v | strv)};
+def sta($id; $g; $l; $good; $neutral; $v):
+  {id: $id, group: $g, label: $l, kind: "status", good: $good, neutral: $neutral, v: ($v | strv)};
+def setrow($id; $g; $l; $bad; $v):
+  {id: $id, group: $g, label: $l, kind: "set", bad: $bad, v: $v};
+
+# Every indicator of one report. A value is null when the report does not carry
+# it ("absent"), a string in NOT_ASSESSED / N/A / UNKNOWN when KDL could not
+# assess it; never a zero stand-in.
+def rows:
+  . as $r
+  | tryv($r.coverage.protection.status) as $covSt
+  | tryv($r.residualSnapshots.status) as $resSt
+  | tryv($r.orphanedRestorePoints.status) as $orpSt
+  | tryv($r.bestPractices.storageRepositoryMaintenance) as $repSt
+  | ("Ransomware Readiness") as $G1
+  | [
+    num("rr.score"; $G1; "score (/100)"; "up"; tryv($r.ransomwareReadiness.score)),
+    info("rr.grade"; $G1; "grade"; tryv($r.ransomwareReadiness.grade)),
+    ((tryv($r.ransomwareReadiness.pillars | to_entries) // [])[]
+       | num("rr.pillar." + .key; $G1; "pillar " + .key; "up"; tryv(.value.score))),
+
+    num("hb.rate"; "Backup Health"; "success rate (%)"; "up"; tryv($r.health.backups.successRate)),
+    num("hb.failed"; "Backup Health"; "failed actions"; "down"; tryv($r.health.backups.failedActions)),
+    info("hb.completed"; "Backup Health"; "completed actions"; tryv($r.health.backups.completedActions)),
+    info("hb.rp"; "Backup Health"; "restore points"; tryv($r.health.backups.restorePoints)),
+    num("stuck.count"; "Backup Health"; "stuck actions"; "down"; tryv($r.stuckActions.count)),
+
+    num("cat.free"; "Catalog"; "free space (%)"; "up"; tryv($r.catalog.freeSpacePercent)),
+    info("cat.size"; "Catalog"; "size"; tryv($r.catalog.size)),
+
+    sta("lic.status"; "Licence"; "licence presence"; ["PRESENT"]; tryv($r.license.status)),
+    sta("lic.cons"; "Licence"; "node consumption"; ["OK"]; tryv($r.license.nodeConsumption.status)),
+
+    info("pol.count"; "Policies"; "policies"; tryv($r.policies.count)),
+    num("pol.export"; "Policies"; "with export"; "up"; tryv($r.policies.withExport)),
+    info("pol.paused"; "Policies"; "paused"; tryv($r.policies.pausedCount)),
+    setrow("pol.names"; "Policies"; "policy "; false;
+           (tryv($r.policies.items | map(.name)))),
+
+    num("cov.unprot"; "Namespace Coverage"; "unprotected namespaces"; "down";
+        gate($covSt; (tryv($r.coverage.unprotectedNamespaces.items | alen)))),
+    setrow("cov.unprot.ns"; "Namespace Coverage"; "unprotected: "; true;
+        gate($covSt; (tryv($r.coverage.unprotectedNamespaces.items | if type == "array" then . else null end)))),
+
+    num("pa.empty"; "Policy Analysis"; "empty policies"; "down";
+        tryv($r.policyAnalysis.emptyPolicies | map(.name) | alen)),
+    setrow("pa.empty.names"; "Policy Analysis"; "empty: "; true;
+        tryv($r.policyAnalysis.emptyPolicies | map(.name))),
+    num("pa.redundant"; "Policy Analysis"; "genuine redundant pairs"; "down";
+        tryv($r.policyAnalysis.summary.redundantPairsGenuine)),
+    setrow("pa.paused.names"; "Policy Analysis"; "paused: "; false;
+        tryv($r.policyAnalysis.resolved | map(select(.pausedState == "paused") | .name))),
+
+    num("rpo.drift"; "Effective RPO"; "policies in RPO drift"; "down";
+        tryv($r.policyRunStats.effectiveRpo.items | map(select(.drift == true) | .name) | alen)),
+    setrow("rpo.drift.names"; "Effective RPO"; "drift: "; true;
+        tryv($r.policyRunStats.effectiveRpo.items | map(select(.drift == true) | .name))),
+
+    num("rs.snapunk"; "Policy Run Statistics"; "snapshot-phase unknown"; "down";
+        tryv($r.policyRunStats.phaseBreakdown.overall.snapshot.unknownCount)),
+    num("rs.expunk"; "Policy Run Statistics"; "export-phase unknown"; "down";
+        tryv($r.policyRunStats.phaseBreakdown.overall.export.unknownCount)),
+    info("rs.sample"; "Policy Run Statistics"; "run sample size";
+        (if tryv($r.policyRunStats.averageDuration.scope) == "app-policies"
+         then tryv($r.policyRunStats.averageDuration.sampleCount) else null end)),
+
+    num("res.beyond"; "Residual Snapshots"; "beyond threshold"; "down";
+        gate($resSt; tryv($r.residualSnapshots.beyondThreshold))),
+    num("res.unretained"; "Residual Snapshots"; "unretained"; "down";
+        gate($resSt; tryv($r.residualSnapshots.unretained))),
+    num("res.oldest"; "Residual Snapshots"; "oldest unretained (days)"; "down";
+        gate($resSt; tryv($r.residualSnapshots.oldestUnretainedDays))),
+    num("orph.count"; "Residual Snapshots"; "orphaned restore points"; "down";
+        gate($orpSt; tryv($r.orphanedRestorePoints.count))),
+
+    num("sr.failing"; "Storage Repositories"; "FAILING"; "down";
+        gate($repSt; tryv($r.storageRepositories.failingCount))),
+    num("sr.failstale"; "Storage Repositories"; "FAILING_STALE"; "down";
+        gate($repSt; tryv($r.storageRepositories.failingStaleCount))),
+    num("sr.stale"; "Storage Repositories"; "STALE"; "down";
+        gate($repSt; tryv($r.storageRepositories.staleCount))),
+    num("sr.overdue"; "Storage Repositories"; "OVERDUE"; "down";
+        gate($repSt; tryv($r.storageRepositories.overdueCount))),
+    ((tryv($r.storageRepositories.items | if type == "array" then . else [] end) // [])[]
+       | sta("sr.repo." + (.name // "?"); "Storage Repositories"; "repo " + (.name // "?");
+             ["OK", "IDLE"]; ["DISABLED", "READ_ONLY"]; tryv(.status))),
+
+    sta("dr.enabled"; "Disaster Recovery"; "KDR enabled"; ["true"]; tryv($r.disasterRecovery.enabled)),
+    info("dr.mode"; "Disaster Recovery"; "KDR mode"; tryv($r.disasterRecovery.mode)),
+
+    info("vm.total"; "Virtualization"; "total VMs"; tryv($r.virtualization.totalVMs)),
+    num("vm.unprot"; "Virtualization"; "unprotected VMs"; "down"; tryv($r.virtualization.protection.unprotectedVMs)),
+
+    num("rl.nolimit"; "K10 Resource Limits"; "containers without limits"; "down";
+        tryv($r.k10Resources.summary.withoutLimits)),
+
+    num("prof.immut"; "Profiles"; "immutable profiles"; "up"; tryv($r.profiles.immutableCount)),
+    info("prof.count"; "Profiles"; "profiles"; tryv($r.profiles.items | alen)),
+
+    info("rbac.human"; "K10 RBAC"; "human subjects";
+         tryv($r.k10Rbac.subjects.items | map(select(.kind == "User" or .kind == "Group")) | length)),
+
+    ((tryv($r.bestPractices | to_entries) // [])[]
+       | select((.value | type) == "string")
+       | sta("bp." + .key; "Best Practices"; .key;
+             ["ENABLED", "CONFIGURED", "COMPLETE", "OK", "IN_USE"]; .value))
+  ];
+
+# ---- classification of one value against its indicator -----------------------
+def cls($row):
+  . as $v
+  | if $v == null then "absent"
+    elif ($v | isna) then "na"
+    elif $row.kind == "info" then "val"
+    elif $row.kind == "num" then (if ($v | type) == "number" then "val" else "na" end)
+    else (if any(($row.neutral // [])[]; . == $v) then "na" else "val" end) end;
+def rank($row):
+  . as $v
+  | if $row.kind == "num" then (if $row.dir == "up" then $v else (0 - $v) end)
+    else (if any($row.good[]; . == $v) then 1 else 0 end) end;
+
+# ---- trend analysis of one series -------------------------------------------
+# Positions are 0-based inside; every published index is 1-based.
+def analyse($row; $majors):
+  $row.series as $vs
+  | ($vs | length) as $n
+  | [range(0; $n) | select(($vs[.] | cls($row)) == "val")] as $A
+  | [range(0; $n) | select(($vs[.] | cls($row)) == "na")] as $NA
+  | [range(0; $n) | select($vs[.] == null)] as $ABS
+  | ($row | del(.series)) as $meta
+  | if $row.kind == "info" then
+      {state: "info", unassessedAt: ($NA | map(. + 1)), absentAt: ($ABS | map(. + 1))}
+    else
+      [range(1; ($A | length)) as $k
+        | $A[$k - 1] as $p | $A[$k] as $i
+        | (($vs[$i] | rank($row)) - ($vs[$p] | rank($row))) as $d
+        | {p: $p, i: $i, s: (if $d > 0 then 1 elif $d < 0 then -1 else 0 end)}] as $steps
+      | ([$steps[] | select(.s < 0)] | .[0]) as $firstWorse
+      | [$steps[] | select(.s > 0) | .i] as $imps
+      | ([range(0; ($steps | length)) | select($steps[.].s > 0)] | last) as $lb
+      | (if $lb == null then $steps else $steps[($lb + 1):] end) as $suffix
+      | ([$suffix[] | select(.s < 0)] | .[0]) as $ep
+      | ($A | last) as $lastA
+      | ([$A[] | $vs[.] | rank($row)] | max) as $bestRank
+      | (if $lastA == null then null else ($vs[$lastA] | rank($row)) end) as $latestRank
+      | ([$A[] | select(($vs[.] | rank($row)) == $bestRank)] | .[0]) as $bestIdx
+      | (if ($A | length) == 0 then "unassessed"
+         elif ($A | length) == 1 then "single"
+         elif $ep != null then "degraded"
+         elif ($imps | length) > 0 then
+           (if $firstWorse != null and $latestRank >= $bestRank then "recovered" else "improved" end)
+         else "stable" end) as $state
+      | def crosses($a; $b):
+          ($majors[$a] != null and $majors[$b] != null and $majors[$a] != $majors[$b]);
+      {
+        state: $state,
+        firstDegradation: (if $firstWorse == null then null else ($firstWorse.i + 1) end),
+        degradedSince: (if $ep == null then null else ($ep.i + 1) end),
+        persistsReports: (if $ep == null then null else ($lastA - $ep.i + 1) end),
+        afterGap: (if $ep == null then false else ($ep.p != ($ep.i - 1)) end),
+        acrossSchemaMajor: (if $ep == null then false else crosses($ep.p; $ep.i) end),
+        improvedAt: ($imps | map(. + 1)),
+        belowBest: ($state == "improved" and $latestRank < $bestRank),
+        bestAt: (if $state == "improved" and $latestRank < $bestRank then ($bestIdx + 1) else null end),
+        stableLevel: (if $state == "stable" and $row.kind == "status"
+                      then (if $latestRank == 1 then "good" else "bad" end) else null end),
+        latestAssessed: (if $lastA == null then null else ($lastA + 1) end),
+        unassessedAt: ($NA | map(. + 1)),
+        absentAt: ($ABS | map(. + 1))
+      }
+    end;
+
+# =============================== main =========================================
+. as $reports
+| ($reports | length) as $n
+# -- ordering: internal timestamp when EVERY report has a parsable one ---------
+| ([["generatedAt"], ["generated"], ["timestamp"], ["collectedAt"], ["reportTime"],
+    ["scanDate"], ["metadata", "generatedAt"], ["metadata", "timestamp"]]
+   | map(select(. as $p
+         | all($reports[];
+             (try getpath($p) catch null) as $t
+             | ($t | type) == "string"
+               and ($t | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?Z$")))))
+   | .[0]) as $tsPath
+| (if $tsPath == null
+   then [range(0; $n)]
+   else ([range(0; $n)] | sort_by($reports[.] | getpath($tsPath) | sub("\\.[0-9]+"; ""))) end) as $order
+| [$order[] | $reports[.]] as $rs
+| [$order[] | $names[.]] as $ns
+| [$rs[] | rows] as $rr
+# -- per-report metadata + schema ---------------------------------------------
+| [$rs[] | tryv(.schemaVersion | if type == "string" then . else null end)] as $schemas
+| [$schemas[] | if . == null then null
+                 elif test("^[0-9]+\\.[0-9]+\\.[0-9]+") then split(".")[0]
+                 else null end] as $majors
+| ([$majors[] | select(. != null)] | unique) as $distinctMajors
+| [range(0; $n) as $i | {
+    index: ($i + 1),
+    argumentPosition: ($order[$i] + 1),
+    path: $ns[$i],
+    kdlVersion: tryv($rs[$i].kdlVersion),
+    kastenVersion: tryv($rs[$i].kastenVersion),
+    schemaVersion: $schemas[$i],
+    timestamp: (if $tsPath == null then null else ($rs[$i] | getpath($tsPath)) end)
+  }] as $meta
+# -- anonymized reports: are the pseudonyms of the series the same? ---------------
+| [$rs[] | tryv(.anonymized | if type == "object" and .enabled == true then . else null end)] as $an
+| ([$an[] | select(. != null)]) as $anon
+| (if ($anon | length) == 0 then null
+   elif ($anon | length) < $n then "only some of the reports are anonymized"
+   elif any($anon[]; .stable != true) then "a report was anonymized without a salt (random pseudonyms)"
+   elif ([$anon[] | .saltId // "?"] | unique | length) > 1 then "the reports were anonymized with different salts"
+   else null end) as $ncReason
+# -- rows by id, first-appearance order ---------------------------------------
+| (reduce ($rr[][]) as $d ({ids: [], defs: {}};
+     if .defs[$d.id] != null then . else (.defs[$d.id] = ($d | del(.v))) | (.ids += [$d.id]) end)) as $reg
+| [$rr[] | (map({key: .id, value: .v}) | from_entries)] as $vm
+| [$reg.ids[] | . as $id | $reg.defs[$id] as $rowdef
+   | $rowdef + {series: [range(0; $n) as $i | $vm[$i][$id]]}] as $raw
+# -- expand sets into one row per member (cap 40 per set) ---------------------
+| [$raw[] | if .kind != "set" then .
+    else . as $s
+      | (reduce (.series[] | select(type == "array") | .[]) as $m ([]; if index([$m]) == null then . + [$m] else . end)) as $members
+      | ($members[0:40]) as $shown
+      | ($shown[] | . as $m
+          | {id: ($s.id + ":" + $m), group: $s.group, label: ($s.label + $m), member: true,
+             kind: (if $s.bad then "status" else "info" end), good: ["no"],
+             series: [$s.series[] | . as $x
+                      | if $x == null then null
+                        elif ($x | type) == "string" then $x
+                        else (if any($x[]; . == $m) then "yes" else "no" end) end]})
+    end] as $expanded
+| ([$raw[] | select(.kind == "set")
+    | (reduce (.series[] | select(type == "array") | .[]) as $m ([]; if index([$m]) == null then . + [$m] else . end) | length) as $t
+    | select($t > 40) | $t - 40] | add // 0) as $membersOmitted
+# drop indicators absent from every report (nothing to trend)
+| ([$expanded[] | select(all(.series[]; . == null))] | length) as $droppedAbsent
+| [$expanded[] | select(all(.series[]; . == null) | not)] as $kept
+| [$kept[] | . as $row | (analyse($row; $majors)) as $a
+   | {id, group, label: .label, kind, direction: (.dir // null), member: (.member // false),
+      values: .series,
+      assessment: [.series[] | cls($row) | if . == "val" then "assessed" elif . == "na" then "not_assessed" else "absent" end]}
+     + $a
+   | if (.member and ($ncReason != null)) then .state = "not_comparable" else . end] as $inds
+| ($inds | map(select(.member | not))) as $top
+| ($top | map(select(.state == "degraded"))) as $deg
+| (($deg | length) | if . > 99 then 99 else . end) as $exit
+| {
+    mode: "trend",
+    diffVersion: $diffver,
+    reportCount: $n,
+    ordering: (if $tsPath == null
+      then {by: "argument-order", field: null,
+            note: "no internal timestamp found in every report: reports kept in argument order (oldest first assumed)"}
+      else {by: "timestamp", field: ($tsPath | join(".")),
+            note: "reports ordered by their internal timestamp"} end),
+    reports: $meta,
+    schema: {
+      versions: $schemas,
+      distinctMajors: $distinctMajors,
+      absentIn: [range(0; $n) | select($schemas[.] == null) | . + 1],
+      majorMismatch: (($distinctMajors | length) > 1),
+      note: (if ($distinctMajors | length) > 1
+             then "schemaVersion MAJOR differs between reports: some comparisons may be wrong; an indicator absent on one side is not comparable, not removed"
+             else null end)
+    },
+    indicators: $inds,
+    omittedAbsentEverywhere: $droppedAbsent,
+    memberRowsOmitted: $membersOmitted,
+    summary: {
+      indicators: ($top | length),
+      degraded: ($deg | length),
+      degradedIds: ($deg | map(.id)),
+      recovered: ($top | map(select(.state == "recovered")) | length),
+      improved: ($top | map(select(.state == "improved")) | length),
+      stable: ($top | map(select(.state == "stable")) | length),
+      singleAssessed: ($top | map(select(.state == "single")) | length),
+      neverAssessed: ($top | map(select(.state == "unassessed")) | length),
+      notAssessedInLatest: ($top | map(select(.kind != "info" and (.assessment | last) != "assessed")) | length),
+      exitCode: $exit
+    }
+  } + (if $ncReason != null then {anonymization: {notComparable: true, reason: $ncReason}} else {} end)
+KDL_TREND_BUILD_JQ
+
+  cat > "$_tdir/render.jq" <<'KDL_TREND_RENDER_JQ'
+# kdl-diff --trend, step 2. Input: the JSON built by step 1. Output: aligned ASCII text.
+# Args: $summaryOnly (bool).
+
+def pad($w): . + (if $w > length then (" " * ($w - length)) else "" end);
+def cell: if . == null then "absent" elif type == "string" then . elif type == "number" then tostring else tojson end;
+def rn: "#" + tostring;
+def rnlist: map(rn) | join(",");
+def maxlen: (map(length) | max) // 0;
+
+def verdict:
+  (if .state == "degraded" then
+     "DEGRADED @" + (.degradedSince | rn) + ", persists " + (.persistsReports | tostring)
+     + (if .persistsReports == 1 then " report" else " reports" end)
+     + (if .firstDegradation != .degradedSince then " (first degraded @" + (.firstDegradation | rn) + ")" else "" end)
+     + (if .afterGap then " (previous assessed value was before a gap)" else "" end)
+     + (if .acrossSchemaMajor then " (across a schema MAJOR change)" else "" end)
+     + (if .latestAssessed != null and (.assessment | last) != "assessed"
+        then " (last assessed " + (.latestAssessed | rn) + ")" else "" end)
+   elif .state == "recovered" then
+     "recovered (degraded @" + (.firstDegradation | rn) + ", improved @" + (.improvedAt | rnlist) + ")"
+   elif .state == "improved" then
+     "improved @" + (.improvedAt | rnlist)
+     + (if .belowBest then ", still worse than best (" + (.bestAt | rn) + ")" else "" end)
+   elif .state == "stable" then
+     "stable" + (if .stableLevel != null then " (" + .stableLevel + ")" else "" end)
+   elif .state == "single" then "one assessed report only"
+   elif .state == "unassessed" then "not assessed in any report"
+   elif .state == "not_comparable" then "not comparable (pseudonyms differ between the reports)"
+   else "" end)
+  + (if (.unassessedAt | length) > 0 and .state != "info" and .state != "unassessed" then "; not assessed " + (.unassessedAt | rnlist) else "" end)
+  + (if (.absentAt | length) > 0 and .state != "info" then "; absent " + (.absentAt | rnlist) else "" end);
+
+. as $d
+| ($d.reportCount) as $n
+| ([$d.indicators[] | .group] | reduce .[] as $g ([]; if index([$g]) == null then . + [$g] else . end)) as $groups
+| (
+  "Kasten Discovery Lite - Diff Trend (kdl-diff v" + $d.diffVersion + ")",
+  "====================================================",
+  "Reports: \($n)   ordering: \($d.ordering.by)"
+    + (if $d.ordering.field != null then " (field " + $d.ordering.field + ")" else "" end),
+  (if $d.ordering.by == "argument-order"
+   then "[NOTE] " + $d.ordering.note + "; \"first degraded\" and \"persists\" count reports, not days."
+   else empty end),
+  ($d.reports[] | "  " + (.index | rn) + "  " + .path
+     + "  (KDL v" + (.kdlVersion // "?") + ", Kasten " + (.kastenVersion // "?")
+     + ", schema " + (.schemaVersion // "absent") + ")"
+     + (if .timestamp != null then "  " + .timestamp else "" end)
+     + (if .argumentPosition != .index then "  [argument " + (.argumentPosition | tostring) + "]" else "" end)),
+  (if $d.anonymization.notComparable
+   then "[WARN] Anonymized reports: " + $d.anonymization.reason + ". Names are pseudonyms that differ, so every per-member row is marked not comparable (no degraded/improved judgement); the counts are comparable. Anonymize every report with the same KDL_ANON_SALT."
+   else empty end),
+  (if ($d.schema.absentIn | length) > 0 and ($d.schema.absentIn | length) < $n
+   then "[INFO] schemaVersion absent in " + ($d.schema.absentIn | rnlist) + " (reports before 2.8.0), present in the others."
+   else empty end),
+  (if $d.schema.majorMismatch
+   then "[WARN] " + $d.schema.note + ". Schema MAJOR versions seen: " + ($d.schema.distinctMajors | join(", ")) + "."
+   else empty end),
+  (
+    $groups[] as $g
+    | [$d.indicators[] | select(.group == $g)
+       | select(($summaryOnly | not) or (.state != "stable" and .state != "info"))] as $rows
+    | select(($rows | length) > 0)
+    | ($rows | map(.label) | maxlen) as $lw
+    | [range(0; $n) as $j | ($rows | map(.values[$j] | cell) | maxlen) as $m
+       | (if $m < (($j + 1) | rn | length) then (($j + 1) | rn | length) else $m end)] as $cw
+    | "",
+      "== " + $g + " ==",
+      ("" | pad($lw)) + "  " + ([range(0; $n) as $j | (($j + 1) | rn) | pad($cw[$j])] | join(" | ")),
+      ($rows[] | . as $r
+        | ($r.label | pad($lw)) + "  "
+          + ([range(0; $n) as $j | ($r.values[$j] | cell) | pad($cw[$j])] | join(" | "))
+          + (($r | verdict) as $v | if $v == "" then "" else "  " + $v end))
+  ),
+  "",
+  "== Trend summary ==",
+  "  Indicators trended:        \($d.summary.indicators) (info-only series included, not scored)",
+  "  Degraded, still current:   \($d.summary.degraded)",
+  ($d.indicators[] | select((.member | not) and .state == "degraded")
+     | "      - " + .label + " (" + .group + "): since " + (.degradedSince | rn) + ", " + (.persistsReports | tostring) + " report(s)"),
+  "  Recovered:                 \($d.summary.recovered)",
+  "  Improved:                  \($d.summary.improved)",
+  "  Stable:                    \($d.summary.stable)",
+  "  Single assessed report:    \($d.summary.singleAssessed)",
+  "  Never assessed:            \($d.summary.neverAssessed)",
+  "  Not assessed in latest:    \($d.summary.notAssessedInLatest)",
+  (if $d.memberRowsOmitted > 0 then "  [INFO] \($d.memberRowsOmitted) member row(s) not listed (cap 40 per list); see --json." else empty end),
+  (if $d.omittedAbsentEverywhere > 0 then "  [INFO] \($d.omittedAbsentEverywhere) indicator(s) absent from every report omitted." else empty end),
+  "",
+  "  Exit code: \($d.summary.exitCode)"
+)
+KDL_TREND_RENDER_JQ
+
+  _names=$(jq -cn '$ARGS.positional' --args "$@")
+  if ! jq -s -f "$_tdir/build.jq" --argjson names "$_names" \
+       --arg diffver "$KDL_DIFF_VERSION" "$@" > "$_tdir/out.json"; then
+    echo "Error: trend computation failed" >&2
+    exit 100
+  fi
+  _tcode=$(jq -r '.summary.exitCode' "$_tdir/out.json")
+
+  if [ "$MODE" = "json" ]; then
+    jq '.' "$_tdir/out.json"
+  else
+    _so=false
+    if [ "$SUMMARY_ONLY" = true ]; then _so=true; fi
+    jq -r -f "$_tdir/render.jq" --argjson summaryOnly "$_so" "$_tdir/out.json"
+  fi
+  exit "$_tcode"
+}
+
+if [ "$TREND" = true ]; then
+  kdl_trend_run
+fi
 
 if [ -z "$BASELINE" ] || [ -z "$CURRENT" ]; then
   echo "Usage: $0 <baseline.json> <current.json> [--json|--no-color|--summary]" >&2
@@ -86,11 +565,11 @@ if [ ! -r "$CURRENT" ]; then
 fi
 
 # Validate JSON
-if ! jq -e '.' "$BASELINE" >/dev/null 2>&1; then
+if [ ! -s "$BASELINE" ] || ! jq -e '.' "$BASELINE" >/dev/null 2>&1; then
   echo "Error: baseline is not valid JSON: $BASELINE" >&2
   exit 100
 fi
-if ! jq -e '.' "$CURRENT" >/dev/null 2>&1; then
+if [ ! -s "$CURRENT" ] || ! jq -e '.' "$CURRENT" >/dev/null 2>&1; then
   echo "Error: current is not valid JSON: $CURRENT" >&2
   exit 100
 fi
@@ -148,11 +627,10 @@ set_diff() {
 REGRESSIONS=0
 IMPROVEMENTS=0
 NEUTRAL_CHANGES=0
-SECTIONS_WITH_CHANGES=""
 
-mark_regression() { REGRESSIONS=$((REGRESSIONS + 1)); }
-mark_improvement() { IMPROVEMENTS=$((IMPROVEMENTS + 1)); }
-mark_neutral() { NEUTRAL_CHANGES=$((NEUTRAL_CHANGES + 1)); }
+mark_regression() { if [ "${LAST_NC:-false}" = true ]; then LAST_NC=false; else REGRESSIONS=$((REGRESSIONS + 1)); fi; }
+mark_improvement() { if [ "${LAST_NC:-false}" = true ]; then LAST_NC=false; else IMPROVEMENTS=$((IMPROVEMENTS + 1)); fi; }
+mark_neutral() { if [ "${LAST_NC:-false}" = true ]; then LAST_NC=false; else NEUTRAL_CHANGES=$((NEUTRAL_CHANGES + 1)); fi; }
 
 # Collect section-level findings for JSON output
 DIFF_JSON_FRAGMENTS=""
@@ -172,18 +650,56 @@ print_section() {
   fi
 }
 
-# Print a change line (human mode only)
+# Anonymized reports: the names in them are pseudonyms. Two reports made with
+# different salts (or a random one) do not share pseudonyms, so every line that
+# compares names (added/removed policies, profiles, subjects, licenses...) would
+# be a false change. NONCOMP_REASON is empty when the reports are comparable.
+NONCOMP_REASON=$(jq -rn --slurpfile b "$BASELINE" --slurpfile c "$CURRENT" '
+  ($b[0].anonymized // null) as $x | ($c[0].anonymized // null) as $y
+  | ((($x | type) == "object") and ($x.enabled == true)) as $ax
+  | ((($y | type) == "object") and ($y.enabled == true)) as $ay
+  | if ($ax | not) and ($ay | not) then ""
+    elif $ax != $ay then "only one of the two reports is anonymized"
+    elif ($x.stable != true) or ($y.stable != true) then "an anonymized report was made without a salt (random pseudonyms)"
+    elif (($x.saltId // "?") != ($y.saltId // "?")) then "the two reports were anonymized with different salts"
+    else "" end' 2>/dev/null) || NONCOMP_REASON=""
+LAST_NC=false
+NC_NAMES=false
+
+# Print a change line (human mode only). Under NONCOMP_REASON a line that
+# compares names is shown as not comparable and is not counted. A line is a
+# comparison of names when its caller says so (print_names) or, for the older
+# call sites, when its wording is "... added: ..." / "... removed: ...".
 print_change() {
   # $1=icon, $2=color, $3=text
+  LAST_NC=false
+  if [ -n "$NONCOMP_REASON" ]; then
+    if [ "$NC_NAMES" = true ]; then
+      LAST_NC=true
+      set -- "[N/C]" "$COLOR_YELLOW" "names not comparable (pseudonyms differ): $3"
+    else
+      case "$3" in
+        *" added: "*|*" removed: "*|*" added)"*|*" removed)"*)
+          LAST_NC=true
+          set -- "[N/C]" "$COLOR_YELLOW" "names not comparable (pseudonyms differ): $3" ;;
+      esac
+    fi
+  fi
   if [ "$MODE" = "human" ]; then
     printf "  %b%s%b %s\n" "$2" "$1" "$COLOR_RESET" "$3"
   fi
 }
 
+# A change line whose text is a list of names (namespaces, policies, subjects, ...):
+# a pseudonym is not comparable across two salts, whatever the wording. Use it for
+# EVERY line built from a set difference of names, then mark_* as usual.
+print_names() {
+  NC_NAMES=true
+  print_change "$@"
+  NC_NAMES=false
+}
+
 # Section gate (human only): when --summary, skip a section if no change was recorded
-SECTION_HAS_CHANGE=false
-section_begin() { SECTION_HAS_CHANGE=false; }
-section_mark_change() { SECTION_HAS_CHANGE=true; }
 # (Not used to skip in current impl — sections always print headers; --summary suppresses "No change" lines)
 
 ### -------------------------
@@ -213,8 +729,45 @@ if [ "$MODE" = "human" ]; then
   printf "Baseline: %s (KDL v%s, Kasten %s)\n" "$BASELINE" "$B_KDL" "$B_KASTEN"
   printf "Current:  %s (KDL v%s, Kasten %s)\n" "$CURRENT" "$C_KDL" "$C_KASTEN"
   if [ "$KDL_VERSION_MISMATCH" = "true" ]; then
-    printf "${COLOR_YELLOW}[NOTE] Reports come from different KDL versions - some deltas may be\n"
-    printf "       measurement corrections rather than cluster changes.${COLOR_RESET}\n"
+    printf "%s[NOTE] Reports come from different KDL versions - some deltas may be\n" "$COLOR_YELLOW"
+    printf "       measurement corrections rather than cluster changes.%s\n" "$COLOR_RESET"
+  fi
+fi
+
+### -------------------------
+### schemaVersion (KDL 2.8.0+: top-level semver string; absent = older report)
+### -------------------------
+# Nothing is printed or published when neither report carries the key, so the
+# output for pre-2.8.0 reports is unchanged. MAJOR = a key was removed, renamed
+# or retyped; a MAJOR difference means a missing key is "not comparable", not
+# "gone".
+B_SCHEMA=$(get_baseline '.schemaVersion')
+C_SCHEMA=$(get_current '.schemaVersion')
+SCHEMA_PRESENT=false
+SCHEMA_MAJOR_MISMATCH=false
+if [ -n "$B_SCHEMA" ] || [ -n "$C_SCHEMA" ]; then
+  SCHEMA_PRESENT=true
+  _bmaj=${B_SCHEMA%%.*}
+  _cmaj=${C_SCHEMA%%.*}
+  case "$_bmaj" in ''|*[!0-9]*) _bmaj="" ;; esac
+  case "$_cmaj" in ''|*[!0-9]*) _cmaj="" ;; esac
+  if [ -n "$_bmaj" ] && [ -n "$_cmaj" ] && [ "$_bmaj" != "$_cmaj" ]; then
+    SCHEMA_MAJOR_MISMATCH=true
+  fi
+  if [ "$MODE" = "human" ]; then
+    _bshow=${B_SCHEMA:-absent (before 2.8.0)}
+    _cshow=${C_SCHEMA:-absent (before 2.8.0)}
+    if [ "$B_SCHEMA" = "$C_SCHEMA" ]; then
+      printf "Schema:   %s (same on both sides)\n" "$_bshow"
+    else
+      printf "Schema:   baseline %s, current %s\n" "$_bshow" "$_cshow"
+    fi
+    if [ "$SCHEMA_MAJOR_MISMATCH" = "true" ]; then
+      printf "%b[WARN] schemaVersion MAJOR differs (baseline %s.x, current %s.x): some\n" "$COLOR_YELLOW" "$_bmaj" "$_cmaj"
+      printf "       comparisons below may be wrong. A value missing on one side is read as 0 by\n"
+      printf "       this comparison; see \"Schema compatibility\" below for what is not\n"
+      printf "       comparable. Continuing on a best-effort basis.%b\n" "$COLOR_RESET"
+    fi
   fi
 fi
 
@@ -227,6 +780,13 @@ META_JSON=$(jq -c -n \
    kdlVersionMismatch: ($kdlMismatch == "true")}
 ')
 add_section_json "metadata" "$META_JSON"
+if [ -n "$NONCOMP_REASON" ]; then
+  if [ "$MODE" = "human" ]; then
+    printf "%b[WARN] Anonymized reports: %s.%b\n" "$COLOR_YELLOW" "$NONCOMP_REASON" "$COLOR_RESET"
+    printf "%b       Counts and statuses are comparable; names are pseudonyms that differ, so the added/removed\n       lists below are marked [N/C] and not counted. Anonymize every report with the same\n       KDL_ANON_SALT to compare names.%b\n" "$COLOR_YELLOW" "$COLOR_RESET"
+  fi
+  add_section_json "anonymization" "$(jq -cn --arg r "$NONCOMP_REASON" '{notComparable: true, reason: $r}')"
+fi
 
 ### -------------------------
 ### Ransomware Readiness (v2.0)
@@ -239,8 +799,18 @@ C_SCORE=$(get_current '.ransomwareReadiness.score')
 
 if [ -z "$B_GRADE" ] && [ -z "$C_GRADE" ]; then
   [ "$MODE" = "human" ] && [ "$SUMMARY_ONLY" = false ] && \
-    printf "  ${COLOR_CYAN}[INFO]${COLOR_RESET} Not available in either snapshot (pre-v2.0 KDL?)\n"
+    printf "  %s[INFO]%s Not available in either snapshot (pre-v2.0 KDL?)\n" "$COLOR_CYAN" "$COLOR_RESET"
   RANSOM_JSON='{"available": false}'
+elif [ -z "$B_GRADE" ] && [ "$SCHEMA_MAJOR_MISMATCH" = "true" ]; then
+  [ "$MODE" = "human" ] && \
+    printf "  %b[N/C]%b Score absent from baseline (schema MAJOR differs): not comparable\n" "$COLOR_YELLOW" "$COLOR_RESET"
+  mark_neutral
+  RANSOM_JSON='{"notComparable": true}'
+elif [ -z "$C_GRADE" ] && [ "$SCHEMA_MAJOR_MISMATCH" = "true" ]; then
+  [ "$MODE" = "human" ] && \
+    printf "  %b[N/C]%b Score absent from current (schema MAJOR differs): not comparable, not a removal\n" "$COLOR_YELLOW" "$COLOR_RESET"
+  mark_neutral
+  RANSOM_JSON='{"notComparable": true}'
 elif [ -z "$B_GRADE" ]; then
   [ "$MODE" = "human" ] && \
     printf "  ${COLOR_CYAN}[NEW]${COLOR_RESET} Score now available: ${COLOR_BOLD}%s (%s/100)${COLOR_RESET}\n" "$C_GRADE" "$C_SCORE"
@@ -248,12 +818,12 @@ elif [ -z "$B_GRADE" ]; then
   RANSOM_JSON=$(jq -c -n --arg g "$C_GRADE" --arg s "$C_SCORE" '{added: true, grade: $g, score: ($s | tonumber? // 0)}')
 elif [ -z "$C_GRADE" ]; then
   [ "$MODE" = "human" ] && \
-    printf "  ${COLOR_YELLOW}[LOST]${COLOR_RESET} Score no longer in current snapshot\n"
+    printf "  %s[LOST]%s Score no longer in current snapshot\n" "$COLOR_YELLOW" "$COLOR_RESET"
   mark_neutral
   RANSOM_JSON='{"removed": true}'
 else
   # Both present — compare scores numerically
-  _delta=$(( (C_SCORE - B_SCORE) ))
+  _delta=$((C_SCORE - B_SCORE))
   _bg_pillar=$(get_baseline '.ransomwareReadiness.biggestGap.pillar')
   _cg_pillar=$(get_current '.ransomwareReadiness.biggestGap.pillar')
 
@@ -578,12 +1148,12 @@ RECOVERED_COUNT=$(echo "$RECOVERED" | jq 'length')
 
 COV_CHANGED=false
 if [ "$NEW_UNPROT_COUNT" -gt 0 ]; then
-  print_change "[REGRESSION]" "$COLOR_RED" "${NEW_UNPROT_COUNT} new unprotected namespace(s): $(echo "$NEW_UNPROTECTED" | jq -r 'join(", ")')"
+  print_names "[REGRESSION]" "$COLOR_RED" "${NEW_UNPROT_COUNT} new unprotected namespace(s): $(echo "$NEW_UNPROTECTED" | jq -r 'join(", ")')"
   mark_regression
   COV_CHANGED=true
 fi
 if [ "$RECOVERED_COUNT" -gt 0 ]; then
-  print_change "[IMPROVED]" "$COLOR_GREEN" "${RECOVERED_COUNT} namespace(s) now protected: $(echo "$RECOVERED" | jq -r 'join(", ")')"
+  print_names "[IMPROVED]" "$COLOR_GREEN" "${RECOVERED_COUNT} namespace(s) now protected: $(echo "$RECOVERED" | jq -r 'join(", ")')"
   mark_improvement
   COV_CHANGED=true
 fi
@@ -625,12 +1195,12 @@ RESUMED_PAUSED_COUNT=$(echo "$RESUMED_PAUSED" | jq 'length')
 
 PA_CHANGED=false
 if [ "$NEW_EMPTY_COUNT" -gt 0 ]; then
-  print_change "[REGRESSION]" "$COLOR_RED" "${NEW_EMPTY_COUNT} new empty policy/policies: $(echo "$NEW_EMPTY" | jq -r 'join(", ")')"
+  print_names "[REGRESSION]" "$COLOR_RED" "${NEW_EMPTY_COUNT} new empty policy/policies: $(echo "$NEW_EMPTY" | jq -r 'join(", ")')"
   mark_regression
   PA_CHANGED=true
 fi
 if [ "$FIXED_EMPTY_COUNT" -gt 0 ]; then
-  print_change "[IMPROVED]" "$COLOR_GREEN" "${FIXED_EMPTY_COUNT} empty policy/policies resolved: $(echo "$FIXED_EMPTY" | jq -r 'join(", ")')"
+  print_names "[IMPROVED]" "$COLOR_GREEN" "${FIXED_EMPTY_COUNT} empty policy/policies resolved: $(echo "$FIXED_EMPTY" | jq -r 'join(", ")')"
   mark_improvement
   PA_CHANGED=true
 fi
@@ -647,12 +1217,12 @@ if [ -n "$B_REDUNDANT" ] && [ -n "$C_REDUNDANT" ] && [ "$B_REDUNDANT" != "$C_RED
   PA_CHANGED=true
 fi
 if [ "$NEWLY_PAUSED_COUNT" -gt 0 ]; then
-  print_change "[INFO]" "$COLOR_CYAN" "${NEWLY_PAUSED_COUNT} polic(y/ies) newly paused: $(echo "$NEWLY_PAUSED" | jq -r 'join(", ")') (now excluded from coverage and redundant-pair checks)"
+  print_names "[INFO]" "$COLOR_CYAN" "${NEWLY_PAUSED_COUNT} polic(y/ies) newly paused: $(echo "$NEWLY_PAUSED" | jq -r 'join(", ")') (now excluded from coverage and redundant-pair checks)"
   mark_neutral
   PA_CHANGED=true
 fi
 if [ "$RESUMED_PAUSED_COUNT" -gt 0 ]; then
-  print_change "[INFO]" "$COLOR_CYAN" "${RESUMED_PAUSED_COUNT} polic(y/ies) resumed (no longer paused): $(echo "$RESUMED_PAUSED" | jq -r 'join(", ")')"
+  print_names "[INFO]" "$COLOR_CYAN" "${RESUMED_PAUSED_COUNT} polic(y/ies) resumed (no longer paused): $(echo "$RESUMED_PAUSED" | jq -r 'join(", ")')"
   mark_neutral
   PA_CHANGED=true
 fi
@@ -684,12 +1254,12 @@ RECOVERED_DRIFT_COUNT=$(echo "$RECOVERED_DRIFT" | jq 'length')
 
 RPO_CHANGED=false
 if [ "$NEW_DRIFT_COUNT" -gt 0 ]; then
-  print_change "[REGRESSION]" "$COLOR_RED" "${NEW_DRIFT_COUNT} policy/policies now in RPO drift: $(echo "$NEW_DRIFT" | jq -r 'join(", ")')"
+  print_names "[REGRESSION]" "$COLOR_RED" "${NEW_DRIFT_COUNT} policy/policies now in RPO drift: $(echo "$NEW_DRIFT" | jq -r 'join(", ")')"
   mark_regression
   RPO_CHANGED=true
 fi
 if [ "$RECOVERED_DRIFT_COUNT" -gt 0 ]; then
-  print_change "[IMPROVED]" "$COLOR_GREEN" "${RECOVERED_DRIFT_COUNT} policy/policies recovered from drift: $(echo "$RECOVERED_DRIFT" | jq -r 'join(", ")')"
+  print_names "[IMPROVED]" "$COLOR_GREEN" "${RECOVERED_DRIFT_COUNT} policy/policies recovered from drift: $(echo "$RECOVERED_DRIFT" | jq -r 'join(", ")')"
   mark_improvement
   RPO_CHANGED=true
 fi
@@ -794,12 +1364,12 @@ REMOVED_HUMAN_COUNT=$(echo "$REMOVED_HUMAN" | jq 'length')
 
 RBAC_CHANGED=false
 if [ "$ADDED_HUMAN_COUNT" -gt 0 ]; then
-  print_change "[CHANGE]" "$COLOR_YELLOW" "${ADDED_HUMAN_COUNT} human subject(s) gained K10 access: $(echo "$ADDED_HUMAN" | jq -r 'join(", ")')"
+  print_names "[CHANGE]" "$COLOR_YELLOW" "${ADDED_HUMAN_COUNT} human subject(s) gained K10 access: $(echo "$ADDED_HUMAN" | jq -r 'join(", ")')"
   mark_neutral
   RBAC_CHANGED=true
 fi
 if [ "$REMOVED_HUMAN_COUNT" -gt 0 ]; then
-  print_change "[CHANGE]" "$COLOR_CYAN" "${REMOVED_HUMAN_COUNT} human subject(s) lost K10 access: $(echo "$REMOVED_HUMAN" | jq -r 'join(", ")')"
+  print_names "[CHANGE]" "$COLOR_CYAN" "${REMOVED_HUMAN_COUNT} human subject(s) lost K10 access: $(echo "$REMOVED_HUMAN" | jq -r 'join(", ")')"
   mark_neutral
   RBAC_CHANGED=true
 fi
@@ -1015,19 +1585,52 @@ add_section_json "resourceLimits" "$RL_JSON"
 ### Best Practices
 ### -------------------------
 print_section "Best Practices"
-# This list must hold every key of `bestPractices`, and it is the ONLY thing
-# that decides which checks a diff can report on. Five were missing until
-# v2.7.0 -- clusterScopedResources, exportRetentionExplicit,
-# policiesWithoutExport, snapshotRetentionHigh and snapshotRetentionZero -- so a
-# regression in any of them was silently invisible to the tool whose whole job
-# is catching drift. Verified by flipping three checks in a real report: only
-# the one that was in the list got reported.
-# Keep it in step with `bpSevMap` in kdl-json-to-html.sh; checks added later
-# (vmSnapshotConsistency in v2.2.0, k10InfraVolumeAccessMode in v2.3.0,
-# storageRepositoryMaintenance after that, residualSnapshots in v2.5.0) are
-# absent from older baselines, which the "-n both values" guard below already
-# skips -- so adding a key here is always safe.
-BP_LIST="disasterRecovery immutability policyPresets monitoring resourceLimits namespaceProtection vmProtection vmSnapshotConsistency authentication encryption auditLogging k10InfraVolumeAccessMode storageRepositoryMaintenance residualSnapshots clusterScopedResources exportRetentionExplicit policiesWithoutExport snapshotRetentionHigh snapshotRetentionZero"
+# The checks a diff can report on. Five were missing until v2.7.0 --
+# clusterScopedResources, exportRetentionExplicit, policiesWithoutExport,
+# snapshotRetentionHigh and snapshotRetentionZero -- so a regression in any of
+# them was silently invisible to the tool whose whole job is catching drift.
+# Since 2.8.0 the list comes from the report's own `bestPracticesCatalog`
+# (declared once in KDL.sh). A report older than that has none, so the embedded
+# copy below stands in; it is a copy of BP_CATALOG_TABLE in KDL.sh, compared by
+# .github/scripts/check-bp-catalog.sh by set equality, so edit them together.
+# A check absent from an older baseline is skipped by the "-n both values"
+# guard below, so listing one here is always safe.
+BP_CATALOG_TABLE=$(cat <<'KDL_BP_CATALOG'
+disasterRecovery|crit|Disaster Recovery|best-practices.md|
+immutability|warn|Immutability|best-practices.md|
+policyPresets|info|Policy Presets|best-practices.md|
+monitoring|info|Monitoring|best-practices.md|
+resourceLimits|info|Resource Limits|best-practices.md|
+namespaceProtection|warn|Namespace Protection|best-practices.md|
+vmProtection|warn|VM Protection|best-practices.md|
+vmSnapshotConsistency|warn|VM snapshot consistency|best-practices.md|
+authentication|crit|Authentication|best-practices.md|
+encryption|info|KMS Encryption|best-practices.md|
+auditLogging|info|Audit Logging|best-practices.md|
+k10InfraVolumeAccessMode|warn|K10 infra volumes|best-practices.md|
+storageRepositoryMaintenance|value-dependent:warn|Repository maintenance|best-practices.md|crit when the rollup is FAILING; warn for FAILING_INACTIVE, BLOCKED_DR_OWNERSHIP, DISABLED_BY_CONFIG and any other non-OK value; not a finding when NOT_CONFIGURED
+residualSnapshots|warn|Residual snapshots|best-practices.md|
+clusterScopedResources|info|Cluster-scoped|best-practices.md|
+exportRetentionExplicit|warn|Export retention|best-practices.md|
+policiesWithoutExport|warn|Export coverage|best-practices.md|
+snapshotRetentionHigh|info|Snapshot retention high|best-practices.md|
+snapshotRetentionZero|warn|Fast local recovery|best-practices.md|
+KDL_BP_CATALOG
+)
+# The catalog of EACH report (the embedded copy stands in for a report that has
+# none), then their union: a check only the baseline knows (removed since) is
+# compared as well as one only the current report knows. A check that is in one
+# catalog and not in the other cannot be compared: it is reported, not ignored.
+_bp_embedded=$(printf '%s\n' "$BP_CATALOG_TABLE" | cut -d'|' -f1)
+_bp_cat() { # $1 = report
+  _bpc=$(jq -r 'if ((.bestPracticesCatalog | type) == "array") and ((.bestPracticesCatalog | length) > 0) then .bestPracticesCatalog[].key else empty end' "$1" 2>/dev/null || true)
+  if [ -z "$_bpc" ]; then _bpc=$_bp_embedded; fi
+  printf '%s\n' "$_bpc"
+}
+BP_CAT_B=$(_bp_cat "$BASELINE")
+BP_CAT_C=$(_bp_cat "$CURRENT")
+BP_LIST=$(printf '%s\n%s\n' "$BP_CAT_C" "$BP_CAT_B" | awk 'NF && !seen[$0]++')
+BP_NC=$(printf '%s\n%s\n' "$BP_CAT_C" "$BP_CAT_B" | awk 'NF { n[$0]++ } END { for (k in n) if (n[k] == 1) print k }' | sort)
 BP_CHANGES_JSON="["
 BP_FIRST=true
 BP_CHANGED=false
@@ -1067,6 +1670,79 @@ if [ "$BP_CHANGED" = false ] && [ "$SUMMARY_ONLY" = false ] && [ "$MODE" = "huma
   print_change "[OK]" "$COLOR_GREEN" "No changes across tracked best practices"
 fi
 add_section_json "bestPractices" "$BP_CHANGES_JSON"
+if [ -n "$BP_NC" ]; then
+  BP_NC_JSON="["
+  _bp_first=true
+  for _bp in $BP_NC; do
+    if printf '%s\n' "$BP_CAT_B" | grep -qx "$_bp"; then _bp_side=current; else _bp_side=baseline; fi
+    print_change "[N/C]" "$COLOR_YELLOW" "${_bp}: not in the ${_bp_side} report's catalog - not comparable, not removed"
+    if [ "$_bp_first" = true ]; then _bp_first=false; else BP_NC_JSON="${BP_NC_JSON},"; fi
+    BP_NC_JSON="${BP_NC_JSON}{\"pillar\":\"${_bp}\",\"absentIn\":\"${_bp_side}\"}"
+  done
+  BP_NC_JSON="${BP_NC_JSON}]"
+  add_section_json "bestPracticesNotComparable" "$BP_NC_JSON"
+fi
+
+### -------------------------
+### Schema compatibility (only when a schemaVersion is present)
+### -------------------------
+# Every key this comparison reads, checked on both sides. Under a MAJOR
+# difference, a key present on one side only is not comparable: the deltas
+# printed above for it come from a missing value read as 0 and mean nothing.
+# Best-practice keys are taken from the reports, so this does not depend on
+# BP_LIST.
+if [ "$SCHEMA_PRESENT" = "true" ]; then
+  SCHEMA_NC='[]'
+  SCHEMA_NC_FAILED=false
+  if [ "$SCHEMA_MAJOR_MISMATCH" = "true" ]; then
+    SCHEMA_NC=$(jq -n -c --slurpfile b "$BASELINE" --slurpfile c "$CURRENT" '
+      def has_path($d; $p): ((try ($d | getpath($p)) catch null) != null);
+      ([["ransomwareReadiness","grade"], ["ransomwareReadiness","score"],
+        ["license","status"], ["license","nodeConsumption","status"], ["license","licenses"],
+        ["health","backups","successRate"], ["health","backups","failedActions"],
+        ["health","backups","completedActions"], ["health","backups","restorePoints"],
+        ["catalog","freeSpacePercent"], ["catalog","size"],
+        ["policies","count"], ["policies","withExport"], ["policies","withPresets"], ["policies","items"],
+        ["coverage","unprotectedNamespaces","items"],
+        ["policyAnalysis","emptyPolicies"], ["policyAnalysis","summary","redundantPairsGenuine"],
+        ["policyAnalysis","resolved"],
+        ["policyRunStats","effectiveRpo","items"], ["policyRunStats","averageDuration","scope"],
+        ["policyRunStats","phaseBreakdown","overall","snapshot","unknownCount"],
+        ["policyRunStats","phaseBreakdown","overall","export","unknownCount"],
+        ["k10Rbac","subjects","items"], ["profiles","items"], ["profiles","immutableCount"],
+        ["disasterRecovery","enabled"], ["disasterRecovery","mode"], ["disasterRecovery","frequency"],
+        ["virtualization","totalVMs"], ["virtualization","protection","protectedVMs"],
+        ["virtualization","protection","unprotectedVMs"], ["k10Resources","summary","withoutLimits"]]
+       + ([($b[0].bestPractices // {} | keys[]), ($c[0].bestPractices // {} | keys[])]
+          | unique | map(["bestPractices", .]))) as $paths
+      | [$paths[]
+         | . as $p
+         | (has_path($b[0]; $p)) as $inB | (has_path($c[0]; $p)) as $inC
+         | select($inB != $inC)
+         | {key: ($p | join(".")), absentIn: (if $inB then "current" else "baseline" end)}]
+    ' 2>/dev/null) || { SCHEMA_NC='[]'; SCHEMA_NC_FAILED=true; }
+    print_section "Schema compatibility"
+    _nc_count=$(printf '%s' "$SCHEMA_NC" | jq 'length')
+    if [ "$SCHEMA_NC_FAILED" = true ]; then
+      print_change "[N/A]" "$COLOR_YELLOW" "Not assessed: the key comparison could not be computed (jq error); do not read this section as 'no key is missing'"
+    elif [ "$_nc_count" -eq 0 ]; then
+      print_change "[OK]" "$COLOR_GREEN" "No key is present on one side only"
+    else
+      printf '%s' "$SCHEMA_NC" | jq -r '.[] | "\(.key) \(.absentIn)"' | while read -r _k _side; do
+        print_change "[N/C]" "$COLOR_YELLOW" "${_k}: absent in ${_side} - not comparable, not removed"
+      done
+    fi
+  fi
+  SCHEMA_JSON=$(jq -c -n \
+    --arg b "$B_SCHEMA" --arg c "$C_SCHEMA" \
+    --argjson mm "$SCHEMA_MAJOR_MISMATCH" --argjson nc "$SCHEMA_NC" --argjson failed "$SCHEMA_NC_FAILED" '
+    {baselineSchemaVersion: (if $b == "" then null else $b end),
+     currentSchemaVersion: (if $c == "" then null else $c end),
+     majorMismatch: $mm, notComparable: $nc}
+    + (if $failed then {notAssessed: true} else {} end)
+  ')
+  add_section_json "schema" "$SCHEMA_JSON"
+fi
 
 ### -------------------------
 ### Final summary
@@ -1078,9 +1754,9 @@ if [ "$EXIT_CODE" -gt 99 ]; then
 fi
 
 if [ "$MODE" = "human" ]; then
-  printf "\n${COLOR_BOLD}${COLOR_BLUE}== Summary ==${COLOR_RESET}\n"
+  printf "\n%s%s== Summary ==%s\n" "$COLOR_BOLD" "$COLOR_BLUE" "$COLOR_RESET"
   if [ "$REGRESSIONS" -eq 0 ]; then
-    printf "  ${COLOR_GREEN}[OK]${COLOR_RESET}        Regressions:  0\n"
+    printf "  %s[OK]%s        Regressions:  0\n" "$COLOR_GREEN" "$COLOR_RESET"
   else
     printf "  ${COLOR_RED}[FAIL]${COLOR_RESET}      Regressions:  %d\n" "$REGRESSIONS"
   fi

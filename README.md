@@ -1,10 +1,12 @@
-# Kasten Discovery Lite v2.7.3
+# Kasten Discovery Lite v2.8.0
 
 A lightweight, read-only discovery script for Veeam Kasten (K10) backup infrastructure analysis.
 
-**Validated against Veeam Kasten up to 9.0** (9.0.0 / 9.0.1 / 9.0.2 / 9.0.5 / 9.0.6). On a newer
+**Validated against Veeam Kasten up to 9.0** (9.0.0 / 9.0.1 / 9.0.2 / 9.0.5 / 9.0.6 / 9.0.10). On a newer
 cluster the report prints a warning and sets `kastenCompatibility.newerThanValidated`,
-rather than silently analysing an unknown CRD schema.
+rather than silently analysing an unknown CRD schema. `kastenCompatibility.schemaDrift`
+also checks the fields KDL reads against the OpenAPI schema the cluster serves
+(see [docs/report-sections.md](docs/report-sections.md)).
 
 ## Overview
 
@@ -56,6 +58,10 @@ Kasten Discovery Lite gives instant, read-only visibility into a Kasten K10 depl
 - **Prometheus** monitoring status and remote write configuration *(NEW v2.4)*
 - **Storage Repository Maintenance Status** — reports whether maintenance actually *succeeded*, not just when it last left a timestamp, and what the K10 scheduler is doing with each repository *(NEW v2.4, rebuilt v2.6, scheduler state NEW v2.7.0; on-demand policies, expiry dates and shared volumedata repositories v2.7.2)*. Developer guide: [docs/maintenance-checks.md](docs/maintenance-checks.md)
 - **Residual Snapshots** — local Kasten snapshots past a 7-day threshold that no live policy retains *(NEW v2.5)*; manual runs judged on their expiry, imported restore points left out, and an overview of snapshots with no expiry *(v2.7.1)*
+- **Anonymized reports** — `--anonymize` replaces customer identifiers with stable pseudonyms in the JSON, HTML and terminal report, so a report can leave the site *(NEW v2.8.0)* — [docs/anonymization.md](docs/anonymization.md)
+- **Kasten API drift check** — the Kasten fields KDL reads, checked for presence and type against the OpenAPI schema the cluster serves *(NEW v2.8.0)*
+- **Trend over N reports** — `kdl-diff.sh --trend` shows how each indicator evolved and since when a degradation persists *(NEW v2.8.0)* — [docs/kdl-diff.md](docs/kdl-diff.md)
+- **Versioned JSON contract** — `schemaVersion`, `generatedAt` and a published JSON Schema *(NEW v2.8.0)* — [docs/json-schema.md](docs/json-schema.md)
 - **Best Practices compliance** summary with severity levels — [docs/best-practices.md](docs/best-practices.md)
 
 The script is designed to be **portable**, **POSIX-compliant**, **pure ASCII output**, and **support-grade**.
@@ -107,6 +113,9 @@ instead of `oc login`: see [docs/rbac.md](docs/rbac.md#run-kdl-as-the-kdl-servic
 | `--no-color` | Disable color output (useful for logs/CI) |
 | `--no-helm` | Skip Helm release secret read (k10-config ConfigMap fallback still used) — use in security-sensitive environments |
 | `--output FILE` | Write output to FILE (auto-detects `.json` for JSON mode) |
+| `--anonymize` | Replace names, hosts, IPs, UUIDs and other identifiers with pseudonyms before the report leaves the machine. Applies to the JSON and to the terminal report (rendered from the anonymized JSON); the HTML rendered from that JSON is anonymized too. Rules and limits: [docs/anonymization.md](docs/anonymization.md) |
+| `--anonymize-salt VALUE` | Secret salt: same salt, same pseudonyms at every run, so `kdl-diff.sh` can compare two anonymized reports. Prefer the `KDL_ANON_SALT` environment variable. Without it, a random salt is used per run |
+| `--anonymize-map FILE` | Also write the real-name -> pseudonym table to FILE (mode 600), to look pseudonyms up later. Keep it on the customer side; see [the map file](docs/anonymization.md#the-map-file---anonymize-map) |
 | `--version`, `-V` | Show version and exit |
 | `--help`, `-h` | Show usage help and exit |
 
@@ -131,6 +140,9 @@ instead of `oc login`: see [docs/rbac.md](docs/rbac.md#run-kdl-as-the-kdl-servic
 # Skip Helm extraction (no read on the Helm release secret)
 ./KDL.sh kasten-io --no-helm --json --output secure-discovery.json
 
+# Anonymized report, comparable from one run to the next
+KDL_ANON_SALT='a-long-secret' ./KDL.sh kasten-io --json --anonymize --output report-anon.json
+
 # Version check
 ./KDL.sh --version
 
@@ -150,7 +162,12 @@ instead of `oc login`: see [docs/rbac.md](docs/rbac.md#run-kdl-as-the-kdl-servic
 # Structured JSON for automation / CI gates
 ./kdl-diff.sh baseline.json current.json --json > delta.json
 echo "Regressions: $?"   # exit code = number of regressions
+
+# Trend over N reports (N >= 2): series, first degradation, persistence
+./kdl-diff.sh --trend r1.json r2.json r3.json r4.json
 ```
+
+Trend mode and the `schemaVersion` handling are described in [docs/kdl-diff.md](docs/kdl-diff.md).
 
 ### kdl-json-to-html.sh — render HTML report
 
@@ -190,8 +207,11 @@ and the optional rules: **[docs/rbac.md](docs/rbac.md)**.
 | [Report sections](docs/report-sections.md) | Every section of the report, the JSON keys, and how the analytical sections are computed |
 | [Best practices](docs/best-practices.md) | The best-practice checks, their severities, and the reasoning behind residual snapshots and K10 infra volumes |
 | [Ransomware Readiness Score](docs/ransomware-score.md) | Pillars, weights, evidence rules, grade thresholds and known limitations |
+| [Anonymization](docs/anonymization.md) | What `--anonymize` replaces and keeps, the pseudonym formats, salts, and what it does not guarantee |
 | [Troubleshooting](docs/troubleshooting.md) | Silent exits, unexpected values, debug mode |
 | [Architecture and portability](docs/architecture.md) | Script structure, supported platforms, POSIX measures |
+| [JSON report schema](docs/json-schema.md) | The schema contract for `--json`, `schemaVersion` rules, how to validate a report |
+| [kdl-diff](docs/kdl-diff.md) | Two-report comparison, the `--trend` mode over N reports, `schemaVersion` handling |
 | [Maintenance checks](docs/maintenance-checks.md) | Developer guide to the storage-repository maintenance checks |
 | [Release notes](docs/release-notes.md) | Per-version highlights; the full record is [CHANGELOG.md](CHANGELOG.md) |
 
@@ -239,10 +259,11 @@ The Ransomware Readiness Score is a synthesis indicator intended for executive /
 |------|-------------|
 | `KDL.sh` | Main discovery script |
 | `kdl-json-to-html.sh` | HTML report generator |
-| `kdl-diff.sh` | JSON comparator (snapshot N vs N-1) |
+| `kdl-diff.sh` | JSON comparator (snapshot N vs N-1, or a trend over N reports) |
 | `README.md` | This page |
 | `docs/` | Reference documentation (see [Documentation](#documentation)) |
 | `kdl-rbac.yaml` | Least-privilege RBAC manifest |
+| `kdl-report.schema.json` | JSON Schema of the `--json` report |
 | `CHANGELOG.md` | Full record of changes |
 
 ---

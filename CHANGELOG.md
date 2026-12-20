@@ -5,6 +5,16 @@ Format loosely follows [Keep a Changelog]; this is a community, non-official too
 
 ## [Unreleased]
 
+## [2.8.0] - 2026-12-20
+
+One source of truth for every output: the terminal report is now rendered from
+the same JSON as the HTML. Adds a versioned JSON contract, `--anonymize`, a
+Kasten API drift check and `kdl-diff.sh --trend`, and fixes jq 1.6 and jq 1.8
+compatibility. Three independent audits ran before release; every finding is
+fixed. Validated on OpenShift with Kasten 9.0.10: the comparison with 2.7.3
+shows no regression. No new RBAC rule. To go back, v2.7.3 stays available
+(tag `v2.7.3`, branch `release-2.7.3`).
+
 - **A paused policy no longer earns the ransomware export pillar** (#51
   follow-up). `Off-cluster export` scored 15/15 as soon as any policy declared
   an export action, paused or not; a paused policy makes no off-cluster copy.
@@ -16,6 +26,136 @@ Format loosely follows [Keep a Changelog]; this is a community, non-official too
   It was read and rendered nowhere and duplicated `clusterScopedResources`;
   `bestPractices` now holds exactly the 19 checks.
 - **Removed `sample.md`**: it was v2.0 output, seven releases out of date.
+
+### JSON report contract
+- **`schemaVersion` and a JSON Schema.** The report carries a top-level
+  `schemaVersion` (semver, starts at `1.0.0`, distinct from `kdlVersion`),
+  described by the new `kdl-report.schema.json` (JSON Schema 2020-12, closed
+  at the top level and at the first level of each section, status enums taken
+  from the code). MAJOR = a key removed, renamed or retyped; MINOR = a key or
+  an enum value added. A report without `schemaVersion` predates 2.8.0. See
+  `docs/json-schema.md`.
+- **`generatedAt`** (UTC, RFC3339) is published at the top level, taken once
+  at the start of the run.
+- **Best practices are declared once.** `KDL.sh` holds a single catalog table
+  (key, severity, label, doc, rule) and publishes it as `bestPracticesCatalog`;
+  `kdl-json-to-html.sh` and `kdl-diff.sh` read the report's own catalog and
+  fall back to an embedded copy for older reports. The value-dependent
+  severity of `storageRepositoryMaintenance` is declared explicitly.
+- **Storage-repository rule catalogues.** `severityGateRules` replaces the
+  2,500-character `severityGateNote`, and `schedulerStateRules` replaces
+  `schedulerNote`: each entry holds a stable code, a one-sentence summary and
+  the full rule as detail. `quietReason`, `activeReason`, `severityGate` and
+  `k10SchedulerState` are unchanged and each resolves to an entry. The HTML
+  shows the summaries of the codes in use, with the detail folded.
+
+### Terminal report rendered from the JSON
+- **The terminal report is now a render of the final JSON.** `KDL.sh` always
+  builds the JSON and prints the text by running a jq program over it, so the
+  terminal can no longer print a number or a sentence the JSON and the HTML do
+  not carry. Twelve values the terminal printed and the JSON lacked are now
+  published (`discoveryDurationSeconds`, `immutabilityProtectionPeriod`,
+  `policies.appCount`/`systemCount`, `coverage.protectedNamespaces`, ...). The
+  text is byte-identical to the previous build on the lab, colours included,
+  except where the old text contradicted the JSON. The best-practices list now
+  takes its checks and levels from the catalog: all 19 checks, at the HTML's
+  levels.
+- `--anonymize` works without `--json`: the text is rendered from the
+  anonymized JSON.
+
+### New
+- **Kasten schema drift probe** (`kastenCompatibility.schemaDrift`). 113
+  Kasten fields KDL reads are checked against the OpenAPI v3 schema the
+  cluster serves (`/openapi/v3`): `OK`, `DRIFT` (naming the absent fields) or
+  `NOT_ASSESSED` (document refused, group no longer served, unreadable version,
+  or a release older than 9.0). A refused read is never reported as `OK`. No
+  RBAC rule is needed: `system:discovery` covers `/openapi/*`.
+- **`--anonymize`** (with `--anonymize-salt`/`KDL_ANON_SALT` and
+  `--anonymize-map FILE`) replaces namespaces, policies, profiles,
+  repositories, VMs, PVCs, secrets, users, hosts, URLs, IPs, UUIDs, license
+  identifiers and custom label keys/values with stable pseudonyms in the final
+  JSON, prose and label-map keys included, so the HTML rendered from it is
+  anonymized too. Standard Kubernetes, OpenShift and Kasten names, CSI
+  drivers, versions, numbers and statuses are kept. The same salt gives the
+  same pseudonyms at every run, so `kdl-diff.sh` can compare two anonymized
+  reports. Rules and limits: `docs/anonymization.md`.
+- **`kdl-diff.sh --trend r1.json ... rN.json`** shows each indicator's series
+  across N reports, the report where a degradation first appeared, how long it
+  has persisted and what improved. Absent and NOT_ASSESSED values are shown as
+  such, never as zero. Reports are ordered by `generatedAt` when every report
+  has one, else by argument order. `--json` and `--summary` are supported.
+- **`kdl-diff.sh` reads `schemaVersion`** in both modes: it prints the versions
+  compared and, when the MAJOR versions differ, warns and reports keys present
+  on one side only as not comparable rather than removed.
+
+### Fixed
+- **Profiles with validation errors were counted as zero.** `Profile.status.error`
+  is an array of strings in the schema Kasten 9.0.x serves, but KDL read
+  `.status.error.message // .status.error.cause`: on a profile that really
+  carried errors jq failed, the whole profile summary fell back to `[]` and the
+  failing-profile count read 0 without a word. The array, the legacy
+  `{message, cause}` object and a bare string are now accepted, and the message
+  reaches the JSON, the terminal and the HTML.
+- **Policy presets showed no frequency and no retention.** KDL read
+  `.spec.frequency`/`.spec.retention`; the served schema keeps them under
+  `spec.backup.*` and `spec.export`/`spec.exports[]`. Backup settings are read
+  from the new layout (the old one stays as a fallback), and each export is
+  published in `policyPresets.items[].exports[]`.
+- **Cluster text is printed through `%s`** in the terminal report, so a `%` or a
+  backslash in the data is no longer interpreted, and the last non-ASCII
+  literals of the JSON and terminal output (em dash, multiplication sign, `>=`)
+  are now ASCII.
+- **`kdl-diff.sh --help`** no longer prints the whole script tail.
+- **VM protection overstated coverage.** It resolved `matchNames` alone, so a
+  policy with `matchNames` and an `appNamespace` expression or `matchLabels`
+  reported VMs outside the intersection as protected; the forms are now ANDed.
+  A selector with no known form (a key from a newer Kasten) was published as
+  `"all"` and counted as a catch-all, also protecting every VM: it is now
+  `{"unrecognised": true, "keys": [...]}` and never a catch-all.
+  `policies.items[].selector` publishes every form a policy carries.
+- **Computations that failed rendered as clean zeros.** The policy analysis,
+  unprotected namespaces, exclusions, namespace protection status, VM coverage
+  and the unprotected breakdown publish `NOT_ASSESSED` with a reason instead of
+  a fallback zero, and the three outputs say so. A refused read of policy
+  presets is `NOT_ASSESSED`, not "0 presets".
+- **`--anonymize` hardening** (three independent audits): values are rewritten
+  by position only, never enumerations, codes or KDL's own tables; customer
+  names equal to K10 service words, names with punctuation (`Acme Inc.`),
+  IPv6, ARN account ids, custom regions and unknown-TLD hosts are replaced;
+  every key carrying a name is covered, and a post-check refuses to write a
+  report in which an identifier survives or a non-identifier position
+  changed. `--anonymize-map` is owner-only and refuses a symbolic link.
+  `kdl-diff` marks names of reports anonymized with different salts as not
+  comparable instead of reporting regressions.
+- **The schema probe compares types**, not only presence (`typeMismatch`).
+- **Standard output carries the report and nothing else**: a warning about a
+  non-standard selector wildcard was printed to stdout and broke `--json`.
+- **HTML**: every string from the cluster is escaped; a failed license
+  computation is no longer shown as "Secrets found 0"; the tables of empty
+  policies and of policies with non-existing namespaces read the keys the JSON
+  publishes (they were always empty); the hero no longer counts N/A checks as
+  warnings; the header shows `generatedAt`; a long action message is cut
+  before escaping.
+- **jq 1.6 and jq 1.8 compatibility.** The HTML report failed under jq 1.8
+  (Ubuntu 24.04, Fedora, Arch), already in 2.7.3: jq 1.8 binds `as` after a
+  whole binary expression, and two renderer sites relied on the old reading.
+  Under jq 1.6, `jq -e` succeeds on an empty input, so a refused read passed
+  every validity check and was taken for a successful empty list; every check
+  now goes through `jqe`, which fails on an empty input. `$label`, `$def` and
+  a `{label}` shorthand, reserved words in jq 1.6, are renamed. CI runs jq
+  1.6, 1.7 and 1.8.
+- **No jq program is passed as a command-line argument above 32 KB** (the
+  report builder was 91 KB, close to the 128 KiB Linux limit that macOS does
+  not have); CI fails above 64 KB.
+
+### Internal
+- `shellcheck -s sh` is clean on the three scripts. A GitHub Actions workflow
+  runs the off-cluster gate on dash, BusyBox and jq 1.6, the best-practices
+  set-equality check and the JSON Schema validation.
+- The maintainer test suite (148 repository-maintenance cases plus the gate's
+  negative tests) runs in parallel (`-j N`, default: one job per CPU, isolated
+  per case): about 5 minutes instead of about 2 hours. The discovery run
+  itself is not faster.
 
 ## [2.7.3] - 2026-11-01
 

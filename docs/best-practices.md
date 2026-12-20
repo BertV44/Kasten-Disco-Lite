@@ -16,7 +16,7 @@
 | K10 infra volumes      | Warning  | Helm-created K10 PVCs are RWO on block storage    | RWX, or a shared-filesystem backend (CephFS, NFS…) |
 | Repository maintenance | Warning / **Critical** | Maintenance succeeded within 7 days      | Warning when a run failed but a success is still recent, when repositories are stale, overdue, never run, disabled or parked with stranded content, when every failure is quiet and proven not to accumulate, or when the Kasten DR ownership block is in place or background maintenance is disabled in `k10-features`; **critical** when a repository still gaining unreclaimed space — written to, undated, or holding restore points a live policy can retire — has no recent success, or has never run and its first run is overdue |
 | Residual snapshots     | Warning  | No local snapshot past 7 days that no policy retains | On-demand, policy-deleted or unbound snapshots left behind |
-| Policy Presets         | Info     | Presets used for SLA standardisation              | Optional                                           |
+| Policy Presets         | Info     | Presets used for SLA standardisation              | Optional; not assessed when the preset list cannot be read |
 | KMS Encryption         | Info     | AWS KMS / Azure KV / Vault configured             | Optional                                           |
 | Audit Logging          | Info     | SIEM logging enabled                              | Optional                                           |
 | Resource Limits        | Info     | All K10 containers have limits                    | Partial coverage                                   |

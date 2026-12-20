@@ -163,6 +163,73 @@ A pair is never reported when either side is a confirmed-paused policy (#51) —
 
 Exposed under JSON top-level key `policyAnalysis`. Each `resolved[]` entry also carries `paused`, `pausedState`, `pausedReason`; `summary` carries `pausedCount`, `enabledCount`, `pausedStateUnknownCount`, `pausedSchemaStatus`.
 
+### Kasten compatibility and schema drift (`kastenCompatibility`)
+
+`kastenCompatibility` carries three things: the detected Kasten major.minor
+(`detectedMajorMinor`), the highest release this KDL build was validated against
+(`validatedUpTo`, `newerThanValidated`), and `schemaDrift`, an early warning for
+a Kasten release that changes the fields KDL reads.
+
+`schemaDrift` compares a built-in list of the Kasten fields whose absence would
+change a verdict (policy selector, actions, retention, `spec.paused`, action
+states, repository maintenance fields, ...; `KDL_SCHEMA_INVENTORY` in `KDL.sh`)
+with the OpenAPI v3 schema the cluster serves (`/openapi/v3`, then one document
+per group/version). Read-only, a handful of GETs run in the existing parallel
+collection.
+
+| Key | Meaning |
+|-----|---------|
+| `status` | `OK`, `DRIFT` or `NOT_ASSESSED` |
+| `reason` | why it was not assessed (null otherwise) |
+| `summary` | the one-line judgement, printed as is by the terminal and the HTML |
+| `fieldsChecked` / `fieldsPresent` | fields compared / found in the served schema |
+| `missing` | fields absent from the served schema, as `Kind.path` |
+| `typeMismatch` | fields present but served with another type than KDL reads: `[{field, expected, served}]` (the inventory carries the expected type, `path:type`, taken from the 9.0.6 schema). Same weight as a missing field |
+| `fieldsTyped` | fields whose type was compared |
+| `fieldsOpaque` | fields below a free-form object: not verifiable, counted apart |
+| `fieldsSkippedByVersion` | fields not yet expected on this patch release |
+| `groupsRead` / `groupsUnreadable` | documents read, and those that were not (`reason`: refused, not served, not an OpenAPI document) |
+| `kastenVersion`, `validatedUpTo`, `generatedAt`, `inventoryFields`, `indexReadable` | context |
+
+Judgement:
+
+- `DRIFT`: at least one field is absent, or served with another type than the one KDL reads (a list read as a string breaks a verdict as silently as a missing field). The report prints a warning that names
+  the fields and says the sections reading them may be incomplete or wrong. It
+  is a finding about KDL's inputs, not about the cluster's backups.
+- `NOT_ASSESSED`: a document could not be read (refused, or the group/version is
+  no longer served: the index then names what it lists), the Kasten version is
+  not readable, the cluster is older than 9.0, or more than 25% of the checked
+  fields became free-form in the served schema (the probe no longer sees what
+  it was written to see). A refused read is never shown
+  as `OK`.
+- `OK`: every inventoried field resolves in the served schema.
+
+What the probe does **not** claim:
+
+- Labels and annotations (`k10.kasten.io/appNamespace`, `policyName`,
+  `exportProfile`, ...) are not part of any schema, so they are not covered. A
+  Kasten release that renames a label is not detected here.
+- Free-form objects (`Report.results`, Kanister Blueprints) can only be checked
+  down to their parent.
+- ConfigMaps, Secrets and Helm values are not Kasten API schema.
+- Fields KDL reads defensively but 9.0 does not declare (policy
+  `selector.matchNames`, `actions[].snapshotRetention`, the legacy
+  RestorePoint `spec.source`, a StorageRepository `status.location`) are not in
+  the list: a probe line for them would report drift on every healthy cluster.
+- It does not list "new" fields it does not read.
+
+Older releases: the list was built on 9.0, so a cluster below 9.0 is
+`NOT_ASSESSED` rather than compared. Releases before 9.0 are handled by KDL's own
+fallbacks (for example the selector forms added in 8.5 and 9.0, or the missing
+`spec.source` on a RestorePoint), and a field that did not exist yet is not
+drift. Within 9.0 a field can carry its own floor (`status.details.nextProessTime`,
+the upstream spelling, from 9.0.5) and is skipped below it.
+
+No RBAC rule is needed: `/openapi/v3` is covered by the default
+`system:discovery` ClusterRole bound to `system:authenticated`, the same role
+that serves `/version` and the API discovery KDL already uses. See
+[rbac.md](rbac.md).
+
 ### Policy Paused/Enabled State
 
 Kasten policies can be individually switched off via `spec.paused` (boolean) without deleting them (#51). KDL reads this and treats a paused policy as protecting nothing — three states, never two:
@@ -202,6 +269,8 @@ No new kubectl call, no new RBAC — the data is derived from `namespaces_raw.js
 Separate POSIX sh script that takes two KDL JSON outputs and reports changes across 17 sections: metadata, ransomware readiness (delta grade + per-pillar), licence, backup health, catalog, policies (added/removed), namespace coverage, policy analysis, effective RPO, policy run statistics (sample size, snapshot/export unknown-count trend) *(NEW v2.7.0)*, K10 RBAC subjects, profiles, disaster recovery, virtualization, resource limits, best practices.
 
 Classifies each change as improvement / regression / neutral. Exit code = number of regressions (capped at 99), 100 = usage error. Three output modes: `--human` (default), `--json` (structured), `--summary` (suppress no-change lines).
+
+`kdl-diff.sh --trend r1.json ... rN.json` shows the series of every indicator across N reports, with the first degradation and how long it persisted. Both modes compare `schemaVersion` when present. Details: [kdl-diff.md](kdl-diff.md).
 
 Backwards-compatible: missing keys in the baseline are reported as "newly available" rather than crashing — works even when comparing pre-v2.0 KDL output to v2.0. Designed for TAM quarterly reviews and CI gates.
 

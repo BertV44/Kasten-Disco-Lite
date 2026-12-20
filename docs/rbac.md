@@ -181,6 +181,19 @@ On startup KDL runs `kubectl auth can-i` for its key cluster-scoped reads
 warning to **stderr** (so `--json` output stays clean) pointing at
 `kdl-rbac.yaml`. KDL still runs and reports what it can.
 
+## Kasten schema check: no extra rule
+
+The schema drift probe (`kastenCompatibility.schemaDrift`) reads the API server's
+OpenAPI documents with raw GETs on `/openapi/v3` and
+`/openapi/v3/apis/<group>/<version>`. These are `nonResourceURLs`, and no rule is
+added to `kdl-rbac.yaml` for them: the default `system:discovery` ClusterRole
+grants `get` on `/openapi` and `/openapi/*` (with `/version` and `/apis/*`) and is
+bound to every authenticated principal. On the lab (OpenShift 4.20, Kasten 9.0)
+`auth can-i get /openapi/v3` and the per-group paths answer `yes` for the
+`kasten-io:kdl` ServiceAccount and for an authenticated user with no other role.
+A cluster that removed that default binding would also break `/version` and API
+discovery; there the probe reports `NOT_ASSESSED` (read refused), never `OK`.
+
 ## Namespace-scoped (Kasten namespace)
 
 ```yaml
