@@ -261,7 +261,7 @@ trap '' PIPE 2>/dev/null || true
 ### -------------------------
 ### Args & flags
 ### -------------------------
-KDL_VERSION="2.7.3"
+KDL_VERSION="2.8.0"
 
 # Version of the JSON report contract (kdl-report.schema.json), independent of
 # KDL_VERSION. MAJOR: a key removed or renamed, or a type changed. MINOR: a key

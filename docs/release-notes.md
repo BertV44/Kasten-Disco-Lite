@@ -2,6 +2,48 @@
 
 [Back to the README](../README.md) · the per-version highlights. The complete, dated record of every change is [CHANGELOG.md](../CHANGELOG.md).
 
+## What's New in v2.8
+
+- **One source of truth for every output.** The terminal report is rendered
+  from the same final JSON as the HTML, so the two can no longer print
+  different numbers or sentences. The best-practices list in the terminal
+  shows all 19 checks at the HTML's levels.
+- **Versioned JSON contract.** Reports carry `schemaVersion` (1.0.0) and
+  `generatedAt`, and are described by `kdl-report.schema.json`
+  ([docs/json-schema.md](json-schema.md)).
+- **`--anonymize`.** Customer identifiers (namespaces, policies, profiles,
+  repositories, VMs, hosts and routes, URLs, IPs, buckets, license details,
+  custom labels) are replaced by stable pseudonyms in the JSON, the HTML and
+  the terminal report; numbers, statuses and dates are unchanged. A leak guard
+  refuses to write a report in which an identifier survives. An optional map
+  file, kept on the customer side, maps pseudonyms back
+  ([docs/anonymization.md](anonymization.md)).
+- **Kasten API drift check** (`kastenCompatibility.schemaDrift`). 113 Kasten
+  fields KDL reads are checked, presence and type, against the OpenAPI schema
+  the cluster serves: an early warning when a Kasten release changes a field a
+  verdict depends on. No RBAC rule needed.
+- **`kdl-diff.sh --trend`** over N reports, ordered by `generatedAt`
+  ([docs/kdl-diff.md](kdl-diff.md)).
+- **Rule catalogues** for the storage-repository maintenance reasoning
+  (`severityGateRules`, `schedulerStateRules`): stable codes, a one-line
+  summary, the full rule folded in the HTML.
+- **More "not assessed", fewer misleading zeros**: policy analysis, namespace
+  protection, exclusions, VM coverage and refused policy-preset reads.
+- **Fixes**, several already present in 2.7.3: VM protection overstated for
+  combined or unrecognised selectors; failing location profiles counted as
+  zero; policy-preset frequency and retention never read; the HTML report
+  failing under jq 1.8 (Ubuntu 24.04, Fedora, Arch); under jq 1.6 a refused
+  read taken for a successful empty list.
+- **Quality**: CI on every push (jq 1.6, 1.7 and 1.8, dash, BusyBox,
+  shellcheck, schema and catalog checks); the maintainer suite runs in
+  parallel; three independent audits, all findings fixed.
+
+**Rolling back.** v2.7.3 stays available: tag `v2.7.3`, its GitHub release,
+and the branch `release-2.7.3`. The JSON of 2.8.0 adds keys and replaces
+`storageRepositories.severityGateNote` and `schedulerNote` by rule
+catalogues; `kdl-json-to-html.sh` and `kdl-diff.sh` 2.8.0 still read 2.7.x
+reports.
+
 ## What's New in v2.7
 
 v2.7.0 closes #49, #51, #53 and #54, and merges PR #52.

@@ -1,8 +1,8 @@
-# Kasten Discovery Lite v2.7.3
+# Kasten Discovery Lite v2.8.0
 
 A lightweight, read-only discovery script for Veeam Kasten (K10) backup infrastructure analysis.
 
-**Validated against Veeam Kasten up to 9.0** (9.0.0 / 9.0.1 / 9.0.2 / 9.0.5 / 9.0.6). On a newer
+**Validated against Veeam Kasten up to 9.0** (9.0.0 / 9.0.1 / 9.0.2 / 9.0.5 / 9.0.6 / 9.0.10). On a newer
 cluster the report prints a warning and sets `kastenCompatibility.newerThanValidated`,
 rather than silently analysing an unknown CRD schema. `kastenCompatibility.schemaDrift`
 also checks the fields KDL reads against the OpenAPI schema the cluster serves
@@ -58,6 +58,10 @@ Kasten Discovery Lite gives instant, read-only visibility into a Kasten K10 depl
 - **Prometheus** monitoring status and remote write configuration *(NEW v2.4)*
 - **Storage Repository Maintenance Status** — reports whether maintenance actually *succeeded*, not just when it last left a timestamp, and what the K10 scheduler is doing with each repository *(NEW v2.4, rebuilt v2.6, scheduler state NEW v2.7.0; on-demand policies, expiry dates and shared volumedata repositories v2.7.2)*. Developer guide: [docs/maintenance-checks.md](docs/maintenance-checks.md)
 - **Residual Snapshots** — local Kasten snapshots past a 7-day threshold that no live policy retains *(NEW v2.5)*; manual runs judged on their expiry, imported restore points left out, and an overview of snapshots with no expiry *(v2.7.1)*
+- **Anonymized reports** — `--anonymize` replaces customer identifiers with stable pseudonyms in the JSON, HTML and terminal report, so a report can leave the site *(NEW v2.8.0)* — [docs/anonymization.md](docs/anonymization.md)
+- **Kasten API drift check** — the Kasten fields KDL reads, checked for presence and type against the OpenAPI schema the cluster serves *(NEW v2.8.0)*
+- **Trend over N reports** — `kdl-diff.sh --trend` shows how each indicator evolved and since when a degradation persists *(NEW v2.8.0)* — [docs/kdl-diff.md](docs/kdl-diff.md)
+- **Versioned JSON contract** — `schemaVersion`, `generatedAt` and a published JSON Schema *(NEW v2.8.0)* — [docs/json-schema.md](docs/json-schema.md)
 - **Best Practices compliance** summary with severity levels — [docs/best-practices.md](docs/best-practices.md)
 
 The script is designed to be **portable**, **POSIX-compliant**, **pure ASCII output**, and **support-grade**.

@@ -5,7 +5,7 @@ StorageRepository, and why. Read it before you change the
 `storageRepositories` section of `KDL.sh` or its rendering in
 `kdl-json-to-html.sh`.
 
-It describes KDL 2.7.2 on Kasten 9.0. KDL is read-only: it never writes to,
+It describes KDL 2.8.0 on Kasten 9.0. KDL is read-only: it never writes to,
 deletes or starts anything on the cluster.
 
 ## The question KDL answers
@@ -584,15 +584,16 @@ a code to resolve, and stay as prose.
 
 ## Tests
 
-The tests live on the `dev-X.Y` branches, not on `main`. For this section:
+The tests are maintainer tooling and are not on `main`. Since 2.8.0 they all live
+on the `integ-2.8.0` branch. For this section:
 
-| Test | Branch | What it checks |
-| --- | --- | --- |
-| `kdl-maintenance-test.sh` | `dev-2.7.0` | 92 fixture cases: each case's ground truth, the gate, and the terminal output |
-| `kdl-v9-validate.sh` | `dev-2.7.0` | The gate: the report and its HTML agree with each other |
-| `kdl-gate-negtest.sh` | `dev-2.7.0` | Proves the gate fails on each injected defect |
-| `kdl-gate-rules-test.sh` | `dev-2.8.0` | Every code the jq can assign, and every code on a report item, resolves in the rule catalogues |
-| `kdl-repo-maint-test.sh` | `dev-2.7.1` | The published partition (#57) and the summary filters (#56) |
+| Test | What it checks |
+| --- | --- |
+| `kdl-maintenance-test.sh` | 148 fixture cases: each case's ground truth, the gate, and the terminal output. Runs in parallel (`-j N`, default one job per CPU; `KDL_JOBS=1` for a serial run) |
+| `kdl-v9-validate.sh` | The gate: the report and its HTML agree with each other |
+| `kdl-gate-negtest.sh` | Proves the gate fails on each injected defect (85 per state); a mutation that matches nothing fails the run |
+| `kdl-gate-rules-test.sh` | Every code the jq can assign, and every code on a report item, resolves in the rule catalogues |
+| `kdl-repo-maint-test.sh` | The published partition (#57) and the summary filters (#56). Needs a replay corpus (`KDL_HARNESS`), currently not available |
 
 Run them offline, from a checkout of the branch:
 

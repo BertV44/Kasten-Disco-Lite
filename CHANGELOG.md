@@ -5,6 +5,16 @@ Format loosely follows [Keep a Changelog]; this is a community, non-official too
 
 ## [Unreleased]
 
+## [2.8.0] - 2026-12-20
+
+One source of truth for every output: the terminal report is now rendered from
+the same JSON as the HTML. Adds a versioned JSON contract, `--anonymize`, a
+Kasten API drift check and `kdl-diff.sh --trend`, and fixes jq 1.6 and jq 1.8
+compatibility. Three independent audits ran before release; every finding is
+fixed. Validated on OpenShift with Kasten 9.0.10: the comparison with 2.7.3
+shows no regression. No new RBAC rule. To go back, v2.7.3 stays available
+(tag `v2.7.3`, branch `release-2.7.3`).
+
 - **A paused policy no longer earns the ransomware export pillar** (#51
   follow-up). `Off-cluster export` scored 15/15 as soon as any policy declared
   an export action, paused or not; a paused policy makes no off-cluster copy.
