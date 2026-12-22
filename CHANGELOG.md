@@ -5,6 +5,19 @@ Format loosely follows [Keep a Changelog]; this is a community, non-official too
 
 ## [Unreleased]
 
+### Fixed
+
+- **Cluster-scoped resources were reported as not backed up when a policy
+  selected them through the dashboard.** Kasten exposes them as a
+  pseudo-application whose `appNamespace` is `<k10 namespace>-cluster`
+  (for example `kasten-io-cluster`). A policy selecting it, in `matchNames`,
+  `matchExpressions` or `matchLabels`, backs them up, but the
+  `clusterScopedResources` check only knew `includeClusterResources` and
+  `appType=cluster`, so it stayed `NOT_CONFIGURED`. Seen on Kasten 9.0.13.
+- **That pseudo-namespace is no longer listed as a non-existing namespace
+  reference** in the policy analysis (`nonExistingReferences`,
+  `withNonExistingNsCount`); it is not a namespace.
+
 ## [2.8.0] - 2026-12-20
 
 One source of truth for every output: the terminal report is now rendered from

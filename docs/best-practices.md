@@ -22,7 +22,7 @@
 | Resource Limits        | Info     | All K10 containers have limits                    | Partial coverage                                   |
 | Namespace Protection   | Warning  | All app namespaces covered (a paused policy protects nothing) | Gaps detected                          |
 | VM snapshot consistency| Warning  | VM policies quiesce/freeze before snapshot        | Crash-consistent VM snapshots only                 |
-| Cluster-scoped         | Info     | At least one policy with `includeClusterResources`| Optional                                           |
+| Cluster-scoped         | Info     | At least one policy with `includeClusterResources` or selecting `<k10-ns>-cluster` | Optional                                           |
 
 ## Residual snapshots — why age alone is not the finding
 

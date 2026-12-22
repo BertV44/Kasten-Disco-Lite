@@ -3643,7 +3643,9 @@ POLICY_ANALYSIS=$(_ep "$APP_POLICIES_JSON" | jq -c --arg k10ns "$NAMESPACE" --sl
   def resolve_ns(policy; allNs):
     ([allNs[]? | .name // ""]) as $allNames |
     (policy | policy_target_ns(allNs)) as $t |
-    (policy | dangling_ns_refs($allNames)) as $dangling |
+    # "<k10 namespace>-cluster" is the Kasten pseudo-application for the
+    # cluster-scoped resources, not a namespace: never a dangling reference.
+    ((policy | dangling_ns_refs($allNames)) | map(select(. != ($k10ns + "-cluster")))) as $dangling |
     { namespaces: (($t.namespaces + $dangling) | unique),
       resolvable: $t.resolvable,
       kind: $t.kind };
@@ -6576,7 +6578,10 @@ else
 fi
 
 # BP-CLUSTER-SCOPED: at least one policy backing up cluster-scoped resources
-HAS_CLUSTER_SCOPED_POLICY=$(_ep "$APP_POLICIES_JSON" | jq -r '
+# Kasten exposes the cluster-scoped resources as a pseudo-application whose
+# appNamespace is "<k10 namespace>-cluster" (not a real namespace). A policy
+# selecting it (matchNames, matchExpressions In, or matchLabels) backs them up.
+HAS_CLUSTER_SCOPED_POLICY=$(_ep "$APP_POLICIES_JSON" | jq -r --arg clns "${NAMESPACE}-cluster" '
   [.items[]?
     # App-scoped policies (outside the K10 namespace) protect their own
     # namespace only, never cluster-scoped resources.
@@ -6585,6 +6590,14 @@ HAS_CLUSTER_SCOPED_POLICY=$(_ep "$APP_POLICIES_JSON" | jq -r '
         (.spec.selector.matchLabels["k10.kasten.io/appType"] // "") == "cluster"
         or
         ([.spec.actions[]? | (.backupParameters.includeClusterResources // false)] | any)
+        or
+        ((.spec.selector.matchNames // []) | index($clns) != null)
+        or
+        (.spec.selector.matchLabels["k10.kasten.io/appNamespace"] // "") == $clns
+        or
+        ([.spec.selector.matchExpressions[]?
+          | select(.key == "k10.kasten.io/appNamespace" and .operator == "In")
+          | (.values // [])[]] | index($clns) != null)
       )
     | .metadata.name
   ] | length > 0
@@ -15108,7 +15121,7 @@ def sec_bestpractices:
       elif $bp.clusterScopedResources == "NOT_ASSESSED" then
         "  \(bp_tag($cat; "clusterScopedResources"; $bp.clusterScopedResources))Cluster-scoped:       NOT ASSESSED (partial policy set - policies in unreadable namespaces were not checked)"
       else
-        "  \(bp_tag($cat; "clusterScopedResources"; $bp.clusterScopedResources))Cluster-scoped:       Not configured (no policy with includeClusterResources or appType=cluster)"
+        "  \(bp_tag($cat; "clusterScopedResources"; $bp.clusterScopedResources))Cluster-scoped:       Not configured (no policy with includeClusterResources, appType=cluster or the <k10-namespace>-cluster selector)"
       end ),
     ( if $bp.k10InfraVolumeAccessMode == "OK" then
         "  \(bp_tag($cat; "k10InfraVolumeAccessMode"; $bp.k10InfraVolumeAccessMode))K10 infra volumes:    @C_GREEN@RWO / BLOCK-BACKED@C_RESET@ (\($iv.total) Helm-created PVC(s))"
